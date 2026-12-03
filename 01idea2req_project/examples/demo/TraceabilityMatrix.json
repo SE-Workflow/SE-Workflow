@@ -1,0 +1,452 @@
+{
+  "spec_version": 1,
+  "rows": [
+    {
+      "requirement_id": "FR-001",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-001",
+        "AG-002",
+        "AG-003"
+      ],
+      "decision_ids": [
+        "DEC-001",
+        "DEC-002",
+        "DEC-003"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.core_functions",
+        "A.goals",
+        "A.scope_in"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [
+        "RV-002-business"
+      ],
+      "test_ids": [
+        "AC-FR-001-01"
+      ]
+    },
+    {
+      "requirement_id": "FR-002",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-002"
+      ],
+      "decision_ids": [
+        "DEC-002"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.core_functions"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [],
+      "test_ids": [
+        "AC-FR-002-01"
+      ]
+    },
+    {
+      "requirement_id": "FR-003",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-007",
+        "AG-008"
+      ],
+      "decision_ids": [
+        "DEC-007",
+        "DEC-008"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.acceptance",
+        "A.process"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [
+        "RV-002-user_experience"
+      ],
+      "test_ids": [
+        "AC-FR-003-01"
+      ]
+    },
+    {
+      "requirement_id": "FR-004",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-002",
+        "AG-008"
+      ],
+      "decision_ids": [
+        "DEC-002",
+        "DEC-008"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.acceptance",
+        "A.core_functions"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [],
+      "test_ids": [
+        "AC-FR-004-01"
+      ]
+    },
+    {
+      "requirement_id": "NFR-001",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-005"
+      ],
+      "decision_ids": [
+        "DEC-005"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.risks"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [
+        "RV-001-security",
+        "RV-002-security"
+      ],
+      "test_ids": [
+        "AC-NFR-001-01"
+      ]
+    },
+    {
+      "requirement_id": "NFR-002",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-004"
+      ],
+      "decision_ids": [
+        "DEC-004"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.architecture"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [
+        "RV-002-technical"
+      ],
+      "test_ids": [
+        "AC-NFR-002-01"
+      ]
+    },
+    {
+      "requirement_id": "NFR-003",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-007"
+      ],
+      "decision_ids": [
+        "DEC-007"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.process"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [
+        "RV-002-user_experience"
+      ],
+      "test_ids": [
+        "AC-NFR-003-01"
+      ]
+    },
+    {
+      "requirement_id": "NFR-004",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-006"
+      ],
+      "decision_ids": [
+        "DEC-006"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.cost_estimate"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [
+        "RV-002-cost"
+      ],
+      "test_ids": [
+        "AC-NFR-004-01"
+      ]
+    },
+    {
+      "requirement_id": "NFR-005",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-008"
+      ],
+      "decision_ids": [
+        "DEC-008"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.acceptance"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [],
+      "test_ids": [
+        "AC-NFR-005-01"
+      ]
+    },
+    {
+      "requirement_id": "NFR-006",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-002"
+      ],
+      "decision_ids": [
+        "DEC-002"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.core_functions"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [],
+      "test_ids": [
+        "AC-NFR-006-01"
+      ]
+    },
+    {
+      "requirement_id": "NFR-007",
+      "idea_id": "IDEA-001",
+      "agenda_ids": [
+        "AG-004"
+      ],
+      "decision_ids": [
+        "DEC-004"
+      ],
+      "human_decision_ids": [],
+      "proposal_id": "SP-002",
+      "section_ids": [
+        "A.architecture"
+      ],
+      "scorecard_id": "SC-002",
+      "review_ids": [
+        "RV-002-technical"
+      ],
+      "test_ids": [
+        "AC-NFR-007-01"
+      ]
+    }
+  ],
+  "reverse": {
+    "AC-FR-001-01": [
+      "FR-001"
+    ],
+    "AG-001": [
+      "FR-001"
+    ],
+    "AG-002": [
+      "FR-001",
+      "FR-002",
+      "FR-004",
+      "NFR-006"
+    ],
+    "AG-003": [
+      "FR-001"
+    ],
+    "DEC-001": [
+      "FR-001"
+    ],
+    "DEC-002": [
+      "FR-001",
+      "FR-002",
+      "FR-004",
+      "NFR-006"
+    ],
+    "DEC-003": [
+      "FR-001"
+    ],
+    "IDEA-001": [
+      "FR-001",
+      "FR-002",
+      "FR-003",
+      "FR-004",
+      "NFR-001",
+      "NFR-002",
+      "NFR-003",
+      "NFR-004",
+      "NFR-005",
+      "NFR-006",
+      "NFR-007"
+    ],
+    "RV-002-business": [
+      "FR-001"
+    ],
+    "SC-002": [
+      "FR-001",
+      "FR-002",
+      "FR-003",
+      "FR-004",
+      "NFR-001",
+      "NFR-002",
+      "NFR-003",
+      "NFR-004",
+      "NFR-005",
+      "NFR-006",
+      "NFR-007"
+    ],
+    "SP-002": [
+      "FR-001",
+      "FR-002",
+      "FR-003",
+      "FR-004",
+      "NFR-001",
+      "NFR-002",
+      "NFR-003",
+      "NFR-004",
+      "NFR-005",
+      "NFR-006",
+      "NFR-007"
+    ],
+    "SP-002/A.core_functions": [
+      "FR-001",
+      "FR-002",
+      "FR-004",
+      "NFR-006"
+    ],
+    "SP-002/A.goals": [
+      "FR-001"
+    ],
+    "SP-002/A.scope_in": [
+      "FR-001"
+    ],
+    "AC-FR-002-01": [
+      "FR-002"
+    ],
+    "AC-FR-003-01": [
+      "FR-003"
+    ],
+    "AG-007": [
+      "FR-003",
+      "NFR-003"
+    ],
+    "AG-008": [
+      "FR-003",
+      "FR-004",
+      "NFR-005"
+    ],
+    "DEC-007": [
+      "FR-003",
+      "NFR-003"
+    ],
+    "DEC-008": [
+      "FR-003",
+      "FR-004",
+      "NFR-005"
+    ],
+    "RV-002-user_experience": [
+      "FR-003",
+      "NFR-003"
+    ],
+    "SP-002/A.acceptance": [
+      "FR-003",
+      "FR-004",
+      "NFR-005"
+    ],
+    "SP-002/A.process": [
+      "FR-003",
+      "NFR-003"
+    ],
+    "AC-FR-004-01": [
+      "FR-004"
+    ],
+    "AC-NFR-001-01": [
+      "NFR-001"
+    ],
+    "AG-005": [
+      "NFR-001"
+    ],
+    "DEC-005": [
+      "NFR-001"
+    ],
+    "RV-001-security": [
+      "NFR-001"
+    ],
+    "RV-002-security": [
+      "NFR-001"
+    ],
+    "SP-002/A.risks": [
+      "NFR-001"
+    ],
+    "AC-NFR-002-01": [
+      "NFR-002"
+    ],
+    "AG-004": [
+      "NFR-002",
+      "NFR-007"
+    ],
+    "DEC-004": [
+      "NFR-002",
+      "NFR-007"
+    ],
+    "RV-002-technical": [
+      "NFR-002",
+      "NFR-007"
+    ],
+    "SP-002/A.architecture": [
+      "NFR-002",
+      "NFR-007"
+    ],
+    "AC-NFR-003-01": [
+      "NFR-003"
+    ],
+    "AC-NFR-004-01": [
+      "NFR-004"
+    ],
+    "AG-006": [
+      "NFR-004"
+    ],
+    "DEC-006": [
+      "NFR-004"
+    ],
+    "RV-002-cost": [
+      "NFR-004"
+    ],
+    "SP-002/A.cost_estimate": [
+      "NFR-004"
+    ],
+    "AC-NFR-005-01": [
+      "NFR-005"
+    ],
+    "AC-NFR-006-01": [
+      "NFR-006"
+    ],
+    "AC-NFR-007-01": [
+      "NFR-007"
+    ]
+  },
+  "remediations": [
+    {
+      "review_id": "RV-001-security",
+      "prior_version": 1,
+      "addressed_in": "SP-002",
+      "section_ids": [
+        "A.risks"
+      ],
+      "change": "在设置中提供带确认的清空操作，清除本地记录并取消其计划通知。"
+    }
+  ],
+  "coverage": 1.0,
+  "errors": []
+}

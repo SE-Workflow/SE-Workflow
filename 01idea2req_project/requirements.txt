@@ -1,0 +1,6 @@
+autogen-agentchat==0.7.5
+autogen-ext[openai]==0.7.5
+openai>=1.93,<2
+pydantic>=2.10,<3
+PyYAML>=6,<7
+python-dotenv>=1,<2

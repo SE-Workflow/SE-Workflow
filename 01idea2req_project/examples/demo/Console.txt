@@ -1,0 +1,135 @@
+流程 2552bbbdb4bb4618b15f7603f31380fe · 模拟模型
+INITIALIZED → IDEA_CLARIFICATION
+IDEA_CLARIFICATION → DISCUSSION
+
+AG-001 项目目标 · 第 1 轮
+  [UT-001-01-01 主持人 open/clarify] 首版应给学生提供哪些核心价值？
+  [UT-001-01-02 提案人 propose/propose] 首版集中管理课程、作业、考试和学习计划，每项能力可独立演示。
+  [UT-001-01-03 批判性评审 challenge/support] 本轮确认该方案的异常路径可验证。
+  [UT-001-01-04 领域专家 challenge/support] 接受本轮方案，依赖以本地能力为主。
+  [UT-001-01-05 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-001-01-06 主持人 synthesize/synthesize] 首版集中管理课程、作业、考试和学习计划，每项能力可独立演示。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  AG-001 · consensus · 首版集中管理课程、作业、考试和学习计划，每项能力可独立演示。
+
+AG-002 用户需求 · 第 1 轮
+  [UT-002-01-01 主持人 open/clarify] 学生最常用的操作需要哪些支持？
+  [UT-002-01-02 提案人 propose/propose] 支持日历查看课程、作业状态切换、考试提醒和按任务生成可编辑学习计划。
+  [UT-002-01-03 批判性评审 challenge/support] 本轮确认该方案的异常路径可验证。
+  [UT-002-01-04 领域专家 challenge/support] 接受本轮方案，依赖以本地能力为主。
+  [UT-002-01-05 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-002-01-06 主持人 synthesize/synthesize] 支持日历查看课程、作业状态切换、考试提醒和按任务生成可编辑学习计划。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  AG-002 · consensus · 支持日历查看课程、作业状态切换、考试提醒和按任务生成可编辑学习计划。
+
+AG-003 功能范围 · 第 1 轮
+  [UT-003-01-01 主持人 open/clarify] 首版怎样界定功能边界？
+  [UT-003-01-02 提案人 propose/propose] 首版支持移动端手动录入，学校账号、校方课表同步和协作功能延期。
+  [UT-003-01-03 批判性评审 challenge/support] 本轮确认该方案的异常路径可验证。
+  [UT-003-01-04 领域专家 challenge/support] 接受本轮方案，依赖以本地能力为主。
+  [UT-003-01-05 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-003-01-06 主持人 synthesize/synthesize] 首版支持移动端手动录入，学校账号、校方课表同步和协作功能延期。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  AG-003 · consensus · 首版支持移动端手动录入，学校账号、校方课表同步和协作功能延期。
+
+AG-004 技术可行性 · 第 1 轮
+  [UT-004-01-01 主持人 open/clarify] 怎样让首版无需外部接口也可使用？
+  [UT-004-01-02 提案人 propose/propose] 用移动端本地持久化和系统本地通知实现，校方接口列为后续调研。
+  [UT-004-01-03 批判性评审 challenge/support] 本轮确认该方案的异常路径可验证。
+  [UT-004-01-04 领域专家 challenge/clarify] 校方课表接口可用性待确认，首版手动录入可以独立运行。
+  [UT-004-01-05 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-004-01-06 主持人 synthesize/synthesize] 用移动端本地持久化和系统本地通知实现，校方接口列为后续调研。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  AG-004 · consensus · 用移动端本地持久化和系统本地通知实现，校方接口列为后续调研。
+
+AG-005 项目约束 · 第 1 轮
+  [UT-005-01-01 主持人 open/clarify] 需要约束哪些数据和权限？
+  [UT-005-01-02 提案人 propose/propose] 学习数据保存在设备本地，通知按系统授权运行，产品提供清空数据入口。
+  [UT-005-01-03 批判性评审 challenge/support] 本轮确认该方案的异常路径可验证。
+  [UT-005-01-04 领域专家 challenge/support] 接受本轮方案，依赖以本地能力为主。
+  [UT-005-01-05 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-005-01-06 主持人 synthesize/synthesize] 学习数据保存在设备本地，通知按系统授权运行，产品提供清空数据入口。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  AG-005 · consensus · 学习数据保存在设备本地，通知按系统授权运行，产品提供清空数据入口。
+
+AG-006 成本与资源 · 第 1 轮
+  [UT-006-01-01 主持人 open/clarify] 如何限定首版工作量和资源假设？
+  [UT-006-01-02 提案人 propose/propose] 先完成本地首版的四项验收，按功能拆分工作量，开发工期与成本待确认。
+  [UT-006-01-03 批判性评审 challenge/support] 本轮确认该方案的异常路径可验证。
+  [UT-006-01-04 领域专家 challenge/support] 接受本轮方案，依赖以本地能力为主。
+  [UT-006-01-05 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-006-01-06 主持人 synthesize/synthesize] 先完成本地首版的四项验收，按功能拆分工作量，开发工期与成本待确认。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  AG-006 · consensus · 先完成本地首版的四项验收，按功能拆分工作量，开发工期与成本待确认。
+
+AG-007 潜在风险 · 第 1 轮
+  [UT-007-01-01 主持人 open/clarify] 如何处理提醒权限和任务冲突？
+  [UT-007-01-02 提案人 propose/propose] 为考试安排系统本地通知，并显示时间冲突。
+  [UT-007-01-03 批判性评审 challenge/object] 拒绝通知权限后没有提醒替代路径。
+  [UT-007-01-04 领域专家 challenge/support] 接受本轮方案，依赖以本地能力为主。
+  [UT-007-01-05 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-007-01-06 主持人 synthesize/synthesize] 本地通知存在权限拒绝场景，下一轮须补充可见的替代路径。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  需要修订
+  - 当前版本存在阻断或修改条件：critic
+  - 未解决意见：UT-007-01-03
+  - 当前版本缺少可核对的决策内容与依据
+
+AG-007 潜在风险 · 第 2 轮
+  [UT-007-02-01 提案人 revise/propose] 拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。
+  [UT-007-02-02 批判性评审 challenge/support] 本轮确认该方案的异常路径可验证。
+  [UT-007-02-03 领域专家 challenge/support] 接受本轮方案，依赖以本地能力为主。
+  [UT-007-02-04 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-007-02-05 主持人 synthesize/synthesize] 拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  AG-007 · consensus · 拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。
+
+AG-008 验收标准 · 第 1 轮
+  [UT-008-01-01 主持人 open/clarify] 怎样复验首版的主要任务？
+  [UT-008-01-02 提案人 propose/propose] 以课程冲突检测、作业状态切换、考试提醒和可编辑学习计划作为端到端验收。
+  [UT-008-01-03 批判性评审 challenge/support] 本轮确认该方案的异常路径可验证。
+  [UT-008-01-04 领域专家 challenge/support] 接受本轮方案，依赖以本地能力为主。
+  [UT-008-01-05 用户代表 challenge/support] 接受本轮方案，学生可从常见任务入口验证。
+  [UT-008-01-06 主持人 synthesize/synthesize] 以课程冲突检测、作业状态切换、考试提醒和可编辑学习计划作为端到端验收。
+DISCUSSION → CONSENSUS_CHECK
+CONSENSUS_CHECK → DISCUSSION
+  AG-008 · consensus · 以课程冲突检测、作业状态切换、考试提醒和可编辑学习计划作为端到端验收。
+DISCUSSION → SOLUTION_GENERATION
+SOLUTION_GENERATION → SOLUTION_VALIDATION
+  方案 v1 · A 本地优先首版 / B 本地首版加可选同步扩展 · 推荐 A
+SOLUTION_VALIDATION → INDEPENDENT_REVIEW
+  [RV-001-business] business_reviewer 4/5 · 明确覆盖四项任务，可按场景检验项目价值。
+  [RV-001-technical] technical_reviewer 5/5 · 首版组件和依赖清晰，可用本地数据测试。
+  [RV-001-security] security_reviewer 4/5 · 阻断 · 方案提供本地数据清空入口，但缺少操作确认及取消已安排通知的策略。
+  [RV-001-cost] cost_reviewer 4/5 · 估算依据具体，人员和工期仍待确认。
+  [RV-001-user_experience] user_reviewer 4/5 · 保留应用内待办有助于用户找回考试提醒。
+INDEPENDENT_REVIEW → REVIEW_AGGREGATION
+REVIEW_AGGREGATION → SOLUTION_REVISION
+  方案 v1 · 加权 4.25 · 退回
+  - 存在阻断性评审意见
+SOLUTION_REVISION → SOLUTION_GENERATION
+  评审 SC-001 要求整改
+SOLUTION_GENERATION → SOLUTION_VALIDATION
+  方案 v2 · A 本地优先首版 / B 本地首版加可选同步扩展 · 推荐 A
+SOLUTION_VALIDATION → INDEPENDENT_REVIEW
+  [RV-002-business] business_reviewer 4/5 · 明确覆盖四项任务，可按场景检验项目价值。
+  [RV-002-technical] technical_reviewer 5/5 · 首版组件和依赖清晰，可用本地数据测试。
+  [RV-002-security] security_reviewer 4/5 · 提供数据清除路径，且移除相应计划提醒。
+  [RV-002-cost] cost_reviewer 4/5 · 估算依据具体，人员和工期仍待确认。
+  [RV-002-user_experience] user_reviewer 4/5 · 保留应用内待办有助于用户找回考试提醒。
+INDEPENDENT_REVIEW → REVIEW_AGGREGATION
+REVIEW_AGGREGATION → REQUIREMENTS_GENERATION
+  方案 v2 · 加权 4.25 · 通过
+REQUIREMENTS_GENERATION → REQUIREMENTS_VALIDATION
+REQUIREMENTS_VALIDATION → HUMAN_APPROVAL
+当前状态 HUMAN_APPROVAL · 产物 D:\01zjgsu\26-27_1\SE\work\work1\outputs\2552bbbdb4bb4618b15f7603f31380fe
+需求规格 SRS-001 等待人工审批，请先查看 D:\01zjgsu\26-27_1\SE\work\work1\outputs\2552bbbdb4bb4618b15f7603f31380fe\RequirementsSpec.md。
+可用操作 approve（批准并冻结） / reject-spec（退回需求规格） / reject-solution（退回建设方案） / cancel（取消流程）

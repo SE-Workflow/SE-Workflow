@@ -1,0 +1,100 @@
+{
+  "run_id": "2552bbbdb4bb4618b15f7603f31380fe",
+  "mode": "mock",
+  "stage": "HUMAN_APPROVAL",
+  "revision": 199,
+  "model": "MockModelClient",
+  "configuration": {
+    "model": {
+      "name": "gpt-4o-mini",
+      "base_url": null,
+      "version": null,
+      "seed": null,
+      "timeout_seconds": 90.0,
+      "retries": 2,
+      "retry_delay_seconds": 0.5
+    },
+    "workflow": {
+      "completeness_threshold": 0.8,
+      "max_discussion_rounds": 3,
+      "max_agenda_messages": 60,
+      "max_agenda_tokens": 200000,
+      "max_agenda_seconds": 900.0,
+      "decision_mode": "consensus",
+      "expert_veto_topics": [
+        "constraints",
+        "risks"
+      ],
+      "vote_threshold": 0.67,
+      "vote_weights": {
+        "proposer": 1,
+        "critic": 1,
+        "domain_expert": 2,
+        "user_advocate": 1
+      },
+      "max_review_revisions": 3,
+      "max_validation_revisions": 2
+    },
+    "review": {
+      "threshold": 3.8,
+      "max_spread": 2,
+      "weights": {
+        "business": 0.2,
+        "technical": 0.25,
+        "security": 0.2,
+        "cost": 0.15,
+        "user_experience": 0.2
+      }
+    }
+  },
+  "libraries": {
+    "autogen-agentchat": "0.7.5",
+    "autogen-core": "0.7.5",
+    "autogen-ext": "0.7.5",
+    "openai": "1.109.1",
+    "pydantic": "2.14.4"
+  },
+  "versions": [
+    {
+      "id": "SP-001",
+      "version": 1,
+      "reason": "初次方案生成",
+      "validation_errors": []
+    },
+    {
+      "id": "SP-002",
+      "version": 2,
+      "reason": "评审 SC-001 要求整改",
+      "validation_errors": []
+    }
+  ],
+  "scorecards": [
+    {
+      "id": "SC-001",
+      "version": 1,
+      "score": 4.25,
+      "passed": false,
+      "reasons": [
+        "存在阻断性评审意见"
+      ]
+    },
+    {
+      "id": "SC-002",
+      "version": 2,
+      "score": 4.25,
+      "passed": true,
+      "reasons": []
+    }
+  ],
+  "specs": [
+    {
+      "version": 1,
+      "status": "draft",
+      "approval_id": null
+    }
+  ],
+  "escalation": null,
+  "error": null,
+  "failed_stage": null,
+  "recoverable": false
+}

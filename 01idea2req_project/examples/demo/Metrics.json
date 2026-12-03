@@ -1,0 +1,111 @@
+{
+  "prompt_tokens": 156554,
+  "completion_tokens": 7410,
+  "model_calls": 86,
+  "model_failures": 0,
+  "invalid_outputs": 0,
+  "stage_seconds": {
+    "INITIALIZED": 0.0,
+    "IDEA_CLARIFICATION": 0.0470000000204891,
+    "DISCUSSION": 1.7510000002221204,
+    "CONSENSUS_CHECK": 0.09600000001955777,
+    "SOLUTION_GENERATION": 0.0940000000409782,
+    "SOLUTION_VALIDATION": 0.030999999959021807,
+    "INDEPENDENT_REVIEW": 0.375,
+    "REVIEW_AGGREGATION": 0.03200000000651926,
+    "SOLUTION_REVISION": 0.0,
+    "REQUIREMENTS_GENERATION": 0.03200000000651926,
+    "REQUIREMENTS_VALIDATION": 0.01600000000325963
+  },
+  "run_mode": "mock",
+  "agenda": [
+    {
+      "id": "AG-001",
+      "rounds": 1,
+      "messages": 6,
+      "tokens": 5438,
+      "seconds": 0.251,
+      "status": "consensus",
+      "termination_reason": "规则验证通过"
+    },
+    {
+      "id": "AG-002",
+      "rounds": 1,
+      "messages": 6,
+      "tokens": 5855,
+      "seconds": 0.267,
+      "status": "consensus",
+      "termination_reason": "规则验证通过"
+    },
+    {
+      "id": "AG-003",
+      "rounds": 1,
+      "messages": 6,
+      "tokens": 6234,
+      "seconds": 0.172,
+      "status": "consensus",
+      "termination_reason": "规则验证通过"
+    },
+    {
+      "id": "AG-004",
+      "rounds": 1,
+      "messages": 6,
+      "tokens": 6707,
+      "seconds": 0.204,
+      "status": "consensus",
+      "termination_reason": "规则验证通过"
+    },
+    {
+      "id": "AG-005",
+      "rounds": 1,
+      "messages": 6,
+      "tokens": 7073,
+      "seconds": 0.187,
+      "status": "consensus",
+      "termination_reason": "规则验证通过"
+    },
+    {
+      "id": "AG-006",
+      "rounds": 1,
+      "messages": 6,
+      "tokens": 7484,
+      "seconds": 0.204,
+      "status": "consensus",
+      "termination_reason": "规则验证通过"
+    },
+    {
+      "id": "AG-007",
+      "rounds": 2,
+      "messages": 11,
+      "tokens": 18152,
+      "seconds": 0.375,
+      "status": "consensus",
+      "termination_reason": "规则验证通过"
+    },
+    {
+      "id": "AG-008",
+      "rounds": 1,
+      "messages": 6,
+      "tokens": 8326,
+      "seconds": 0.187,
+      "status": "consensus",
+      "termination_reason": "规则验证通过"
+    }
+  ],
+  "utterances_by_agent": {
+    "chair": 17,
+    "proposer": 9,
+    "critic": 9,
+    "domain_expert": 9,
+    "user_advocate": 9
+  },
+  "objection_count": 1,
+  "objection_response_rate": 1.0,
+  "consensus_coverage": 1.0,
+  "decision_coverage": 1.0,
+  "human_interventions": 0,
+  "proposal_revisions": 1,
+  "automatic_review_revisions": 1,
+  "first_review_passed": false,
+  "traceability_coverage": 1.0
+}
