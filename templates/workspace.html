@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}工作台 · SE Workflow Studio{% endblock %}
+{% block content %}
+<main class="studio-workspace">
+  <section class="studio-intro"><div><p class="eyebrow">SOFTWARE ENGINEERING WORKFLOW</p><h1>从一个想法，<br><span class="grad">走向清晰的软件开发流程。</span></h1><p class="studio-lede">先把需求讨论清楚，再形成设计规格、拆分任务和编排开发。每个阶段都有明确的输入、结果与下一步。</p><div class="studio-actions"><a class="btn-primary" href="/requirements">＋ 开始需求分析</a><a class="btn-ghost" href="/tools/planner">已有规格？进入任务编排 →</a></div></div><aside class="studio-guide"><span class="studio-label">从这里开始</span><h2>只有一个想法，也没关系。</h2><ol><li><b>描述你想做的产品</b><span>说明目标用户和核心功能，不完整的信息可以后续补充。</span></li><li><b>与 Agent 一起澄清需求</b><span>查看讨论、补充信息，必要时作出决定。</span></li><li><b>审阅并确认设计规格</b><span>下载可阅读的文档与结构化数据，为任务分解做好准备。</span></li></ol></aside></section>
+  <section aria-label="完整开发流程"><div class="section-title"><div><p class="eyebrow">YOUR DEVELOPMENT JOURNEY</p><h2>你可以清楚地知道，每一步在做什么。</h2></div></div><div class="studio-stage-grid">
+    <article class="studio-stage"><span class="studio-number">01</span><span class="studio-label">已接入</span><h3>需求与设计规格</h3><p>输入想法，完成澄清、讨论、方案评审与人工确认。</p><div class="studio-output">产出：需求规格 MD / JSON</div><a href="/requirements">开始或继续分析 →</a></article>
+    <article class="studio-stage"><span class="studio-number">02</span><span class="studio-label">已有原型</span><h3>任务分解</h3><p>将需求或规格拆成任务，明确工作内容和验收条件。</p><div class="studio-output">产出：任务清单</div><a href="/tools/planner">打开任务工具 →</a></article>
+    <article class="studio-stage"><span class="studio-number">03</span><span class="studio-label">已有原型</span><h3>Agent 编排</h3><p>查看任务依赖、并行关系和 Agent 分配，调整并保存流程图。</p><div class="studio-output">产出：开发任务编排图</div><a href="/tools/planner">查看编排工具 →</a></article>
+    <article class="studio-stage pending"><span class="studio-number">04</span><span class="studio-label">待接入</span><h3>执行与监控</h3><p>未来可在此查看实际执行进度、错误和交付结果。</p><div class="studio-output">产出：执行记录与交付文件</div><span class="muted">执行模块尚未接入</span></article>
+  </div><p class="studio-footnote">当前需求规格尚未自动传入任务工具；你可以先下载规格，再在任务工具中输入规格内容。执行阶段不会模拟成真实运行。</p></section>
+  <section><div class="section-title"><div><p class="eyebrow">CONTINUE YOUR WORK</p><h2>继续之前的需求流程</h2></div><button class="btn-ghost" id="refresh-runs">刷新记录</button></div><div class="studio-runs" id="recent-runs" aria-live="polite">正在读取服务端记录…</div></section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="/static/js/workspace.js" defer></script>{% endblock %}

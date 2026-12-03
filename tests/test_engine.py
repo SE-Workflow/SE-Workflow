@@ -654,7 +654,11 @@ class RoutesTests(unittest.TestCase):
     def test_index_and_settings_pages(self) -> None:
         index = self.client.get("/")
         self.assertEqual(index.status_code, 200)
-        self.assertIn("生成工作流程图", index.get_data(as_text=True))
+        self.assertIn("SE Workflow", index.get_data(as_text=True))
+        self.assertIn("/static/js/workspace.js", index.get_data(as_text=True))
+        planner = self.client.get("/tools/planner")
+        self.assertEqual(planner.status_code, 200)
+        self.assertIn("生成工作流程图", planner.get_data(as_text=True))
         settings = self.client.get("/settings")
         self.assertEqual(settings.status_code, 200)
         self.assertIn("密钥安全", settings.get_data(as_text=True))

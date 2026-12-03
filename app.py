@@ -61,6 +61,9 @@ app.config["JSON_SORT_KEYS"] = False
 
 store = PlanStore()
 
+from platform_a import bp as requirements_blueprint
+app.register_blueprint(requirements_blueprint)
+
 
 # ----------------------------------------------------------------------
 # 页面辅助
@@ -123,6 +126,11 @@ def _is_api() -> bool:
 # ----------------------------------------------------------------------
 @app.get("/")
 def index():
+    return render_template("workspace.html")
+
+
+@app.get("/tools/planner")
+def planner_page():
     return _index_page()
 
 
