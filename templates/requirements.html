@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block title %}需求与规格 · SE Workflow Studio{% endblock %}
+{% block content %}<main class="studio-workspace" id="requirements-root">{% include "requirements_panel.html" %}</main>{% endblock %}
+{% block scripts %}<script src="/static/js/requirements.js"></script><script>window.RequirementsWorkspace.mount(document.getElementById('requirements-root'),location.hash.slice(1));</script>{% endblock %}

@@ -1,0 +1,7 @@
+(() => {
+ const root=document.getElementById('recent-runs');
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const labels={INITIALIZED:'已创建',IDEA_CLARIFICATION:'正在澄清需求',WAITING_FOR_USER:'等待你补充信息',DISCUSSION:'Agent 正在讨论',CONSENSUS_CHECK:'正在核对讨论结论',HUMAN_ESCALATION:'需要你作出决定',SOLUTION_GENERATION:'正在生成方案',SOLUTION_VALIDATION:'正在校验方案',SOLUTION_REVISION:'正在修改方案',INDEPENDENT_REVIEW:'正在独立评审',REVIEW_AGGREGATION:'正在汇总评审',REQUIREMENTS_GENERATION:'正在生成设计规格',REQUIREMENTS_VALIDATION:'正在检查设计规格',HUMAN_APPROVAL:'等待你审批规格',COMPLETED:'规格已确认',FAILED:'运行失败，可查看后重试',CANCELLED:'已取消'};
+ async function load(){root.textContent='正在读取服务端记录…';try{const response=await fetch('/api/requirements/runs');const data=await response.json();if(!response.ok)throw Error(data.error||'读取失败');root.innerHTML=data.runs.length?data.runs.map(r=>`<a class="studio-run" href="/requirements#${encodeURIComponent(r.run_id)}"><div><span class="studio-label">${r.mode==='mock'?'Mock 演示':'真实模型'}</span><h3>${esc(r.idea.slice(0,70))}${r.idea.length>70?'…':''}</h3><p>${esc(labels[r.stage]||r.stage)}</p></div><div class="studio-run-end"><small>${esc(new Date(r.at).toLocaleString('zh-CN'))}</small><b>继续查看 →</b></div></a>`).join(''):'<div class="studio-empty"><h3>还没有需求流程</h3><p>点击“开始需求分析”，从一个想法开始。也可以先选择 Mock 课程案例体验完整流程。</p></div>';}catch(e){root.innerHTML=`<div class="studio-empty"><h3>暂时无法读取记录</h3><p>${esc(e.message)}</p><a href="/requirements">前往需求工作区检查 →</a></div>`;}}
+ document.getElementById('refresh-runs').onclick=load;load();
+})();

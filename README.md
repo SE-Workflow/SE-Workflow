@@ -1,5 +1,23 @@
 # SE Workflow Studio · V5
 
+## 统一紫色工作台
+
+全站复用原 Studio 紫色主题、顶部导航与公共模板。首页 `/` 提供阶段说明和服务端需求记录；`/requirements` 是同一网站的需求分析工作页；`/tools/planner` 保留任务分解与可编辑编排图；`/settings` 为原工具配置页。页面没有第二套平台、iframe 或绿色导航。
+
+启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
+
+需求工作页连接 `01idea2req_project` 的真实后端，支持后台讨论、人工补充/裁决、方案与评审、按版本确认和 MD/JSON 下载。真实模型读取 `01idea2req_project/.env` 中的 `MODEL_API_KEY`、`MODEL_NAME`、`MODEL_BASE_URL`，改配置后重启服务；会产生 API 用量。Mock 明确使用固定课程管理案例。
+
+需求记录保存于 `data/idea2req_platform/workflows.sqlite3`，页面每 3 秒同步状态。适用于本机单服务进程运行；多进程部署前需引入跨进程任务管理。服务中断后可从历史记录恢复非人工等待节点。
+
+当前需求规格尚未自动传到任务工具，可先下载规格并手动输入；任务分解/编排为已有原型，实际代码执行和执行监控尚未接入，首页明确说明能力边界。
+
+公共模板与主题：`templates/base.html`、`static/css/style.css`、`static/css/workspace.css`。工作台：`templates/workspace.html`、`static/js/workspace.js`。需求页面：`templates/requirements.html`、`templates/requirements_panel.html`、`static/js/requirements.js`。连接层：`platform_a.py`；原需求模块代码不做 UI 改动。
+
+验证：`python -m unittest discover -s tests`。测试使用 Mock 和本地假服务，不消耗真实 API 额度。
+
+---
+
 > 输入一句需求，由**大模型分两阶段**完成「任务分解 + Agent 编排」，最终只呈现为**一幅可编辑的工作流程图**。
 
 - **方框 = 分解出来的任务**：名称、描述、所属模块、优先级、工作量、验收标准、承接 Agent。
