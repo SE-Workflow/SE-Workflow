@@ -1,0 +1,960 @@
+{
+  "overview": {
+    "product_name": "智能课程管理系统",
+    "owners": [
+      "产品与研发负责人待确认"
+    ],
+    "target_users": [
+      "大学生"
+    ],
+    "core_value": "在一个移动端入口安排大学学习任务",
+    "scope_in": [
+      "课程表、作业、考试提醒和可编辑的学习计划"
+    ],
+    "scope_out": [
+      "学校账号接入、校方课表同步、多人协作"
+    ]
+  },
+  "background": {
+    "context": "学生分散使用课程表、备忘录和闹钟，遇到课程调整时需要重复维护",
+    "pain_points": [
+      "作业截止时间遗漏、考试忘记设置提醒和任务冲突难以识别"
+    ],
+    "scenarios": [
+      "学期初录入课表、每周规划学习和考试前复习"
+    ],
+    "goals": [
+      "帮助学生管理课程表、记录作业、提醒考试时间，并根据学习任务生成个性化学习计划"
+    ],
+    "success_criteria": [
+      "通过课程冲突检测、作业状态切换、考试提醒和可编辑学习计划四项验收"
+    ]
+  },
+  "interaction": {
+    "structure": "移动端首屏展示四个模块和待办概览，设置页提供权限管理和清空数据。",
+    "operation_flow": [
+      "进入任务模块",
+      "录入或更新信息",
+      "核对保存结果及可能的冲突"
+    ],
+    "logic": "冲突中止覆盖写入，已保存数据允许编辑。",
+    "normal_state": "显示已保存数据和适用的提醒状态",
+    "loading_state": "显示正在计算计划，保留已有计划",
+    "error_state": "显示失败原因与可执行的恢复步骤",
+    "key_operations": [
+      "新增课程",
+      "切换作业状态",
+      "设置考试提醒",
+      "生成计划",
+      "清空学习数据"
+    ]
+  },
+  "technical": {
+    "architecture": "移动界面 → 业务模块 → 仓储与 SQLite，通知走系统服务",
+    "stack": [
+      "移动端框架待选定",
+      "SQLite",
+      "操作系统本地通知"
+    ],
+    "modules": [
+      "课表冲突检测",
+      "作业记录",
+      "考试提醒",
+      "学习计划"
+    ],
+    "data_flow": [
+      "录入后校验边界",
+      "写入本地数据库",
+      "读取入库数据并更新界面或通知"
+    ],
+    "key_logic": [
+      "用时间区间重叠判断冲突",
+      "按截止时间与空闲时段生成草案"
+    ],
+    "dependencies": [
+      "系统通知权限",
+      "移动设备本地存储"
+    ]
+  },
+  "constraints": [
+    "首版使用移动端本地存储和手动录入，暂不接入学校账号或校方课表接口",
+    "系统通知须由用户授权"
+  ],
+  "assumptions": [
+    "开发工时、目标设备版本和性能基线待确认",
+    "未提供面向学生的统计数据"
+  ],
+  "version": 1,
+  "proposal_version": 2,
+  "run_mode": "mock",
+  "requirements": [
+    {
+      "requirement_id": "FR-001",
+      "details": {
+        "name": "录入并检测课程冲突",
+        "description": "学生确认前，重叠时段的课程不能覆盖既有记录。",
+        "priority": "P0",
+        "acceptance": [
+          "尝试为周二 09:30–10:30 写入课程，已有 09:00–10:00 时显示对应冲突且保留旧记录。"
+        ],
+        "source_ids": [
+          "DEC-001",
+          "DEC-002",
+          "DEC-003"
+        ],
+        "solution_sections": [
+          "A.goals",
+          "A.core_functions",
+          "A.scope_in"
+        ],
+        "kind": "FR",
+        "module": "课程表",
+        "preconditions": [
+          "用户已打开对应功能并可访问本地存储"
+        ],
+        "inputs": [
+          "课程名称、起止时间与上课地点"
+        ],
+        "outputs": [
+          "课程记录或冲突提示"
+        ],
+        "normal_flow": [
+          "填写并提交信息",
+          "验证约束并刷新记录"
+        ],
+        "business_rules": [
+          "学生确认前，重叠时段的课程不能覆盖既有记录。"
+        ],
+        "error_handling": [
+          "保存失败时显示错误并保留提交前的已保存数据"
+        ],
+        "boundaries": [
+          "时间格式无效或起止时间颠倒时阻止保存"
+        ]
+      },
+      "tests": [
+        {
+          "test_id": "AC-FR-001-01",
+          "criterion": "尝试为周二 09:30–10:30 写入课程，已有 09:00–10:00 时显示对应冲突且保留旧记录。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "FR-002",
+      "details": {
+        "name": "切换作业状态",
+        "description": "已完成作业保留原截止时间与完成状态。",
+        "priority": "P0",
+        "acceptance": [
+          "将一条待完成作业标为完成并重启应用，列表仍显示已完成，截止时间保持原值。"
+        ],
+        "source_ids": [
+          "DEC-002"
+        ],
+        "solution_sections": [
+          "A.core_functions"
+        ],
+        "kind": "FR",
+        "module": "作业",
+        "preconditions": [
+          "用户已打开对应功能并可访问本地存储"
+        ],
+        "inputs": [
+          "作业标题、截止时间、完成状态"
+        ],
+        "outputs": [
+          "更新后的作业记录"
+        ],
+        "normal_flow": [
+          "填写并提交信息",
+          "验证约束并刷新记录"
+        ],
+        "business_rules": [
+          "已完成作业保留原截止时间与完成状态。"
+        ],
+        "error_handling": [
+          "保存失败时显示错误并保留提交前的已保存数据"
+        ],
+        "boundaries": [
+          "时间格式无效或起止时间颠倒时阻止保存"
+        ]
+      },
+      "tests": [
+        {
+          "test_id": "AC-FR-002-01",
+          "criterion": "将一条待完成作业标为完成并重启应用，列表仍显示已完成，截止时间保持原值。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "FR-003",
+      "details": {
+        "name": "安排考试提醒",
+        "description": "未授权系统通知时仍应保存考试和应用内待办。",
+        "priority": "P0",
+        "acceptance": [
+          "关闭通知权限后保存一科考试，应用内待办可见，系统通知未被安排。"
+        ],
+        "source_ids": [
+          "DEC-007",
+          "DEC-008"
+        ],
+        "solution_sections": [
+          "A.process",
+          "A.acceptance"
+        ],
+        "kind": "FR",
+        "module": "考试",
+        "preconditions": [
+          "用户已打开对应功能并可访问本地存储"
+        ],
+        "inputs": [
+          "考试时间和提前提醒时长"
+        ],
+        "outputs": [
+          "通知计划或应用内待办"
+        ],
+        "normal_flow": [
+          "填写并提交信息",
+          "验证约束并刷新记录"
+        ],
+        "business_rules": [
+          "未授权系统通知时仍应保存考试和应用内待办。"
+        ],
+        "error_handling": [
+          "保存失败时显示错误并保留提交前的已保存数据"
+        ],
+        "boundaries": [
+          "时间格式无效或起止时间颠倒时阻止保存"
+        ]
+      },
+      "tests": [
+        {
+          "test_id": "AC-FR-003-01",
+          "criterion": "关闭通知权限后保存一科考试，应用内待办可见，系统通知未被安排。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "FR-004",
+      "details": {
+        "name": "生成可编辑计划",
+        "description": "排程按截止日期处理任务并避开已占用时段。",
+        "priority": "P0",
+        "acceptance": [
+          "输入一项 90 分钟任务及一段 60 分钟空闲时间，未排入项可见；修改空闲时间后可以重排。"
+        ],
+        "source_ids": [
+          "DEC-002",
+          "DEC-008"
+        ],
+        "solution_sections": [
+          "A.core_functions",
+          "A.acceptance"
+        ],
+        "kind": "FR",
+        "module": "学习计划",
+        "preconditions": [
+          "用户已打开对应功能并可访问本地存储"
+        ],
+        "inputs": [
+          "学习任务、截止时间与可用时间段"
+        ],
+        "outputs": [
+          "计划草案和未排入的任务"
+        ],
+        "normal_flow": [
+          "填写并提交信息",
+          "验证约束并刷新记录"
+        ],
+        "business_rules": [
+          "排程按截止日期处理任务并避开已占用时段。"
+        ],
+        "error_handling": [
+          "保存失败时显示错误并保留提交前的已保存数据"
+        ],
+        "boundaries": [
+          "时间格式无效或起止时间颠倒时阻止保存"
+        ]
+      },
+      "tests": [
+        {
+          "test_id": "AC-FR-004-01",
+          "criterion": "输入一项 90 分钟任务及一段 60 分钟空闲时间，未排入项可见；修改空闲时间后可以重排。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "NFR-001",
+      "details": {
+        "name": "清除学习数据",
+        "description": "学生可清空课程、任务及考试提醒。",
+        "priority": "P0",
+        "acceptance": [
+          "创建课程和考试提醒后确认清除，记录列表为空且对应通知计划已被取消。"
+        ],
+        "source_ids": [
+          "DEC-005",
+          "RV-001-security"
+        ],
+        "solution_sections": [
+          "A.risks"
+        ],
+        "kind": "NFR",
+        "category": "security"
+      },
+      "tests": [
+        {
+          "test_id": "AC-NFR-001-01",
+          "criterion": "创建课程和考试提醒后确认清除，记录列表为空且对应通知计划已被取消。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "NFR-002",
+      "details": {
+        "name": "离线运行",
+        "description": "经确认的移动系统版本可离线使用四个模块。",
+        "priority": "P0",
+        "acceptance": [
+          "在一台目标测试设备开启飞行模式，完成四项验收。拒绝通知时应用内待办可用。"
+        ],
+        "source_ids": [
+          "DEC-004"
+        ],
+        "solution_sections": [
+          "A.architecture"
+        ],
+        "kind": "NFR",
+        "category": "compatibility"
+      },
+      "tests": [
+        {
+          "test_id": "AC-NFR-002-01",
+          "criterion": "在一台目标测试设备开启飞行模式，完成四项验收。拒绝通知时应用内待办可用。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "NFR-003",
+      "details": {
+        "name": "提醒失败可恢复",
+        "description": "通知不可用时保留考试记录与替代提示。",
+        "priority": "P0",
+        "acceptance": [
+          "关闭系统提醒后重新打开应用，原考试和应用内待办仍可查看。"
+        ],
+        "source_ids": [
+          "DEC-007"
+        ],
+        "solution_sections": [
+          "A.process"
+        ],
+        "kind": "NFR",
+        "category": "reliability"
+      },
+      "tests": [
+        {
+          "test_id": "AC-NFR-003-01",
+          "criterion": "关闭系统提醒后重新打开应用，原考试和应用内待办仍可查看。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "NFR-004",
+      "details": {
+        "name": "可版本化维护",
+        "description": "每个版本维护四项验收和数据库初始化步骤。",
+        "priority": "P0",
+        "acceptance": [
+          "在全新测试设备按版本说明初始化，四项验收可复验。"
+        ],
+        "source_ids": [
+          "DEC-006"
+        ],
+        "solution_sections": [
+          "A.cost_estimate"
+        ],
+        "kind": "NFR",
+        "category": "maintainability"
+      },
+      "tests": [
+        {
+          "test_id": "AC-NFR-004-01",
+          "criterion": "在全新测试设备按版本说明初始化，四项验收可复验。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "NFR-005",
+      "details": {
+        "name": "计划生成响应时间",
+        "description": "候选响应目标为 2 秒内，设备和数据基线待确认。",
+        "priority": "P1",
+        "acceptance": [
+          "在验收前确认的测试设备与 20 条任务上运行 10 次，至少 9 次于 2 秒内得到草案。"
+        ],
+        "source_ids": [
+          "DEC-008"
+        ],
+        "solution_sections": [
+          "A.acceptance"
+        ],
+        "kind": "NFR",
+        "category": "performance"
+      },
+      "tests": [
+        {
+          "test_id": "AC-NFR-005-01",
+          "criterion": "在验收前确认的测试设备与 20 条任务上运行 10 次，至少 9 次于 2 秒内得到草案。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "NFR-006",
+      "details": {
+        "name": "模块入口清晰",
+        "description": "首屏能直接进入课表、作业、考试和学习计划。",
+        "priority": "P0",
+        "acceptance": [
+          "从首屏分别用一次操作进入四个功能模块。"
+        ],
+        "source_ids": [
+          "DEC-002"
+        ],
+        "solution_sections": [
+          "A.core_functions"
+        ],
+        "kind": "NFR",
+        "category": "usability"
+      },
+      "tests": [
+        {
+          "test_id": "AC-NFR-006-01",
+          "criterion": "从首屏分别用一次操作进入四个功能模块。"
+        }
+      ]
+    },
+    {
+      "requirement_id": "NFR-007",
+      "details": {
+        "name": "外部数据源可扩展",
+        "description": "课程数据访问集中在存储接口，保留后续授权数据源接入空间。",
+        "priority": "P0",
+        "acceptance": [
+          "对课程存储接口替换成内存测试实现，课程新增和查询用例仍通过。"
+        ],
+        "source_ids": [
+          "DEC-004"
+        ],
+        "solution_sections": [
+          "A.architecture"
+        ],
+        "kind": "NFR",
+        "category": "scalability"
+      },
+      "tests": [
+        {
+          "test_id": "AC-NFR-007-01",
+          "criterion": "对课程存储接口替换成内存测试实现，课程新增和查询用例仍通过。"
+        }
+      ]
+    }
+  ],
+  "status": "draft",
+  "traceability": {
+    "spec_version": 1,
+    "rows": [
+      {
+        "requirement_id": "FR-001",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-001",
+          "AG-002",
+          "AG-003"
+        ],
+        "decision_ids": [
+          "DEC-001",
+          "DEC-002",
+          "DEC-003"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.core_functions",
+          "A.goals",
+          "A.scope_in"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [
+          "RV-002-business"
+        ],
+        "test_ids": [
+          "AC-FR-001-01"
+        ]
+      },
+      {
+        "requirement_id": "FR-002",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-002"
+        ],
+        "decision_ids": [
+          "DEC-002"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.core_functions"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [],
+        "test_ids": [
+          "AC-FR-002-01"
+        ]
+      },
+      {
+        "requirement_id": "FR-003",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-007",
+          "AG-008"
+        ],
+        "decision_ids": [
+          "DEC-007",
+          "DEC-008"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.acceptance",
+          "A.process"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [
+          "RV-002-user_experience"
+        ],
+        "test_ids": [
+          "AC-FR-003-01"
+        ]
+      },
+      {
+        "requirement_id": "FR-004",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-002",
+          "AG-008"
+        ],
+        "decision_ids": [
+          "DEC-002",
+          "DEC-008"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.acceptance",
+          "A.core_functions"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [],
+        "test_ids": [
+          "AC-FR-004-01"
+        ]
+      },
+      {
+        "requirement_id": "NFR-001",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-005"
+        ],
+        "decision_ids": [
+          "DEC-005"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.risks"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [
+          "RV-001-security",
+          "RV-002-security"
+        ],
+        "test_ids": [
+          "AC-NFR-001-01"
+        ]
+      },
+      {
+        "requirement_id": "NFR-002",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-004"
+        ],
+        "decision_ids": [
+          "DEC-004"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.architecture"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [
+          "RV-002-technical"
+        ],
+        "test_ids": [
+          "AC-NFR-002-01"
+        ]
+      },
+      {
+        "requirement_id": "NFR-003",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-007"
+        ],
+        "decision_ids": [
+          "DEC-007"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.process"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [
+          "RV-002-user_experience"
+        ],
+        "test_ids": [
+          "AC-NFR-003-01"
+        ]
+      },
+      {
+        "requirement_id": "NFR-004",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-006"
+        ],
+        "decision_ids": [
+          "DEC-006"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.cost_estimate"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [
+          "RV-002-cost"
+        ],
+        "test_ids": [
+          "AC-NFR-004-01"
+        ]
+      },
+      {
+        "requirement_id": "NFR-005",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-008"
+        ],
+        "decision_ids": [
+          "DEC-008"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.acceptance"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [],
+        "test_ids": [
+          "AC-NFR-005-01"
+        ]
+      },
+      {
+        "requirement_id": "NFR-006",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-002"
+        ],
+        "decision_ids": [
+          "DEC-002"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.core_functions"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [],
+        "test_ids": [
+          "AC-NFR-006-01"
+        ]
+      },
+      {
+        "requirement_id": "NFR-007",
+        "idea_id": "IDEA-001",
+        "agenda_ids": [
+          "AG-004"
+        ],
+        "decision_ids": [
+          "DEC-004"
+        ],
+        "human_decision_ids": [],
+        "proposal_id": "SP-002",
+        "section_ids": [
+          "A.architecture"
+        ],
+        "scorecard_id": "SC-002",
+        "review_ids": [
+          "RV-002-technical"
+        ],
+        "test_ids": [
+          "AC-NFR-007-01"
+        ]
+      }
+    ],
+    "reverse": {
+      "AC-FR-001-01": [
+        "FR-001"
+      ],
+      "AG-001": [
+        "FR-001"
+      ],
+      "AG-002": [
+        "FR-001",
+        "FR-002",
+        "FR-004",
+        "NFR-006"
+      ],
+      "AG-003": [
+        "FR-001"
+      ],
+      "DEC-001": [
+        "FR-001"
+      ],
+      "DEC-002": [
+        "FR-001",
+        "FR-002",
+        "FR-004",
+        "NFR-006"
+      ],
+      "DEC-003": [
+        "FR-001"
+      ],
+      "IDEA-001": [
+        "FR-001",
+        "FR-002",
+        "FR-003",
+        "FR-004",
+        "NFR-001",
+        "NFR-002",
+        "NFR-003",
+        "NFR-004",
+        "NFR-005",
+        "NFR-006",
+        "NFR-007"
+      ],
+      "RV-002-business": [
+        "FR-001"
+      ],
+      "SC-002": [
+        "FR-001",
+        "FR-002",
+        "FR-003",
+        "FR-004",
+        "NFR-001",
+        "NFR-002",
+        "NFR-003",
+        "NFR-004",
+        "NFR-005",
+        "NFR-006",
+        "NFR-007"
+      ],
+      "SP-002": [
+        "FR-001",
+        "FR-002",
+        "FR-003",
+        "FR-004",
+        "NFR-001",
+        "NFR-002",
+        "NFR-003",
+        "NFR-004",
+        "NFR-005",
+        "NFR-006",
+        "NFR-007"
+      ],
+      "SP-002/A.core_functions": [
+        "FR-001",
+        "FR-002",
+        "FR-004",
+        "NFR-006"
+      ],
+      "SP-002/A.goals": [
+        "FR-001"
+      ],
+      "SP-002/A.scope_in": [
+        "FR-001"
+      ],
+      "AC-FR-002-01": [
+        "FR-002"
+      ],
+      "AC-FR-003-01": [
+        "FR-003"
+      ],
+      "AG-007": [
+        "FR-003",
+        "NFR-003"
+      ],
+      "AG-008": [
+        "FR-003",
+        "FR-004",
+        "NFR-005"
+      ],
+      "DEC-007": [
+        "FR-003",
+        "NFR-003"
+      ],
+      "DEC-008": [
+        "FR-003",
+        "FR-004",
+        "NFR-005"
+      ],
+      "RV-002-user_experience": [
+        "FR-003",
+        "NFR-003"
+      ],
+      "SP-002/A.acceptance": [
+        "FR-003",
+        "FR-004",
+        "NFR-005"
+      ],
+      "SP-002/A.process": [
+        "FR-003",
+        "NFR-003"
+      ],
+      "AC-FR-004-01": [
+        "FR-004"
+      ],
+      "AC-NFR-001-01": [
+        "NFR-001"
+      ],
+      "AG-005": [
+        "NFR-001"
+      ],
+      "DEC-005": [
+        "NFR-001"
+      ],
+      "RV-001-security": [
+        "NFR-001"
+      ],
+      "RV-002-security": [
+        "NFR-001"
+      ],
+      "SP-002/A.risks": [
+        "NFR-001"
+      ],
+      "AC-NFR-002-01": [
+        "NFR-002"
+      ],
+      "AG-004": [
+        "NFR-002",
+        "NFR-007"
+      ],
+      "DEC-004": [
+        "NFR-002",
+        "NFR-007"
+      ],
+      "RV-002-technical": [
+        "NFR-002",
+        "NFR-007"
+      ],
+      "SP-002/A.architecture": [
+        "NFR-002",
+        "NFR-007"
+      ],
+      "AC-NFR-003-01": [
+        "NFR-003"
+      ],
+      "AC-NFR-004-01": [
+        "NFR-004"
+      ],
+      "AG-006": [
+        "NFR-004"
+      ],
+      "DEC-006": [
+        "NFR-004"
+      ],
+      "RV-002-cost": [
+        "NFR-004"
+      ],
+      "SP-002/A.cost_estimate": [
+        "NFR-004"
+      ],
+      "AC-NFR-005-01": [
+        "NFR-005"
+      ],
+      "AC-NFR-006-01": [
+        "NFR-006"
+      ],
+      "AC-NFR-007-01": [
+        "NFR-007"
+      ]
+    },
+    "remediations": [
+      {
+        "review_id": "RV-001-security",
+        "prior_version": 1,
+        "addressed_in": "SP-002",
+        "section_ids": [
+          "A.risks"
+        ],
+        "change": "在设置中提供带确认的清空操作，清除本地记录并取消其计划通知。"
+      }
+    ],
+    "coverage": 1.0,
+    "errors": []
+  },
+  "open_issues": [
+    {
+      "issue_id": "OI-001",
+      "agenda_id": "AG-004",
+      "summary": "校方课表接口的可用性及授权方式待确认，首版继续使用手动录入。",
+      "source_ids": [
+        "UT-004-01-04"
+      ],
+      "decision_owner": "项目负责人（待确认）",
+      "status": "open",
+      "critical": false
+    }
+  ],
+  "dissent": [
+    {
+      "dissent_id": "DS-UT-007-01-03",
+      "source_id": "UT-007-01-03",
+      "speaker": "critic",
+      "summary": "拒绝通知权限后没有提醒替代路径。",
+      "status": "addressed"
+    },
+    {
+      "dissent_id": "DS-RV-001-security",
+      "source_id": "RV-001-security",
+      "speaker": "security_reviewer",
+      "summary": "方案提供本地数据清空入口，但缺少操作确认及取消已安排通知的策略。",
+      "status": "addressed"
+    }
+  ],
+  "risks": [
+    {
+      "description": "通知权限被关闭时无法显示系统考试提醒",
+      "mitigation": "显示应用内待办"
+    },
+    {
+      "description": "课程表及考试数据可能遗留在设备上",
+      "mitigation": "在设置中提供带确认的清空操作，清除本地记录并取消其计划通知。"
+    }
+  ],
+  "human_decisions": [],
+  "authored_on": "2026-12-01T04:41:40.091490Z",
+  "validation_errors": [],
+  "approval_id": null
+}

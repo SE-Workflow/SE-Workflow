@@ -1,0 +1,264 @@
+{
+  "options": [
+    {
+      "option_id": "A",
+      "name": "本地优先首版",
+      "goals": [
+        "集中执行课程、作业、考试时间和学习计划四项学生任务"
+      ],
+      "scope_in": [
+        "移动端手工录入课表与任务",
+        "考试提醒与计划编辑"
+      ],
+      "scope_out": [
+        "学校账号接入",
+        "校方课表实时同步",
+        "多人协作"
+      ],
+      "core_functions": [
+        "带冲突检测的课程表",
+        "作业及完成状态",
+        "本地考试通知",
+        "可编辑学习计划"
+      ],
+      "architecture": "移动端界面 → 应用服务 → 本地 SQLite 与系统通知接口",
+      "process": [
+        "录入课程或学习任务后校验冲突并保存",
+        "为考试设置系统提醒，权限关闭时保留应用内待办",
+        "按截止日期和可用时段生成计划并允许用户编辑"
+      ],
+      "technology": [
+        "移动端运行时与系统通知",
+        "SQLite",
+        "基于截止时间的本地排序"
+      ],
+      "implementation": [
+        "完成课程、作业和考试的数据模型",
+        "实现权限降级、计划生成和验收用例",
+        "整理本地数据清理和版本迁移步骤"
+      ],
+      "dependencies": [
+        "目标移动系统的通知与存储权限",
+        "试用者提供用于验收的虚拟课表数据"
+      ],
+      "cost_estimate": {
+        "resources": [
+          "移动端实现、测试及维护工时待确认",
+          "使用自有测试设备"
+        ],
+        "basis": "按四项验收场景拆分工作量，暂以本地版本作为估算基线。",
+        "assumptions": [
+          "目标移动系统版本和投入工时待验收人确认"
+        ]
+      },
+      "risks": [
+        {
+          "description": "通知权限被关闭时无法显示系统考试提醒",
+          "mitigation": "显示应用内待办"
+        },
+        {
+          "description": "课程表及考试数据可能遗留在设备上",
+          "mitigation": "在设置中提供带确认的清空操作，清除本地记录并取消其计划通知。"
+        }
+      ],
+      "advantages": [
+        "无需校方授权即可验证首版"
+      ],
+      "disadvantages": [
+        "设备之间不自动同步"
+      ],
+      "acceptance": [
+        "课程时段重叠时显示冲突",
+        "作业可在待完成与已完成间切换",
+        "在允许通知时创建考试提醒",
+        "学习计划可编辑且不与已占用时段重叠"
+      ]
+    },
+    {
+      "option_id": "B",
+      "name": "本地首版加可选同步扩展",
+      "goals": [
+        "集中执行课程、作业、考试时间和学习计划四项学生任务"
+      ],
+      "scope_in": [
+        "本地四项能力",
+        "首版验收完成后评估跨设备同步扩展"
+      ],
+      "scope_out": [
+        "学校账号接入",
+        "校方课表实时同步",
+        "多人协作"
+      ],
+      "core_functions": [
+        "带冲突检测的课程表",
+        "作业及完成状态",
+        "本地考试通知",
+        "可编辑学习计划"
+      ],
+      "architecture": "移动端保留离线数据源，通过显式授权的增量适配器预留后续跨设备同步",
+      "process": [
+        "录入课程或学习任务后校验冲突并保存",
+        "为考试设置系统提醒，权限关闭时保留应用内待办",
+        "按截止日期和可用时段生成计划并允许用户编辑"
+      ],
+      "technology": [
+        "移动端运行时与系统通知",
+        "SQLite",
+        "基于截止时间的本地排序"
+      ],
+      "implementation": [
+        "完成课程、作业和考试的数据模型",
+        "实现权限降级、计划生成和验收用例",
+        "整理本地数据清理和版本迁移步骤"
+      ],
+      "dependencies": [
+        "目标移动系统的通知与存储权限",
+        "试用者提供用于验收的虚拟课表数据"
+      ],
+      "cost_estimate": {
+        "resources": [
+          "移动端实现、测试及维护工时待确认",
+          "使用自有测试设备"
+        ],
+        "basis": "按四项验收场景拆分工作量，暂以本地版本作为估算基线。",
+        "assumptions": [
+          "目标移动系统版本和投入工时待验收人确认"
+        ]
+      },
+      "risks": [
+        {
+          "description": "通知权限被关闭时无法显示系统考试提醒",
+          "mitigation": "显示应用内待办"
+        },
+        {
+          "description": "课程表及考试数据可能遗留在设备上",
+          "mitigation": "在设置中提供带确认的清空操作，清除本地记录并取消其计划通知。"
+        }
+      ],
+      "advantages": [
+        "未来可服务更换设备的学生"
+      ],
+      "disadvantages": [
+        "同步冲突和授权验证增加后续维护成本"
+      ],
+      "acceptance": [
+        "课程时段重叠时显示冲突",
+        "作业可在待完成与已完成间切换",
+        "在允许通知时创建考试提醒",
+        "学习计划可编辑且不与已占用时段重叠"
+      ]
+    }
+  ],
+  "comparison": [
+    "A 将首版集中于本地验收，B 在完成首版后增加可选的跨设备同步设计。",
+    "A 依赖少、交付路径短。B 有后续同步价值，需要验证授权和冲突处理。"
+  ],
+  "recommended_option_id": "A",
+  "recommendation_reason": "A 可以在没有校方接口的情况下完成明确的四项验收，适用于首版。",
+  "decision_links": [
+    {
+      "decision_id": "DEC-001",
+      "section_id": "A.goals",
+      "implementation": "首版集中管理课程、作业、考试和学习计划，每项能力可独立演示。"
+    },
+    {
+      "decision_id": "DEC-001",
+      "section_id": "B.goals",
+      "implementation": "首版集中管理课程、作业、考试和学习计划，每项能力可独立演示。"
+    },
+    {
+      "decision_id": "DEC-002",
+      "section_id": "A.core_functions",
+      "implementation": "支持日历查看课程、作业状态切换、考试提醒和按任务生成可编辑学习计划。"
+    },
+    {
+      "decision_id": "DEC-002",
+      "section_id": "B.core_functions",
+      "implementation": "支持日历查看课程、作业状态切换、考试提醒和按任务生成可编辑学习计划。"
+    },
+    {
+      "decision_id": "DEC-003",
+      "section_id": "A.scope_in",
+      "implementation": "首版支持移动端手动录入，学校账号、校方课表同步和协作功能延期。"
+    },
+    {
+      "decision_id": "DEC-003",
+      "section_id": "B.scope_in",
+      "implementation": "首版支持移动端手动录入，学校账号、校方课表同步和协作功能延期。"
+    },
+    {
+      "decision_id": "DEC-004",
+      "section_id": "A.architecture",
+      "implementation": "用移动端本地持久化和系统本地通知实现，校方接口列为后续调研。"
+    },
+    {
+      "decision_id": "DEC-004",
+      "section_id": "B.architecture",
+      "implementation": "用移动端本地持久化和系统本地通知实现，校方接口列为后续调研。"
+    },
+    {
+      "decision_id": "DEC-005",
+      "section_id": "A.risks",
+      "implementation": "学习数据保存在设备本地，通知按系统授权运行，产品提供清空数据入口。"
+    },
+    {
+      "decision_id": "DEC-005",
+      "section_id": "B.risks",
+      "implementation": "学习数据保存在设备本地，通知按系统授权运行，产品提供清空数据入口。"
+    },
+    {
+      "decision_id": "DEC-006",
+      "section_id": "A.cost_estimate",
+      "implementation": "先完成本地首版的四项验收，按功能拆分工作量，开发工期与成本待确认。"
+    },
+    {
+      "decision_id": "DEC-006",
+      "section_id": "B.cost_estimate",
+      "implementation": "先完成本地首版的四项验收，按功能拆分工作量，开发工期与成本待确认。"
+    },
+    {
+      "decision_id": "DEC-007",
+      "section_id": "A.process",
+      "implementation": "拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。"
+    },
+    {
+      "decision_id": "DEC-007",
+      "section_id": "B.process",
+      "implementation": "拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。"
+    },
+    {
+      "decision_id": "DEC-008",
+      "section_id": "A.acceptance",
+      "implementation": "以课程冲突检测、作业状态切换、考试提醒和可编辑学习计划作为端到端验收。"
+    },
+    {
+      "decision_id": "DEC-008",
+      "section_id": "B.acceptance",
+      "implementation": "以课程冲突检测、作业状态切换、考试提醒和可编辑学习计划作为端到端验收。"
+    }
+  ],
+  "issue_plans": [
+    {
+      "issue_id": "OI-001",
+      "section_id": "A.dependencies",
+      "treatment": "保持首版本地实现，开展资料核查后由项目负责人确认下一步。",
+      "impact": "后续扩展的时间与集成边界",
+      "risk": "外部授权及维护成本暂无法估计",
+      "decision_owner": "项目负责人（待确认）",
+      "status": "open"
+    }
+  ],
+  "review_responses": [
+    {
+      "review_id": "RV-001-security",
+      "section_ids": [
+        "A.risks"
+      ],
+      "change": "在设置中提供带确认的清空操作，清除本地记录并取消其计划通知。"
+    }
+  ],
+  "proposal_id": "SP-002",
+  "version": 2,
+  "revision_reason": "评审 SC-001 要求整改",
+  "validation_errors": []
+}

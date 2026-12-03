@@ -1,0 +1,105 @@
+{
+  "scorecard_id": "SC-002",
+  "proposal_version": 2,
+  "reviews": [
+    {
+      "score": 4,
+      "overall_score": 4,
+      "rationale": "明确覆盖四项任务，可按场景检验项目价值。",
+      "evidence": [
+        {
+          "section_id": "A.goals",
+          "quote": "集中执行课程、作业、考试时间和学习计划四项学生任务"
+        }
+      ],
+      "blocker": false,
+      "improvement_suggestion": "用对应的端到端用例确认该章节的实现。",
+      "review_id": "RV-002-business",
+      "reviewer": "business_reviewer",
+      "proposal_version": 2,
+      "dimension": "business",
+      "weight": 0.2
+    },
+    {
+      "score": 5,
+      "overall_score": 4,
+      "rationale": "首版组件和依赖清晰，可用本地数据测试。",
+      "evidence": [
+        {
+          "section_id": "A.architecture",
+          "quote": "移动端界面 → 应用服务 → 本地 SQLite 与系统通知接口"
+        }
+      ],
+      "blocker": false,
+      "improvement_suggestion": "用对应的端到端用例确认该章节的实现。",
+      "review_id": "RV-002-technical",
+      "reviewer": "technical_reviewer",
+      "proposal_version": 2,
+      "dimension": "technical",
+      "weight": 0.25
+    },
+    {
+      "score": 4,
+      "overall_score": 4,
+      "rationale": "提供数据清除路径，且移除相应计划提醒。",
+      "evidence": [
+        {
+          "section_id": "A.risks",
+          "quote": "在设置中提供带确认的清空操作，清除本地记录并取消其计划通知。"
+        }
+      ],
+      "blocker": false,
+      "improvement_suggestion": "用对应的端到端用例确认该章节的实现。",
+      "review_id": "RV-002-security",
+      "reviewer": "security_reviewer",
+      "proposal_version": 2,
+      "dimension": "security",
+      "weight": 0.2
+    },
+    {
+      "score": 4,
+      "overall_score": 4,
+      "rationale": "估算依据具体，人员和工期仍待确认。",
+      "evidence": [
+        {
+          "section_id": "A.cost_estimate",
+          "quote": "按四项验收场景拆分工作量，暂以本地版本作为估算基线。"
+        }
+      ],
+      "blocker": false,
+      "improvement_suggestion": "用对应的端到端用例确认该章节的实现。",
+      "review_id": "RV-002-cost",
+      "reviewer": "cost_reviewer",
+      "proposal_version": 2,
+      "dimension": "cost",
+      "weight": 0.15
+    },
+    {
+      "score": 4,
+      "overall_score": 4,
+      "rationale": "保留应用内待办有助于用户找回考试提醒。",
+      "evidence": [
+        {
+          "section_id": "A.process",
+          "quote": "为考试设置系统提醒，权限关闭时保留应用内待办"
+        }
+      ],
+      "blocker": false,
+      "improvement_suggestion": "用对应的端到端用例确认该章节的实现。",
+      "review_id": "RV-002-user_experience",
+      "reviewer": "user_reviewer",
+      "proposal_version": 2,
+      "dimension": "user_experience",
+      "weight": 0.2
+    }
+  ],
+  "weighted_score": 4.25,
+  "threshold": 3.8,
+  "spread": 0,
+  "max_spread": 2,
+  "passed": true,
+  "reasons": [],
+  "dissent": [],
+  "remediation": [],
+  "summary": "方案达到门禁，保留运维成本和校方接口的待确认项。"
+}

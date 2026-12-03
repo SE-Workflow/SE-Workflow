@@ -1,0 +1,1522 @@
+{
+  "idea_id": "IDEA-001",
+  "agenda": [
+    {
+      "topic": "goals",
+      "title": "项目目标",
+      "question": "首版应给学生提供哪些核心价值？",
+      "agenda_id": "AG-001",
+      "rounds": 1,
+      "status": "consensus",
+      "termination_reason": "规则验证通过",
+      "stop_reason": null,
+      "message_count": 6,
+      "tokens": 5438,
+      "active_seconds": 0.2509999999892898
+    },
+    {
+      "topic": "user_needs",
+      "title": "用户需求",
+      "question": "学生最常用的操作需要哪些支持？",
+      "agenda_id": "AG-002",
+      "rounds": 1,
+      "status": "consensus",
+      "termination_reason": "规则验证通过",
+      "stop_reason": null,
+      "message_count": 6,
+      "tokens": 5855,
+      "active_seconds": 0.2670000000507571
+    },
+    {
+      "topic": "scope",
+      "title": "功能范围",
+      "question": "首版怎样界定功能边界？",
+      "agenda_id": "AG-003",
+      "rounds": 1,
+      "status": "consensus",
+      "termination_reason": "规则验证通过",
+      "stop_reason": null,
+      "message_count": 6,
+      "tokens": 6234,
+      "active_seconds": 0.1720000000204891
+    },
+    {
+      "topic": "feasibility",
+      "title": "技术可行性",
+      "question": "怎样让首版无需外部接口也可使用？",
+      "agenda_id": "AG-004",
+      "rounds": 1,
+      "status": "consensus",
+      "termination_reason": "规则验证通过",
+      "stop_reason": null,
+      "message_count": 6,
+      "tokens": 6707,
+      "active_seconds": 0.20400000002700835
+    },
+    {
+      "topic": "constraints",
+      "title": "项目约束",
+      "question": "需要约束哪些数据和权限？",
+      "agenda_id": "AG-005",
+      "rounds": 1,
+      "status": "consensus",
+      "termination_reason": "规则验证通过",
+      "stop_reason": null,
+      "message_count": 6,
+      "tokens": 7073,
+      "active_seconds": 0.18700000003445894
+    },
+    {
+      "topic": "cost",
+      "title": "成本与资源",
+      "question": "如何限定首版工作量和资源假设？",
+      "agenda_id": "AG-006",
+      "rounds": 1,
+      "status": "consensus",
+      "termination_reason": "规则验证通过",
+      "stop_reason": null,
+      "message_count": 6,
+      "tokens": 7484,
+      "active_seconds": 0.20400000002700835
+    },
+    {
+      "topic": "risks",
+      "title": "潜在风险",
+      "question": "如何处理提醒权限和任务冲突？",
+      "agenda_id": "AG-007",
+      "rounds": 2,
+      "status": "consensus",
+      "termination_reason": "规则验证通过",
+      "stop_reason": null,
+      "message_count": 11,
+      "tokens": 18152,
+      "active_seconds": 0.37500000005820766
+    },
+    {
+      "topic": "acceptance",
+      "title": "验收标准",
+      "question": "怎样复验首版的主要任务？",
+      "agenda_id": "AG-008",
+      "rounds": 1,
+      "status": "consensus",
+      "termination_reason": "规则验证通过",
+      "stop_reason": null,
+      "message_count": 6,
+      "tokens": 8326,
+      "active_seconds": 0.18700000003445894
+    }
+  ],
+  "transcript": [
+    {
+      "stance": "clarify",
+      "claim": "首版应给学生提供哪些核心价值？",
+      "rationale": "本轮限于项目目标，结合已提供的移动端首版信息判断。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-001-01-01",
+      "agenda_item": "AG-001",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "open",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.056291Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "首版集中管理课程、作业、考试和学习计划，每项能力可独立演示。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-001-01-02",
+      "agenda_item": "AG-001",
+      "round": 1,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "propose",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.095829Z"
+    },
+    {
+      "stance": "support",
+      "claim": "本轮确认该方案的异常路径可验证。",
+      "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-001-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-001-01-03",
+      "agenda_item": "AG-001",
+      "round": 1,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.136863Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，依赖以本地能力为主。",
+      "rationale": "现有方案可用手工数据验证，后续接入外部能力需要单独确认。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-001-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-001-01-04",
+      "agenda_item": "AG-001",
+      "round": 1,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.174357Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-001-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-001-01-05",
+      "agenda_item": "AG-001",
+      "round": 1,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.214932Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "首版集中管理课程、作业、考试和学习计划，每项能力可独立演示。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-001-01-02",
+        "UT-001-01-03",
+        "UT-001-01-04",
+        "UT-001-01-05"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-001-01-06",
+      "agenda_item": "AG-001",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.238837Z"
+    },
+    {
+      "stance": "clarify",
+      "claim": "学生最常用的操作需要哪些支持？",
+      "rationale": "本轮限于用户需求，结合已提供的移动端首版信息判断。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-002-01-01",
+      "agenda_item": "AG-002",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "open",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.341499Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "支持日历查看课程、作业状态切换、考试提醒和按任务生成可编辑学习计划。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-002-01-02",
+      "agenda_item": "AG-002",
+      "round": 1,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "propose",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.365871Z"
+    },
+    {
+      "stance": "support",
+      "claim": "本轮确认该方案的异常路径可验证。",
+      "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-002-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-002-01-03",
+      "agenda_item": "AG-002",
+      "round": 1,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.390145Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，依赖以本地能力为主。",
+      "rationale": "现有方案可用手工数据验证，后续接入外部能力需要单独确认。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-002-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-002-01-04",
+      "agenda_item": "AG-002",
+      "round": 1,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.414462Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-002-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-002-01-05",
+      "agenda_item": "AG-002",
+      "round": 1,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.439033Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "支持日历查看课程、作业状态切换、考试提醒和按任务生成可编辑学习计划。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-002-01-02",
+        "UT-002-01-03",
+        "UT-002-01-04",
+        "UT-002-01-05"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-002-01-06",
+      "agenda_item": "AG-002",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.532538Z"
+    },
+    {
+      "stance": "clarify",
+      "claim": "首版怎样界定功能边界？",
+      "rationale": "本轮限于功能范围，结合已提供的移动端首版信息判断。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-003-01-01",
+      "agenda_item": "AG-003",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "open",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.632768Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "首版支持移动端手动录入，学校账号、校方课表同步和协作功能延期。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-003-01-02",
+      "agenda_item": "AG-003",
+      "round": 1,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "propose",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.658751Z"
+    },
+    {
+      "stance": "support",
+      "claim": "本轮确认该方案的异常路径可验证。",
+      "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-003-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-003-01-03",
+      "agenda_item": "AG-003",
+      "round": 1,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.684035Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，依赖以本地能力为主。",
+      "rationale": "现有方案可用手工数据验证，后续接入外部能力需要单独确认。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-003-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-003-01-04",
+      "agenda_item": "AG-003",
+      "round": 1,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.709291Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-003-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-003-01-05",
+      "agenda_item": "AG-003",
+      "round": 1,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.733539Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "首版支持移动端手动录入，学校账号、校方课表同步和协作功能延期。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-003-01-02",
+        "UT-003-01-03",
+        "UT-003-01-04",
+        "UT-003-01-05"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-003-01-06",
+      "agenda_item": "AG-003",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.758722Z"
+    },
+    {
+      "stance": "clarify",
+      "claim": "怎样让首版无需外部接口也可使用？",
+      "rationale": "本轮限于技术可行性，结合已提供的移动端首版信息判断。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-004-01-01",
+      "agenda_item": "AG-004",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "open",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.843134Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "用移动端本地持久化和系统本地通知实现，校方接口列为后续调研。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-004-01-02",
+      "agenda_item": "AG-004",
+      "round": 1,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "propose",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.868038Z"
+    },
+    {
+      "stance": "support",
+      "claim": "本轮确认该方案的异常路径可验证。",
+      "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-004-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-004-01-03",
+      "agenda_item": "AG-004",
+      "round": 1,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.892635Z"
+    },
+    {
+      "stance": "clarify",
+      "claim": "校方课表接口可用性待确认，首版手动录入可以独立运行。",
+      "rationale": "先用本地模型验证流程，校方授权和接口文档留作后续调研。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-004-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-004-01-04",
+      "agenda_item": "AG-004",
+      "round": 1,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.917867Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-004-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-004-01-05",
+      "agenda_item": "AG-004",
+      "round": 1,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.943300Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "用移动端本地持久化和系统本地通知实现，校方接口列为后续调研。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-004-01-02",
+        "UT-004-01-03",
+        "UT-004-01-04",
+        "UT-004-01-05"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-004-01-06",
+      "agenda_item": "AG-004",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:37.967842Z"
+    },
+    {
+      "stance": "clarify",
+      "claim": "需要约束哪些数据和权限？",
+      "rationale": "本轮限于项目约束，结合已提供的移动端首版信息判断。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-005-01-01",
+      "agenda_item": "AG-005",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "open",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.124395Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "学习数据保存在设备本地，通知按系统授权运行，产品提供清空数据入口。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-005-01-02",
+      "agenda_item": "AG-005",
+      "round": 1,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "propose",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.151875Z"
+    },
+    {
+      "stance": "support",
+      "claim": "本轮确认该方案的异常路径可验证。",
+      "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-005-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-005-01-03",
+      "agenda_item": "AG-005",
+      "round": 1,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.178439Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，依赖以本地能力为主。",
+      "rationale": "现有方案可用手工数据验证，后续接入外部能力需要单独确认。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-005-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-005-01-04",
+      "agenda_item": "AG-005",
+      "round": 1,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.202924Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-005-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-005-01-05",
+      "agenda_item": "AG-005",
+      "round": 1,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.228661Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "学习数据保存在设备本地，通知按系统授权运行，产品提供清空数据入口。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-005-01-02",
+        "UT-005-01-03",
+        "UT-005-01-04",
+        "UT-005-01-05"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-005-01-06",
+      "agenda_item": "AG-005",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.255585Z"
+    },
+    {
+      "stance": "clarify",
+      "claim": "如何限定首版工作量和资源假设？",
+      "rationale": "本轮限于成本与资源，结合已提供的移动端首版信息判断。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-006-01-01",
+      "agenda_item": "AG-006",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "open",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.343377Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "先完成本地首版的四项验收，按功能拆分工作量，开发工期与成本待确认。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-006-01-02",
+      "agenda_item": "AG-006",
+      "round": 1,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "propose",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.370292Z"
+    },
+    {
+      "stance": "support",
+      "claim": "本轮确认该方案的异常路径可验证。",
+      "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-006-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-006-01-03",
+      "agenda_item": "AG-006",
+      "round": 1,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.395698Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，依赖以本地能力为主。",
+      "rationale": "现有方案可用手工数据验证，后续接入外部能力需要单独确认。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-006-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-006-01-04",
+      "agenda_item": "AG-006",
+      "round": 1,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.420330Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-006-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-006-01-05",
+      "agenda_item": "AG-006",
+      "round": 1,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.444599Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "先完成本地首版的四项验收，按功能拆分工作量，开发工期与成本待确认。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-006-01-02",
+        "UT-006-01-03",
+        "UT-006-01-04",
+        "UT-006-01-05"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-006-01-06",
+      "agenda_item": "AG-006",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.470605Z"
+    },
+    {
+      "stance": "clarify",
+      "claim": "如何处理提醒权限和任务冲突？",
+      "rationale": "本轮限于潜在风险，结合已提供的移动端首版信息判断。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-01-01",
+      "agenda_item": "AG-007",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "open",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.622466Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "为考试安排系统本地通知，并显示时间冲突。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-01-02",
+      "agenda_item": "AG-007",
+      "round": 1,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "propose",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.650629Z"
+    },
+    {
+      "stance": "object",
+      "claim": "拒绝通知权限后没有提醒替代路径。",
+      "rationale": "学生可能以为提醒仍会送达，考试信息需要在应用内可见。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": "在权限关闭时显示应用内待办和重新启用入口。",
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-01-02"
+      ],
+      "position": "accept_with_change",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-01-03",
+      "agenda_item": "AG-007",
+      "round": 1,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.677286Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，依赖以本地能力为主。",
+      "rationale": "现有方案可用手工数据验证，后续接入外部能力需要单独确认。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-01-04",
+      "agenda_item": "AG-007",
+      "round": 1,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.701630Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-01-05",
+      "agenda_item": "AG-007",
+      "round": 1,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.728259Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "本地通知存在权限拒绝场景，下一轮须补充可见的替代路径。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-01-02",
+        "UT-007-01-03",
+        "UT-007-01-04",
+        "UT-007-01-05"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-01-06",
+      "agenda_item": "AG-007",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:38.754789Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-01-03"
+      ],
+      "position": "accept",
+      "responses": {
+        "UT-007-01-03": "拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。"
+      },
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-02-01",
+      "agenda_item": "AG-007",
+      "round": 2,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "revise",
+      "proposal_version": 2,
+      "at": "2026-12-01T04:41:38.848234Z"
+    },
+    {
+      "stance": "support",
+      "claim": "本轮确认该方案的异常路径可验证。",
+      "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-02-01"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [
+        "UT-007-01-03"
+      ],
+      "utterance_id": "UT-007-02-02",
+      "agenda_item": "AG-007",
+      "round": 2,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 2,
+      "at": "2026-12-01T04:41:38.871017Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，依赖以本地能力为主。",
+      "rationale": "现有方案可用手工数据验证，后续接入外部能力需要单独确认。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-02-01"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-02-03",
+      "agenda_item": "AG-007",
+      "round": 2,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 2,
+      "at": "2026-12-01T04:41:38.897660Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-02-01"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-02-04",
+      "agenda_item": "AG-007",
+      "round": 2,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 2,
+      "at": "2026-12-01T04:41:38.925248Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-007-02-01",
+        "UT-007-02-02",
+        "UT-007-02-03",
+        "UT-007-02-04"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-007-02-05",
+      "agenda_item": "AG-007",
+      "round": 2,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 2,
+      "at": "2026-12-01T04:41:38.950287Z"
+    },
+    {
+      "stance": "clarify",
+      "claim": "怎样复验首版的主要任务？",
+      "rationale": "本轮限于验收标准，结合已提供的移动端首版信息判断。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-008-01-01",
+      "agenda_item": "AG-008",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "open",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:39.122915Z"
+    },
+    {
+      "stance": "propose",
+      "claim": "以课程冲突检测、作业状态切换、考试提醒和可编辑学习计划作为端到端验收。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-008-01-02",
+      "agenda_item": "AG-008",
+      "round": 1,
+      "speaker": "proposer",
+      "role": "提案人",
+      "phase": "propose",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:39.148860Z"
+    },
+    {
+      "stance": "support",
+      "claim": "本轮确认该方案的异常路径可验证。",
+      "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-008-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-008-01-03",
+      "agenda_item": "AG-008",
+      "round": 1,
+      "speaker": "critic",
+      "role": "批判性评审",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:39.175116Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，依赖以本地能力为主。",
+      "rationale": "现有方案可用手工数据验证，后续接入外部能力需要单独确认。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-008-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-008-01-04",
+      "agenda_item": "AG-008",
+      "round": 1,
+      "speaker": "domain_expert",
+      "role": "领域专家",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:39.201522Z"
+    },
+    {
+      "stance": "support",
+      "claim": "接受本轮方案，学生可从常见任务入口验证。",
+      "rationale": "学生可自行查看更改结果，并用演示场景完成验收。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-008-01-02"
+      ],
+      "position": "accept",
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-008-01-05",
+      "agenda_item": "AG-008",
+      "round": 1,
+      "speaker": "user_advocate",
+      "role": "用户代表",
+      "phase": "challenge",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:39.229304Z"
+    },
+    {
+      "stance": "synthesize",
+      "claim": "以课程冲突检测、作业状态切换、考试提醒和可编辑学习计划作为端到端验收。",
+      "rationale": "该约束可在移动端本地首版的对应场景中验证。",
+      "evidence": [
+        "课堂案例的首版范围与四项演示验收"
+      ],
+      "proposed_change": null,
+      "confidence": 0.85,
+      "refs": [
+        "UT-008-01-02",
+        "UT-008-01-03",
+        "UT-008-01-04",
+        "UT-008-01-05"
+      ],
+      "position": null,
+      "responses": {},
+      "confirmed_objections": [],
+      "utterance_id": "UT-008-01-06",
+      "agenda_item": "AG-008",
+      "round": 1,
+      "speaker": "chair",
+      "role": "主持人",
+      "phase": "synthesize",
+      "proposal_version": 1,
+      "at": "2026-12-01T04:41:39.255439Z"
+    }
+  ],
+  "consensus": [
+    {
+      "decision_id": "DEC-001",
+      "agenda_id": "AG-001",
+      "decision": "首版集中管理课程、作业、考试和学习计划，每项能力可独立演示。",
+      "proposal_version": 1,
+      "basis": [
+        "UT-001-01-02",
+        "UT-001-01-06"
+      ],
+      "dissent_ids": [],
+      "open_issue_ids": [],
+      "decided_by": "consensus",
+      "human_decision_id": null
+    },
+    {
+      "decision_id": "DEC-002",
+      "agenda_id": "AG-002",
+      "decision": "支持日历查看课程、作业状态切换、考试提醒和按任务生成可编辑学习计划。",
+      "proposal_version": 1,
+      "basis": [
+        "UT-002-01-02",
+        "UT-002-01-06"
+      ],
+      "dissent_ids": [],
+      "open_issue_ids": [],
+      "decided_by": "consensus",
+      "human_decision_id": null
+    },
+    {
+      "decision_id": "DEC-003",
+      "agenda_id": "AG-003",
+      "decision": "首版支持移动端手动录入，学校账号、校方课表同步和协作功能延期。",
+      "proposal_version": 1,
+      "basis": [
+        "UT-003-01-02",
+        "UT-003-01-06"
+      ],
+      "dissent_ids": [],
+      "open_issue_ids": [],
+      "decided_by": "consensus",
+      "human_decision_id": null
+    },
+    {
+      "decision_id": "DEC-004",
+      "agenda_id": "AG-004",
+      "decision": "用移动端本地持久化和系统本地通知实现，校方接口列为后续调研。",
+      "proposal_version": 1,
+      "basis": [
+        "UT-004-01-02",
+        "UT-004-01-06"
+      ],
+      "dissent_ids": [],
+      "open_issue_ids": [
+        "OI-001"
+      ],
+      "decided_by": "consensus",
+      "human_decision_id": null
+    },
+    {
+      "decision_id": "DEC-005",
+      "agenda_id": "AG-005",
+      "decision": "学习数据保存在设备本地，通知按系统授权运行，产品提供清空数据入口。",
+      "proposal_version": 1,
+      "basis": [
+        "UT-005-01-02",
+        "UT-005-01-06"
+      ],
+      "dissent_ids": [],
+      "open_issue_ids": [],
+      "decided_by": "consensus",
+      "human_decision_id": null
+    },
+    {
+      "decision_id": "DEC-006",
+      "agenda_id": "AG-006",
+      "decision": "先完成本地首版的四项验收，按功能拆分工作量，开发工期与成本待确认。",
+      "proposal_version": 1,
+      "basis": [
+        "UT-006-01-02",
+        "UT-006-01-06"
+      ],
+      "dissent_ids": [],
+      "open_issue_ids": [],
+      "decided_by": "consensus",
+      "human_decision_id": null
+    },
+    {
+      "decision_id": "DEC-007",
+      "agenda_id": "AG-007",
+      "decision": "拒绝通知权限时显示应用内待办和启用入口，冲突和不可排入任务保持可见。",
+      "proposal_version": 2,
+      "basis": [
+        "UT-007-02-01",
+        "UT-007-02-05"
+      ],
+      "dissent_ids": [
+        "DS-UT-007-01-03"
+      ],
+      "open_issue_ids": [],
+      "decided_by": "consensus",
+      "human_decision_id": null
+    },
+    {
+      "decision_id": "DEC-008",
+      "agenda_id": "AG-008",
+      "decision": "以课程冲突检测、作业状态切换、考试提醒和可编辑学习计划作为端到端验收。",
+      "proposal_version": 1,
+      "basis": [
+        "UT-008-01-02",
+        "UT-008-01-06"
+      ],
+      "dissent_ids": [],
+      "open_issue_ids": [],
+      "decided_by": "consensus",
+      "human_decision_id": null
+    }
+  ],
+  "open_issues": [
+    {
+      "issue_id": "OI-001",
+      "agenda_id": "AG-004",
+      "summary": "校方课表接口的可用性及授权方式待确认，首版继续使用手动录入。",
+      "source_ids": [
+        "UT-004-01-04"
+      ],
+      "decision_owner": "项目负责人（待确认）",
+      "status": "open",
+      "critical": false
+    }
+  ],
+  "dissent": [
+    {
+      "dissent_id": "DS-UT-007-01-03",
+      "source_id": "UT-007-01-03",
+      "speaker": "critic",
+      "summary": "拒绝通知权限后没有提醒替代路径。",
+      "status": "addressed"
+    }
+  ]
+}

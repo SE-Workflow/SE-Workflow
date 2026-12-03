@@ -1,0 +1,33 @@
+model:
+  name: gpt-4o-mini
+  base_url: null
+  version: null
+  seed: null
+  timeout_seconds: 90
+  retries: 2
+  retry_delay_seconds: 0.5
+workflow:
+  completeness_threshold: 0.8
+  max_discussion_rounds: 3
+  max_agenda_messages: 60
+  max_agenda_tokens: 200000
+  max_agenda_seconds: 900
+  decision_mode: consensus
+  expert_veto_topics: [constraints, risks]
+  vote_threshold: 0.67
+  vote_weights:
+    proposer: 1
+    critic: 1
+    domain_expert: 2
+    user_advocate: 1
+  max_review_revisions: 3
+  max_validation_revisions: 2
+review:
+  threshold: 3.8
+  max_spread: 2
+  weights:
+    business: 0.20
+    technical: 0.25
+    security: 0.20
+    cost: 0.15
+    user_experience: 0.20
