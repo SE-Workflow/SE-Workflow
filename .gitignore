@@ -30,7 +30,3 @@ backend/.pytest_cache/
 Thumbs.db
 desktop.ini
 .vscode/
-
-# 任务分解前端
-/frontend/node_modules/
-/frontend/dist/
