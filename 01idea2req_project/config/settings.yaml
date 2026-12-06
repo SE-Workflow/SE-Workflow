@@ -1,6 +1,6 @@
 model:
-  name: gpt-4o-mini
-  base_url: null
+  name: deepseek-chat
+  base_url: https://api.deepseek.com/v1
   version: null
   seed: null
   timeout_seconds: 90

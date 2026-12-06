@@ -1,0 +1,75 @@
+{% macro document_list(label, items, ordered=false) %}
+  {% if items %}
+  {% set tag = 'ol' if ordered else 'ul' %}
+  <div class="decomposition-document-list">
+    <h5>{{ label }}</h5>
+    <{{ tag }}>{% for item in items %}<li>{{ item }}</li>{% endfor %}</{{ tag }}>
+  </div>
+  {% endif %}
+{% endmacro %}
+
+<section class="decomposition-view decomposition-document" id="decomposition-document" aria-labelledby="task-document-title">
+  <header class="decomposition-document-header">
+    <div>
+      <h4 id="task-document-title">详细任务分解文档</h4>
+      <p class="muted">需求 V{{ task_plan.source_requirement_version }} · 计划 V{{ task_plan.plan_version }} / R{{ task_plan.revision }}</p>
+    </div>
+    <div class="decomposition-actions">
+      <a class="button primary" href="{{ url_for('decomposition.download', plan_id=task_decomposition.plan_id, fmt='md', revision=task_plan.revision) }}">下载 TaskPlan.md</a>
+      <a class="button" href="{{ url_for('decomposition.download', plan_id=task_decomposition.plan_id, fmt='json') }}">下载 JSON</a>
+    </div>
+  </header>
+
+  <p>{{ task_plan.summary }}</p>
+
+  <h4>可执行任务</h4>
+  <div class="decomposition-document-tasks">
+    {% for task in task_plan.tasks %}
+    <details class="decomposition-document-task" id="decomposition-task-{{ task.task_id }}" {% if loop.first %}open{% endif %}>
+      <summary><b>{{ task.task_id }}</b> {{ task.title }} <small>{{ task.priority }} · {{ task.owner_role }} · {{ task.estimated_effort }} 人时</small></summary>
+      <div class="decomposition-document-task-body">
+        <p>{{ task.description }}</p>
+        {% if task.objective %}<p><b>任务目标</b> {{ task.objective }}</p>{% endif %}
+        {% if task.dependencies %}
+        <p><b>前置任务</b> {% for dependency in task.dependencies %}<a href="#decomposition-task-{{ dependency }}">{{ dependency }}</a>{% if not loop.last %}、{% endif %}{% endfor %}</p>
+        {% endif %}
+        {% if task.requirement_ids %}<p><b>来源需求</b> {{ task.requirement_ids | join('、') }}</p>{% endif %}
+        {% if task.acceptance_ids %}<p><b>来源验收</b> {{ task.acceptance_ids | join('、') }}</p>{% endif %}
+        {{ document_list('实施步骤', task.steps, ordered=true) }}
+        {{ document_list('输入', task.inputs) }}
+        {{ document_list('输出', task.outputs) }}
+        {{ document_list('交付物', task.deliverables) }}
+        {{ document_list('完成标准', task.completion_criteria) }}
+        {{ document_list('验收条件', task.acceptance_criteria) }}
+        {{ document_list('任务风险', task.risks) }}
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+
+  <details class="decomposition-document-section">
+    <summary>需求追溯与验收</summary>
+    <div class="decomposition-table-wrap">
+      <table class="decomposition-traceability">
+        <thead><tr><th scope="col">来源需求</th><th scope="col">对应任务</th><th scope="col">来源验收</th></tr></thead>
+        <tbody>
+          {% for item in task_plan.traceability_matrix %}
+          <tr>
+            <th scope="row">{{ item.requirement_id }} · {{ item.title }}</th>
+            <td>{% for task in item.tasks %}<a href="#decomposition-task-{{ task.task_id }}">{{ task.task_id }}</a>{% if not loop.last %}、{% endif %}{% else %}未覆盖{% endfor %}</td>
+            <td><ul>{% for criterion in item.acceptance %}<li><b>{{ criterion.id }}</b> · {{ criterion.text }}{% if not criterion.covered %} <strong>未覆盖</strong>{% endif %}</li>{% endfor %}</ul></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  {% if task_plan.risks or task_plan.assumptions %}
+  <details class="decomposition-document-section">
+    <summary>计划风险与假设</summary>
+    {{ document_list('风险', task_plan.risks) }}
+    {{ document_list('假设', task_plan.assumptions) }}
+  </details>
+  {% endif %}
+</section>

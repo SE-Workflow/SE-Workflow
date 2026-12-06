@@ -20,7 +20,7 @@
       <h2>{{ settings.mode_label }}</h2>
       <p>
         {% if settings.configured %}
-        已检测到 <code>LLM_API_KEY</code>，生成时会真实调用 <b>{{ settings.model }}</b>，两阶段 JSON 解析失败会自动纠错重试。
+        已检测到 <code>LLM_API_KEY</code>，生成时会真实调用 <b>{{ settings.model }}</b>；任务分解与编排提示的 JSON 解析失败会自动纠错，最终编排由外部 HEFT 引擎确定性计算。
         {% else %}
         未检测到 <code>LLM_API_KEY</code>。当前会自动使用 Mock 规则演示；配置 Key 后重启即可切换为真实 LLM。
         {% endif %}
@@ -99,13 +99,18 @@ LLM_MODEL=deepseek-chat</pre>
     <h2>可扩展的位置</h2>
     <ul class="config-list">
       <li><code>config/settings.py</code><span>读取 .env、解析类型、掩码 Key</span></li>
-      <li><code>config/prompts.py</code><span>两阶段 Prompt 与纠错 Prompt</span></li>
+      <li><code>config/prompts.py</code><span>任务分解 Prompt 与编排兜底 Prompt</span></li>
       <li><code>config/agents.py</code><span>Agent 类型、职责、颜色与别名归一化</span></li>
       <li><code>config/rules.py</code><span>任务数量、工作量、阶段名称、示例需求</span></li>
       <li><code>engine/llm_client.py</code><span>OpenAI 兼容客户端（超时 / 错误映射）</span></li>
       <li><code>engine/schema.py</code><span>JSON 归一化、校验、计划组装</span></li>
       <li><code>engine/graph.py</code><span>DAG 分层、CPM 关键路径、并行分组</span></li>
       <li><code>engine/mock.py</code><span>无 Key 时的规则兜底</span></li>
+      <li><code>engine/orchestrator_bridge.py</code><span>当前 plan ↔ 外部 HEFT 编排引擎</span></li>
+      <li><code>agent_orchestrator/</code><span>外部 Agent 编排引擎 v1.2.0（HEFT / 报告）</span></li>
+      <li><code>engine/task_executor.py</code><span>任务执行：内置模拟 / HTTP Agent 执行器</span></li>
+      <li><code>EXECUTION_BACKEND</code><span>当前：{{ settings.execution_backend }}；HTTP endpoint：{{ settings.execution_endpoint or '未配置' }}</span></li>
+      <li><code>API_ACCESS_KEY</code><span>统一 /api/v1 鉴权：{{ '已启用' if settings.api_auth_enabled else '未启用（本机匿名）' }}</span></li>
     </ul>
   </section>
 </main>

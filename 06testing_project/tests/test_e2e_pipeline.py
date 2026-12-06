@@ -1,0 +1,238 @@
+"""M6 端到端质量门禁：M1 冻结需求规格 → V5 任务分解与编排 → 结构校验。
+
+模拟真实交付链路：需求平台审批冻结 SRS，把 SRS 文档原文作为任务分解板块的输入，
+校验生成的工作流图满足有向无环、阶段覆盖、关键路径与统计一致性。
+"""
+import io
+import json
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+import pytest
+
+import platform_a
+from app import app
+from engine import PipelineError, build_view, generate, validate_saved_plan
+from config import MAX_TASKS, MIN_TASKS
+import taskdoc
+import assign
+import executor
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="module")
+def pipeline():
+    """跑通一次 M1 Mock 全流程并审批冻结，返回 (client, run_id, spec_json, spec_md)。"""
+    data_root = REPO_ROOT / "data"
+    data_root.mkdir(exist_ok=True)
+    old = platform_a.DATA_ROOT
+    with tempfile.TemporaryDirectory(dir=data_root, prefix="m6-e2e-") as directory:
+        platform_a.DATA_ROOT = Path(directory)
+        client = app.test_client()
+        run_id = _create(client)
+        _wait(client, run_id)
+        version = client.get(f"/api/requirements/runs/{run_id}").get_json()["state"]["specs"][-1]["version"]
+        approved = client.post(f"/api/requirements/runs/{run_id}/respond",
+                               json={"action": "approve", "actor": "端到端测试", "note": "冻结版本", "version": version})
+        assert approved.status_code == 200, approved.get_json()
+        spec = client.get(f"/api/requirements/runs/{run_id}/spec.json").get_json()
+        spec_md = client.get(f"/api/requirements/runs/{run_id}/spec.md").get_data(as_text=True)
+        yield client, run_id, spec, spec_md
+        platform_a.DATA_ROOT = old
+
+
+def _create(client):
+    response = client.post("/api/requirements/runs", json={"idea": "课程管理系统", "mode": "mock"})
+    assert response.status_code == 202
+    return response.get_json()["run_id"]
+
+
+def _wait(client, run_id, timeout=90):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        data = client.get(f"/api/requirements/runs/{run_id}").get_json()
+        if not data["busy"]:
+            assert data["state"]["stage"] == "HUMAN_APPROVAL", data["state"].get("error")
+            return data
+        time.sleep(0.1)
+    pytest.fail("M1 Mock 流程未在时限内到达人工节点")
+
+
+def _topological_ok(nodes, edges):
+    ids = {n["id"] for n in nodes}
+    incoming = {i: set() for i in ids}
+    outgoing = {i: set() for i in ids}
+    for e in edges:
+        if e["from"] not in ids or e["to"] not in ids:
+            return False
+        incoming[e["to"]].add(e["from"])
+        outgoing[e["from"]].add(e["to"])
+    queue = [i for i, s in incoming.items() if not s]
+    seen = 0
+    while queue:
+        node = queue.pop()
+        seen += 1
+        for nxt in outgoing[node]:
+            incoming[nxt].discard(node)
+            if not incoming[nxt]:
+                queue.append(nxt)
+    return seen == len(ids)
+
+
+class TestSrsToPlan:
+    def test_frozen_srs_markdown_is_valid_decomposition_input(self, pipeline):
+        _, _, spec, spec_md = pipeline
+        assert spec["status"] == "frozen"
+        assert "FR-001" in spec_md
+        assert len(spec_md.strip()) <= 20000, "SRS 原文必须能直接喂给任务分解（平台输入上限 20000 字）"
+
+    def test_generate_plan_from_srs_structure_gates(self, pipeline):
+        _, _, _, spec_md = pipeline
+        plan = generate(spec_md, force_mock=True)
+        assert plan["requirement"]["raw"] == spec_md.strip()
+        nodes, edges, stages = plan["nodes"], plan["edges"], plan["stages"]
+        assert MIN_TASKS <= len(nodes) <= MAX_TASKS
+        assert _topological_ok(nodes, edges)
+        stage_members = [nid for s in stages for nid in s["node_ids"]]
+        assert len(stage_members) == len(set(stage_members)) == len(nodes)
+        critical = set(plan["critical_path"])
+        assert critical and critical <= {n["id"] for n in nodes}
+        assert plan["stats"]["nodes"] == len(nodes)
+        assert plan["stats"]["edges"] == len(edges)
+
+    def test_plan_roundtrips_through_save_validation(self, pipeline):
+        _, _, _, spec_md = pipeline
+        plan = generate(spec_md, force_mock=True)
+        saved = validate_saved_plan(plan)
+        assert saved["nodes"] and saved["stats"]["nodes"] == len(plan["nodes"])
+        view = build_view(saved)
+        assert isinstance(view, dict) and view
+
+    def test_every_task_has_agent_priority_and_effort(self, pipeline):
+        _, _, _, spec_md = pipeline
+        plan = generate(spec_md, force_mock=True)
+        for node in plan["nodes"]:
+            assert node["agent"] and node["priority"] in {"P0", "P1", "P2"}
+            assert node["effort"] > 0
+            assert node["earliest_finish"] >= node["earliest_start"]
+
+
+class TestPlanApiHandoff:
+    def test_analyze_plan_save_cycle(self, pipeline):
+        _, _, _, spec_md = pipeline
+        created = app.test_client().post("/api/analyze", json={"requirement": spec_md, "mock": True})
+        assert created.status_code == 200, created.get_json()
+        body = created.get_json()
+        plan_id, plan = body["plan_id"], body["plan"]
+        fetched = app.test_client().get(f"/api/plan/{plan_id}").get_json()
+        assert fetched["plan"] == plan
+        saved = app.test_client().put(f"/api/plan/{plan_id}", json={"plan": plan})
+        assert saved.status_code == 200, saved.get_json()
+        result = saved.get_json()
+        assert result["ok"] is True
+        assert result["stats"]["nodes"] == len(plan["nodes"])
+        assert result["view"]
+
+    def test_save_repairs_dangling_references(self, pipeline):
+        _, _, _, spec_md = pipeline
+        client = app.test_client()
+        plan_id = client.post("/api/analyze", json={"requirement": spec_md, "mock": True}).get_json()["plan_id"]
+        plan = client.get(f"/api/plan/{plan_id}").get_json()["plan"]
+        victim = next(n for n in plan["nodes"] if n["depends_on"])
+        plan["nodes"] = [n for n in plan["nodes"] if n["id"] != victim["id"]]
+        response = client.put(f"/api/plan/{plan_id}", json={"plan": plan})
+        assert response.status_code == 200, response.get_json()
+        repaired = response.get_json()["plan"]
+        ids = {n["id"] for n in repaired["nodes"]}
+        assert victim["id"] not in ids
+        assert all(e["from"] in ids and e["to"] in ids for e in repaired["edges"])
+        assert all(victim["id"] not in n["depends_on"] for n in repaired["nodes"])
+        assert _topological_ok(repaired["nodes"], repaired["edges"])
+
+    def test_save_rejects_plan_without_nodes(self, pipeline):
+        _, _, _, spec_md = pipeline
+        client = app.test_client()
+        plan_id = client.post("/api/analyze", json={"requirement": spec_md, "mock": True}).get_json()["plan_id"]
+        plan = client.get(f"/api/plan/{plan_id}").get_json()["plan"]
+        plan["nodes"] = []
+        response = client.put(f"/api/plan/{plan_id}", json={"plan": plan})
+        assert response.status_code == 400, response.get_json()
+
+    def test_analyze_input_boundaries(self):
+        client = app.test_client()
+        assert client.post("/api/analyze", json={}).status_code == 400
+        assert client.post("/api/analyze", json={"requirement": "   "}).status_code == 400
+        assert client.post("/api/analyze", json={"requirement": "x" * 20001}).status_code == 400
+        assert client.get("/api/plan/no-such-plan").status_code == 404
+
+    def test_engine_rejects_blank_and_oversized(self):
+        with pytest.raises(PipelineError):
+            generate("  ", force_mock=True)
+        with pytest.raises(PipelineError):
+            generate("需求" * 20001, force_mock=True)
+
+
+class TestTraceabilityGate:
+    def test_spec_traceability_complete(self, pipeline):
+        _, _, spec, _ = pipeline
+        matrix = spec["traceability"]
+        assert matrix["errors"] == []
+        assert matrix["coverage"] == 1
+        rows = {row["requirement_id"] for row in matrix["rows"]}
+        assert rows == {r["requirement_id"] for r in spec["requirements"]}
+
+    def test_exported_matrix_lists_every_requirement(self, pipeline):
+        client, run_id, spec, _ = pipeline
+        bundle = client.get(f"/api/requirements/runs/{run_id}/artifacts.zip")
+        assert bundle.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(bundle.data)) as archive:
+            trace = archive.read("TraceabilityMatrix.md").decode("utf-8")
+            exported = json.loads(archive.read("RequirementsSpec.json"))
+        assert exported["status"] == "frozen"
+        for requirement in spec["requirements"]:
+            assert requirement["requirement_id"] in trace
+
+
+class TestPlatformPagesSmoke:
+    @pytest.mark.parametrize("path", ["/", "/requirements", "/tools/planner", "/settings", "/api/health"])
+    def test_pages_alive(self, path):
+        response = app.test_client().get(path)
+        assert response.status_code == 200
+        if path == "/api/health":
+            assert response.get_json()["status"] == "ok"
+
+
+class TestFullChain:
+    """SRS → 分解/编排 → 任务文档 → 分配 → 执行 全链路一致性。"""
+
+    def test_all_modules_agree_on_task_set(self, pipeline):
+        _, _, spec, spec_md = pipeline
+        plan = generate(spec_md, force_mock=True)
+        node_ids = {n["id"] for n in plan["nodes"]}
+        docs = taskdoc.build_task_docs(plan, spec)
+        assignment = assign.assign(plan)
+        result = executor.run(plan, assignment)
+        assert {d["task_id"] for d in docs["docs"]} == node_ids
+        assert {a["task_id"] for a in assignment["assignments"]} == node_ids
+        assert {t["task_id"] for t in result["tasks"]} == node_ids
+
+    def test_chain_execution_success_and_requirement_coverage(self, pipeline):
+        _, _, spec, spec_md = pipeline
+        plan = generate(spec_md, force_mock=True)
+        docs = taskdoc.build_task_docs(plan, spec)
+        result = executor.run(plan, assign.assign(plan))
+        assert docs["coverage"]["ratio"] == 1.0
+        assert result["counts"]["failed"] == result["counts"]["skipped"] == 0
+        assert result["counts"]["succeeded"] == len(plan["nodes"])
+
+    def test_chain_timeline_visualizes_full_plan(self, pipeline):
+        _, _, _, spec_md = pipeline
+        plan = generate(spec_md, force_mock=True)
+        timeline = executor.build_timeline(executor.run(plan, assign.assign(plan)))
+        executed = {n["id"] for n in plan["nodes"]}
+        bars = {b["task_id"] for row in timeline["rows"] for b in row["bars"]}
+        assert bars == executed
+        assert timeline["waves"] >= 1

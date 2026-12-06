@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}测试与质量 · SE Workflow Studio{% endblock %}
+{% block content %}
+<main class="studio-workspace testing-page">
+  <section class="heading">
+    <div>
+      <p class="eyebrow">TESTING &amp; QUALITY</p>
+      <h1>测试与质量</h1>
+      <p class="muted">运行一遍，看到「全部通过」就可以了。</p>
+    </div>
+    <span class="pill">最近验证：全部通过</span>
+  </section>
+
+  <section class="metric-grid" aria-label="测试规模">
+    <div><b>258</b><span>平台与 V5 引擎</span></div>
+    <div><b>63</b><span>M1 需求分析</span></div>
+    <div><b>409</b><span>M6 测试模块</span></div>
+    <div><b>730</b><span>合计用例</span></div>
+  </section>
+
+  <section class="panel" aria-labelledby="quick-start-title">
+    <div class="box-head"><h2 id="quick-start-title">最快用法</h2><span class="pill">双击即可</span></div>
+    <div class="box-body">
+      <ol class="testing-steps">
+        <li><b>双击</b>项目根目录的 <code>run_tests.bat</code>。</li>
+        <li>等待窗口打印三个测试套件的结果。</li>
+        <li>看到 <code>门禁结果：全部通过</code> 就完成了；如果失败，把窗口内容发给开发。</li>
+      </ol>
+      <p class="muted">也可以在项目根目录打开终端，执行下面这行：</p>
+      <pre class="test-command">python 06testing_project/run_all.py</pre>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="suites-title">
+    <div class="box-head"><h2 id="suites-title">只跑其中一部分</h2></div>
+    <div class="box-body">
+      <div class="testing-command-row">
+        <div><b>只测 M6 测试模块</b><span>约 1 分钟，409 个用例</span></div>
+        <pre class="test-command">python -m pytest 06testing_project/tests -q</pre>
+      </div>
+      <div class="testing-command-row">
+        <div><b>只测平台与 V5 引擎</b><span>约 15 秒，253 个用例</span></div>
+        <pre class="test-command">python -m pytest tests -q</pre>
+      </div>
+      <div class="testing-command-row">
+        <div><b>只测 M1 需求分析</b><span>约 2.5 分钟，63 个用例</span></div>
+        <pre class="test-command">python -m pytest 01idea2req_project/tests -q</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="where-title">
+    <div class="box-head"><h2 id="where-title">东西在哪</h2></div>
+    <div class="box-body">
+      <div class="testing-links">
+        <div><b>一键测试</b><code>run_tests.bat</code></div>
+        <div><b>全量测试脚本</b><code>06testing_project/run_all.py</code></div>
+        <div><b>M6 用例</b><code>06testing_project/tests/</code></div>
+        <div><b>操作手册</b><code>操作流程.md</code></div>
+      </div>
+      <p class="notice">第一次运行前，先执行 <code>python -m pip install -r requirements.txt</code> 安装测试依赖。</p>
+    </div>
+  </section>
+</main>
+{% endblock %}

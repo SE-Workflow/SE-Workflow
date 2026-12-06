@@ -29,6 +29,13 @@ import app as app_module  # noqa: E402
 from config import Settings, mask_secret  # noqa: E402
 from engine import PipelineError, PlanStore, build_view, generate, validate_saved_plan  # noqa: E402
 from engine.json_utils import JSONParseError, extract_json  # noqa: E402
+from engine.agent_document import generate_agent_document  # noqa: E402
+from engine.execution_runtime import ExecutionManager  # noqa: E402
+from engine.orchestrator_bridge import (  # noqa: E402
+    external_snapshot,
+    orchestrate_from_plan,
+    render_report,
+)
 from engine.schema import (  # noqa: E402
     ValidationError,
     build_plan,
@@ -397,7 +404,7 @@ class _FakeHandler(BaseHTTPRequestHandler):
         system = str((messages[0] or {}).get("content", ""))
         if "任务分解" in system or "软件工程负责人" in system:
             stage = "decompose"
-        elif "编排专家" in system:
+        elif "编排专家" in system or "编排架构师" in system:
             stage = "orchestrate"
         else:
             stage = "test"
@@ -489,15 +496,17 @@ class LLMFlowTests(unittest.TestCase):
                 responses={"decompose": DECOMPOSITION, "orchestrate": orchestration, "test": {}}
             )
             plan = generate("做一个内容社区", settings=llm_settings(server))
-            self.assertEqual(plan["meta"]["engine"], "llm")
+            self.assertEqual(plan["meta"]["engine"], "external-orchestrator")
             self.assertFalse(plan["meta"]["degraded"])
             self.assertEqual(plan["stats"]["nodes"], 6)
             self.assertEqual(server.calls, ["decompose", "orchestrate"])
+            self.assertEqual(plan["meta"]["orchestrator"]["name"], "agent-orchestrator")
+            self.assertEqual(plan["meta"]["orchestrator"]["version"], "1.2.0")
             self.assertEqual(plan["meta"]["llm_calls"][0]["stage"], "decompose")
             self.assertEqual(plan["meta"]["llm_calls"][1]["stage"], "orchestrate")
             t01 = next(node for node in plan["nodes"] if node["id"] == "T01")
             self.assertEqual(t01["agent"], "ux")
-            self.assertEqual(t01["role"], "由阶段二改派")
+            self.assertIn("主责承接", t01["role"])
             self.assertTrue(server.requests[0]["messages"][0]["content"])
             self.assertEqual(server.requests[0]["response_format"], {"type": "json_object"})
             self.assertIn("做一个内容社区", server.requests[0]["messages"][1]["content"])
@@ -506,7 +515,7 @@ class LLMFlowTests(unittest.TestCase):
         with _FakeLLMServer() as server:
             server.configure(invalid_stage="decompose", invalid_remaining=1)
             plan = generate("做一个内容社区", settings=llm_settings(server, max_retries=2))
-            self.assertEqual(plan["meta"]["engine"], "llm")
+            self.assertEqual(plan["meta"]["engine"], "external-orchestrator")
             decompose_calls = [call for call in server.calls if call == "decompose"]
             self.assertEqual(len(decompose_calls), 2)
             self.assertEqual(plan["meta"]["llm_calls"][0]["attempts"], 2)
@@ -519,7 +528,8 @@ class LLMFlowTests(unittest.TestCase):
             plan = generate("做一个内容社区", settings=llm_settings(server))
             self.assertEqual(plan["meta"]["engine"], "llm-fallback")
             self.assertTrue(plan["meta"]["degraded"])
-            self.assertIn("阶段二", plan["meta"]["degraded_reason"])
+            self.assertIn("外部 HEFT", plan["meta"]["degraded_reason"])
+            self.assertIn("编排", plan["meta"]["degraded_reason"])
             self.assertEqual(plan["stats"]["nodes"], 6)
             self.assertEqual(plan["stats"]["edges"], 5)
             self.assertTrue(any("阶段二" in warning for warning in plan["warnings"]))
@@ -546,7 +556,7 @@ class LLMFlowTests(unittest.TestCase):
         with _FakeLLMServer() as server:
             server.configure(reject_response_format=True)
             plan = generate("做一个内容社区", settings=llm_settings(server))
-            self.assertEqual(plan["meta"]["engine"], "llm")
+            self.assertEqual(plan["meta"]["engine"], "external-orchestrator")
             self.assertTrue(
                 any("response_format" not in request for request in server.requests[1:])
             )
@@ -591,6 +601,116 @@ class StorageTests(unittest.TestCase):
 
 
 # ======================================================================
+# Agent 编排文档
+# ======================================================================
+class AgentDocumentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.plan = generate("我要做一个小红书", settings=MOCK_SETTINGS)
+
+    def test_document_contains_every_agent_tasks(self) -> None:
+        document = generate_agent_document(self.plan)
+        markdown = document["markdown"]
+        self.assertIn("# Agent 编排任务文档", markdown)
+        self.assertIn("## 二、子 Agent 工作任务", markdown)
+        for agent in self.plan["agents"]:
+            self.assertIn(agent["name"], markdown)
+        self.assertEqual(document["edited"], False)
+        self.assertTrue(document["generated_at"])
+
+    def test_rebuild_preserves_document_and_marks_stale(self) -> None:
+        plan = json.loads(json.dumps(self.plan))
+        document = generate_agent_document(plan)
+        document["edited"] = True
+        plan["agent_document"] = document
+        plan["nodes"][0]["name"] = "文档测试改名"
+        rebuilt = rebuild_plan(plan)
+        self.assertIn("agent_document", rebuilt)
+        self.assertTrue(rebuilt["agent_document"]["stale"])
+        self.assertIn("需求与规划", rebuilt["agent_document"]["markdown"])
+
+    def test_rebuild_regenerates_unedited_document(self) -> None:
+        plan = json.loads(json.dumps(self.plan))
+        plan["agent_document"] = generate_agent_document(plan)
+        plan["nodes"][0]["name"] = "文档测试改名"
+        rebuilt = rebuild_plan(plan)
+        self.assertFalse(rebuilt["agent_document"]["stale"])
+        self.assertIn("文档测试改名", rebuilt["agent_document"]["markdown"])
+
+
+# ======================================================================
+# 任务执行
+# ======================================================================
+class ExecutionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.plan = generate("我要做一个小红书", settings=MOCK_SETTINGS)
+
+    def test_normal_execution_completes(self) -> None:
+        manager = ExecutionManager()
+        state = manager.start("normal", self.plan)
+        self.assertEqual(state["status"], "running")
+        for _ in range(200):
+            state = manager.step("normal")
+            if state["status"] != "running":
+                break
+        self.assertEqual(state["status"], "completed")
+        self.assertEqual(state["summary"]["completed"], len(self.plan["nodes"]))
+        self.assertTrue(state["tasks"]["T01"]["result"]["checks"])
+
+    def test_conflict_triggers_human_after_three_adjustments(self) -> None:
+        manager = ExecutionManager()
+        state = manager.start("conflict", self.plan, inject_conflict=True)
+        for _ in range(6):
+            state = manager.step("conflict")
+            if state["status"] == "waiting_human":
+                break
+        self.assertEqual(state["status"], "waiting_human")
+        self.assertIsNotNone(state["human"])
+        self.assertEqual(state["human"]["attempts"], 3)
+        self.assertGreaterEqual(len(state["human"]["options"]), 3)
+        self.assertTrue(state["human"]["problem"])
+        state = manager.decide("conflict", "skip", "测试跳过")
+        self.assertEqual(state["status"], "running")
+        self.assertEqual(state["tasks"]["T01"]["status"], "skipped")
+
+    def test_stop_execution(self) -> None:
+        manager = ExecutionManager()
+        manager.start("stop", self.plan)
+        state = manager.stop("stop")
+        self.assertEqual(state["status"], "cancelled")
+
+
+# ======================================================================
+# 外部编排引擎桥接
+# ======================================================================
+class OrchestratorBridgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.plan = generate("我要做一个小红书", settings=MOCK_SETTINGS)
+
+    def test_external_result_matches_current_plan(self) -> None:
+        result = orchestrate_from_plan(self.plan)
+        self.assertEqual(result.mode, "algorithmic")
+        self.assertEqual(len(result.tasks), len(self.plan["nodes"]))
+        self.assertEqual(len(result.legacy["assignments"]), len(self.plan["nodes"]))
+        self.assertEqual(len(result.legacy["edges"]), len(self.plan["edges"]))
+        self.assertTrue(result.metrics.get("makespan"))
+        self.assertTrue(result.legacy["stages"])
+        self.assertTrue(result.legacy["assignments"])
+
+    def test_report_and_snapshot(self) -> None:
+        result = orchestrate_from_plan(self.plan)
+        html = render_report(result)
+        self.assertIn("Agent 编排可视化报告", html)
+        snapshot = external_snapshot(result)
+        self.assertEqual(snapshot["version"], "1.2.0")
+        self.assertEqual(snapshot["mode"], "algorithmic")
+        self.assertIn("metrics", snapshot)
+        self.assertIn("plan", snapshot)
+
+
+# ======================================================================
 # 密钥安全
 # ======================================================================
 class SecurityTests(unittest.TestCase):
@@ -604,11 +724,22 @@ class SecurityTests(unittest.TestCase):
 
     def test_public_settings_does_not_expose_key(self) -> None:
         secret = "sk-super-secret-value-123"
-        settings = Settings(api_key=secret, base_url="https://api.example.com/v1", model="demo")
+        execution_secret = "exec-super-secret-456"
+        settings = Settings(
+            api_key=secret,
+            base_url="https://api.example.com/v1",
+            model="demo",
+            execution_backend="http",
+            execution_endpoint="http://127.0.0.1:9100/api/execute",
+            execution_api_key=execution_secret,
+        )
         public = settings.public()
         self.assertTrue(public["configured"])
+        self.assertTrue(public["execution_configured"])
         self.assertEqual(public["mode"], "llm")
-        self.assertNotIn(secret, json.dumps(public, ensure_ascii=False))
+        serialized = json.dumps(public, ensure_ascii=False)
+        self.assertNotIn(secret, serialized)
+        self.assertNotIn(execution_secret, serialized)
         self.assertNotIn("api_key", public)
 
     def test_force_mock_mode(self) -> None:
@@ -707,6 +838,52 @@ class RoutesTests(unittest.TestCase):
         )
         self.assertEqual(invalid.status_code, 400)
         self.assertIn("error", invalid.get_json())
+
+    def test_orchestration_report_and_api(self) -> None:
+        created = self.client.post(
+            "/api/analyze", json={"requirement": "我要做一个小红书", "mock": True}
+        ).get_json()
+        plan_id = created["plan_id"]
+        report = self.client.get(f"/result/{plan_id}/orchestration-report")
+        self.assertEqual(report.status_code, 200)
+        self.assertIn("text/html", report.mimetype)
+        self.assertIn("Agent 编排可视化报告", report.get_data(as_text=True))
+
+        snapshot = self.client.get(f"/api/plan/{plan_id}/orchestration")
+        self.assertEqual(snapshot.status_code, 200)
+        payload = snapshot.get_json()
+        self.assertEqual(payload["mode"], "algorithmic")
+        self.assertTrue(payload["metrics"].get("makespan"))
+        self.assertTrue(payload["plan"]["assignments"])
+
+    def test_document_and_execution_api(self) -> None:
+        created = self.client.post(
+            "/api/analyze", json={"requirement": "我要做一个小红书", "mock": True}
+        ).get_json()
+        plan_id = created["plan_id"]
+        document = self.client.get(f"/api/plan/{plan_id}/document").get_json()
+        self.assertIn("## 二、子 Agent 工作任务", document["document"]["markdown"])
+
+        edited = self.client.put(
+            f"/api/plan/{plan_id}/document",
+            json={"markdown": "# 自定义 Agent 文档\n\n测试内容"},
+        )
+        self.assertEqual(edited.status_code, 200)
+        self.assertTrue(edited.get_json()["document"]["edited"])
+        loaded = self.client.get(f"/api/plan/{plan_id}/document").get_json()
+        self.assertIn("测试内容", loaded["document"]["markdown"])
+
+        started = self.client.post(f"/api/plan/{plan_id}/execution/start", json={})
+        self.assertEqual(started.status_code, 200)
+        self.assertEqual(started.get_json()["status"], "running")
+        stepped = self.client.post(f"/api/plan/{plan_id}/execution/step")
+        self.assertEqual(stepped.status_code, 200)
+        self.assertIsNotNone(stepped.get_json()["current_task"])
+        state = self.client.get(f"/api/plan/{plan_id}/execution")
+        self.assertEqual(state.status_code, 200)
+        stopped = self.client.post(f"/api/plan/{plan_id}/execution/stop")
+        self.assertEqual(stopped.status_code, 200)
+        self.assertEqual(stopped.get_json()["status"], "cancelled")
 
     def test_unknown_plan_and_api_404(self) -> None:
         self.assertEqual(self.client.get("/result/not-found").status_code, 404)
