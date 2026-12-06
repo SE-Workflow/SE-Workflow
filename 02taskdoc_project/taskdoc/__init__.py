@@ -1,7 +1,4 @@
-"""M2 任务文档 · 参考实现（占位，待吴文儒真实任务文档代码替换）。
-
-纯函数 API：从 V5 方案（可选叠加 M1 冻结 SRS）生成逐任务说明文档与需求覆盖报告。
-"""
+"""M2 任务文档：为序图 TaskPlan 和 Studio V5 方案生成说明文档。"""
 from __future__ import annotations
 
 import re
@@ -14,7 +11,57 @@ def _acceptance_items(text):
     return [p.strip() for p in parts if p.strip()]
 
 
+def _requirement_coverage(docs, requirement_ids):
+    covered = {ref for doc in docs for ref in doc["requirement_refs"]}.intersection(requirement_ids)
+    return {
+        "requirement_ids": requirement_ids,
+        "covered": sorted(covered),
+        "missing": [ref for ref in requirement_ids if ref not in covered],
+        "ratio": len(covered) / len(requirement_ids) if requirement_ids else 1.0,
+    }
+
+
+def _build_task_plan_docs(task_plan):
+    from backend.app.documents.markdown import render
+
+    modules = {module["module_id"]: module["title"] for module in task_plan["modules"]}
+    tasks = task_plan["tasks"]
+    task_ids = {task["task_id"] for task in tasks}
+    levels = task_plan["dependencies"]["levels"]
+    docs = []
+    for task in tasks:
+        task_id = task["task_id"]
+        docs.append({
+            "task_id": task_id,
+            "title": task["title"],
+            "module": modules.get(task["module_id"], task["module_id"]),
+            "stage": levels.get(task_id, 0) + 1,
+            "owner": task["owner_role"],
+            "owner_name": task["owner_role"],
+            "priority": task["priority"],
+            "effort_days": task["estimated_effort"] / 8,
+            "depends_on": [ref for ref in task["dependencies"] if ref in task_ids and ref != task_id],
+            "description": task["description"],
+            "acceptance": list(task["acceptance_criteria"]),
+            "requirement_refs": list(task["requirement_ids"]),
+        })
+    # 序图计划的需求归属取自生成时绑定的审批规格。
+    requirement_ids = [requirement["id"] for requirement in task_plan["source"]["requirements"]]
+    return {
+        "docs": docs,
+        "coverage": _requirement_coverage(docs, requirement_ids),
+        "markdown": render(task_plan),
+    }
+
+
 def build_task_docs(plan, spec=None):
+    """生成任务文档和覆盖报告，支持 TaskPlan、Studio 方案及其内嵌快照。"""
+    task_plan = plan.get("task_decomposition")
+    if task_plan:
+        return _build_task_plan_docs(task_plan)
+    if "tasks" in plan and "nodes" not in plan:
+        return _build_task_plan_docs(plan)
+
     nodes = plan["nodes"]
     ids = {n["id"] for n in nodes}
     requirement_ids = []
@@ -40,17 +87,13 @@ def build_task_docs(plan, spec=None):
             "requirement_refs": list(requirement_ids) if node["id"] in requirement_tasks else [],
         })
 
-    covered = {rid for d in docs for rid in d["requirement_refs"]}
-    coverage = {
-        "requirement_ids": requirement_ids,
-        "covered": sorted(covered),
-        "missing": [r for r in requirement_ids if r not in covered],
-        "ratio": (len(covered) / len(requirement_ids)) if requirement_ids else 1.0,
-    }
-    return {"docs": docs, "coverage": coverage}
+    return {"docs": docs, "coverage": _requirement_coverage(docs, requirement_ids)}
 
 
 def render_markdown(result):
+    """渲染文档，保留 TaskPlan 的完整 WBS、验收条件和需求追溯。"""
+    if "markdown" in result:
+        return result["markdown"]
     lines = ["# 任务文档", ""]
     for doc in result["docs"]:
         lines += [f"## {doc['task_id']} · {doc['title']}", ""]
