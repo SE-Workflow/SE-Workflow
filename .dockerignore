@@ -1,0 +1,20 @@
+# 仅将任务分解镜像用到的源码发送到构建上下文。
+**
+!backend/
+!backend/requirements.txt
+!backend/app/
+!backend/app/**
+!frontend/
+!frontend/**
+!source_gateway/
+!source_gateway/**
+**/.env
+**/.env.*
+**/.DS_Store
+**/.venv
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/outputs
+**/storage

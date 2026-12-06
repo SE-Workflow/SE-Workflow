@@ -40,7 +40,7 @@ python app.py
 
 ## 任务分解（序图 TaskPlan）
 
-- 来源：`C:\Users\Nelson\Desktop\tem-main` 的 `integrations/se_workflow_studio` + `backend`，已复制到 `integrations/se_workflow_studio/` 与 `backend/`。
+- 序图源码和独立 React 工作区都在此仓库。Studio 面板和独立工作区可共用 `backend/` 的 API 和任务数据；独立启动及 Docker Compose 配置见 [序图独立工作区](docs/TASK_DECOMPOSITION_STANDALONE.md)。
 - 工作台「02 任务分解」和结果页「任务分解」Tab 都使用新面板：从已审批冻结的需求规格生成三级 WBS（交付模块 / 工作包 / 可执行任务）、依赖图、追溯矩阵和 TaskPlan.md。
 - 生成后走 `engine/taskplan_bridge.py`：
   1. TaskPlan 任务 → Studio `nodes`（人时换算人天，`owner_role` 映射 Agent）；
