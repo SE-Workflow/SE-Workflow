@@ -8,12 +8,17 @@
 页面：
     GET  /                     输入页（需求 + 示例 + LLM 配置状态）
     POST /analyze              提交需求 → 生成工作流程图 → 跳转结果页
-    GET  /result/<plan_id>     唯一结果页：一幅可编辑的工作流程图
+    GET  /result/<plan_id>     结果页（工作流程图 / 任务分解 / 编排文档）
+    GET  /result/<plan_id>/orchestration-report  后端 HEFT 报告 HTML（调试）
     GET  /settings             LLM 配置状态 / 测试连接 / Prompt 预览
 
 API：
     POST /api/analyze          生成方案（JSON）
     GET  /api/plan/<plan_id>   读取方案
+    GET  /api/plan/<plan_id>/orchestration  当前任务图的 HEFT 编排快照
+    GET/PUT /api/plan/<plan_id>/document    读取 / 保存编排文档
+    POST /api/plan/<plan_id>/document/regenerate  重新生成编排文档
+    POST /api/plan/<plan_id>/execution/start|step|stop|decision  任务执行
     PUT  /api/plan/<plan_id>   保存网页编辑后的方案
     POST /api/llm/test         测试 LLM 连通性
     GET  /api/settings         配置状态（Key 已掩码）
@@ -24,8 +29,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+from datetime import datetime
+from html import escape as html_escape
 
-from flask import Flask, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, jsonify, redirect, render_template, request, url_for
 
 from config import (
     AGENTS,
@@ -47,6 +55,15 @@ from engine import (
     validate_saved_plan,
 )
 from engine.llm_client import LLMClient, LLMError
+from engine.taskplan_bridge import plan_from_taskplan
+from engine.agent_document import generate_agent_document
+from engine.execution_runtime import EXECUTION_MANAGER, ExecutionError, configure_execution_manager
+from engine.orchestrator_bridge import (
+    ExternalOrchestrationError,
+    external_snapshot,
+    orchestrate_from_plan,
+    render_report,
+)
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -62,7 +79,18 @@ app.config["JSON_SORT_KEYS"] = False
 store = PlanStore()
 
 from platform_a import bp as requirements_blueprint
+from integrations.se_workflow_studio import (
+    DEMO_ID as TASK_DECOMPOSITION_DEMO_ID,
+    PLANS_API as TASK_DECOMPOSITION_PLANS_API,
+    TaskServiceError,
+    call as task_decomposition_call,
+    ensure_backend as ensure_task_decomposition_backend,
+    install as install_task_decomposition,
+    panel_context_for_plan,
+)
+
 app.register_blueprint(requirements_blueprint)
+install_task_decomposition(app)
 
 
 # ----------------------------------------------------------------------
@@ -93,6 +121,53 @@ def _remember(plan: dict, plan_id: str | None = None) -> str:
     plan_id = plan_id or store.new_id()
     store.save(plan_id, plan)
     return plan_id
+
+
+@app.get("/tools/taskplan/<task_plan_id>/import")
+def taskplan_import(task_plan_id: str):
+    """把序图 TaskPlan 转为 Studio plan，进入工作流程图/编排。"""
+    if task_plan_id == TASK_DECOMPOSITION_DEMO_ID:
+        return redirect(url_for("index", task_plan=task_plan_id, _anchor="task-decomposition"))
+    if not re.fullmatch(r"[0-9a-f]{32}", task_plan_id):
+        return (
+            render_template(
+                "message.html",
+                title="没有找到任务计划",
+                message="任务计划编号不正确，请回到任务分解板块重新生成。",
+                settings=load_settings().public(),
+            ),
+            404,
+        )
+    try:
+        ensure_task_decomposition_backend()
+        task_plan = task_decomposition_call(
+            TASK_DECOMPOSITION_PLANS_API + f"/{task_plan_id}"
+        )
+    except TaskServiceError as exc:
+        return (
+            render_template(
+                "message.html",
+                title="无法读取任务计划",
+                message=str(exc),
+                settings=load_settings().public(),
+            ),
+            exc.status,
+        )
+    try:
+        plan = plan_from_taskplan(task_plan)
+    except (ValueError, KeyError) as exc:
+        LOGGER.exception("TaskPlan 转 Studio plan 失败")
+        return (
+            render_template(
+                "message.html",
+                title="任务计划无法导入",
+                message=f"任务计划数据不完整：{exc}",
+                settings=load_settings().public(),
+            ),
+            400,
+        )
+    plan_id = _remember(plan)
+    return redirect(url_for("result", plan_id=plan_id))
 
 
 def _error_response(exc: Exception, *, want_json: bool, status: int = 500):
@@ -134,6 +209,11 @@ def planner_page():
     return _index_page()
 
 
+@app.get("/testing")
+def testing_page():
+    return render_template("testing.html", settings=load_settings().public())
+
+
 @app.post("/analyze")
 def analyze_route():
     requirement = (request.form.get("requirement") or "").strip()
@@ -161,6 +241,9 @@ def result(plan_id: str):
             404,
         )
     settings = load_settings()
+    if not plan.get("agent_document"):
+        plan["agent_document"] = generate_agent_document(plan)
+        store.save(plan_id, plan)
     return render_template(
         "result.html",
         plan=plan,
@@ -170,8 +253,60 @@ def result(plan_id: str):
         agents_catalog=[
             {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
         ],
+        task_decomposition=panel_context_for_plan(plan),
+        decomposition_origin="result",
         prompt_version=PROMPT_VERSION,
     )
+
+
+@app.get("/result/<plan_id>/orchestration-report")
+def orchestration_report(plan_id: str):
+    """外部 Agent 编排引擎生成的完整可视化报告（供结果页 iframe 使用）。"""
+    plan = store.get(plan_id)
+    if plan is None:
+        return Response(
+            "<h1>方案不存在或已过期</h1>",
+            status=404,
+            mimetype="text/html; charset=utf-8",
+        )
+    try:
+        result = orchestrate_from_plan(plan)
+        html = render_report(result)
+    except ExternalOrchestrationError as exc:
+        LOGGER.warning("生成 Agent 编排报告失败：%s", exc.message)
+        return Response(
+            "<h1>Agent 编排报告生成失败</h1><p>"
+            + html_escape(exc.message + (f"；{exc.hint}" if exc.hint else ""))
+            + "</p>",
+            status=502,
+            mimetype="text/html; charset=utf-8",
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.exception("生成 Agent 编排报告失败")
+        return Response(
+            "<h1>Agent 编排报告生成失败</h1><p>"
+            + html_escape(str(exc)[:400])
+            + "</p>",
+            status=500,
+            mimetype="text/html; charset=utf-8",
+        )
+    return Response(
+        html,
+        mimetype="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/plan/<plan_id>/orchestration")
+def api_plan_orchestration(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    try:
+        result = orchestrate_from_plan(plan)
+    except ExternalOrchestrationError as exc:
+        return jsonify({**exc.as_dict(), "error": exc.message}), 502
+    return jsonify(external_snapshot(result))
 
 
 @app.get("/settings")
@@ -227,6 +362,9 @@ def api_get_plan(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
+    if not plan.get("agent_document"):
+        plan["agent_document"] = generate_agent_document(plan)
+        store.save(plan_id, plan)
     return jsonify({"plan_id": plan_id, "plan": plan})
 
 
@@ -245,6 +383,8 @@ def api_save_plan(plan_id: str):
             400,
         )
     store.save(plan_id, plan)
+    # 任务图变了，旧的执行会话失效。
+    EXECUTION_MANAGER.clear(plan_id)
     return jsonify(
         {
             "ok": True,
@@ -254,6 +394,115 @@ def api_save_plan(plan_id: str):
             "stats": plan["stats"],
         }
     )
+
+
+@app.get("/api/plan/<plan_id>/document")
+def api_plan_document(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    document = plan.get("agent_document")
+    if not isinstance(document, dict) or not document.get("markdown"):
+        document = generate_agent_document(plan)
+        plan["agent_document"] = document
+        store.save(plan_id, plan)
+    return jsonify({"document": document})
+
+
+@app.put("/api/plan/<plan_id>/document")
+def api_save_plan_document(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    payload = request.get_json(silent=True) or {}
+    markdown = payload.get("markdown")
+    if not isinstance(markdown, str) or not markdown.strip():
+        return jsonify({"error": "文档内容不能为空"}), 400
+    if len(markdown) > 200_000:
+        return jsonify({"error": "文档内容过长（上限 200000 字符）"}), 400
+    plan["agent_document"] = {
+        "markdown": markdown,
+        "generated_at": (plan.get("agent_document") or {}).get("generated_at") or "",
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "edited": True,
+        "stale": False,
+    }
+    store.save(plan_id, plan)
+    return jsonify({"ok": True, "document": plan["agent_document"]})
+
+
+@app.post("/api/plan/<plan_id>/document/regenerate")
+def api_regenerate_plan_document(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    plan["agent_document"] = generate_agent_document(plan)
+    store.save(plan_id, plan)
+    return jsonify({"ok": True, "document": plan["agent_document"]})
+
+
+# ----------------------------------------------------------------------
+# 任务执行
+# ----------------------------------------------------------------------
+@app.get("/api/plan/<plan_id>/execution")
+def api_execution_state(plan_id: str):
+    state = EXECUTION_MANAGER.get(plan_id)
+    if state is None:
+        return jsonify({"error": "尚未开始执行"}), 404
+    return jsonify(state)
+
+
+@app.post("/api/plan/<plan_id>/execution/start")
+def api_execution_start(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    payload = request.get_json(silent=True) or {}
+    inject_conflict = bool(payload.get("inject_conflict"))
+    settings = load_settings()
+    if settings.execution_backend == "http" and not settings.execution_configured:
+        return jsonify(
+            {
+                "error": "未配置 EXECUTION_ENDPOINT，无法使用 HTTP 执行后端",
+                "hint": "在 .env 配置 EXECUTION_ENDPOINT，或把 EXECUTION_BACKEND 改为 simulated。",
+            }
+        ), 400
+    configure_execution_manager(settings)
+    try:
+        state = EXECUTION_MANAGER.start(plan_id, plan, inject_conflict=inject_conflict)
+    except ExecutionError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(state)
+
+
+@app.post("/api/plan/<plan_id>/execution/step")
+def api_execution_step(plan_id: str):
+    try:
+        state = EXECUTION_MANAGER.step(plan_id)
+    except ExecutionError as exc:
+        return jsonify({"error": str(exc)}), 409
+    return jsonify(state)
+
+
+@app.post("/api/plan/<plan_id>/execution/stop")
+def api_execution_stop(plan_id: str):
+    try:
+        state = EXECUTION_MANAGER.stop(plan_id)
+    except ExecutionError as exc:
+        return jsonify({"error": str(exc)}), 409
+    return jsonify(state)
+
+
+@app.post("/api/plan/<plan_id>/execution/decision")
+def api_execution_decision(plan_id: str):
+    payload = request.get_json(silent=True) or {}
+    option = str(payload.get("option") or "")
+    note = str(payload.get("note") or "")[:500]
+    try:
+        state = EXECUTION_MANAGER.decide(plan_id, option, note)
+    except ExecutionError as exc:
+        return jsonify({"error": str(exc)}), 409
+    return jsonify(state)
 
 
 @app.post("/api/llm/test")
@@ -296,6 +545,8 @@ def health():
             "mode": settings.mode,
             "model": settings.model,
             "configured": settings.configured,
+            "execution_backend": settings.execution_backend,
+            "execution_configured": settings.execution_configured,
             "prompt_version": PROMPT_VERSION,
         }
     )
@@ -346,11 +597,25 @@ def server_error(_error):
     )
 
 
+from api_gateway import install_api_v1  # noqa: E402
+
+install_api_v1(app, _remember)
+
+
 if __name__ == "__main__":
     settings = load_settings()
+    configure_execution_manager(settings)
     print("=" * 64)
     print("  SE Workflow Studio · 任务分解 + Agent 编排")
     print(f"  模式：{settings.mode_label}")
+    print(
+        "  执行："
+        + (
+            f"HTTP Agent（{settings.execution_endpoint or '未配置 endpoint'}）"
+            if settings.execution_backend == "http"
+            else "内置模拟"
+        )
+    )
     if settings.configured:
         print(f"  模型：{settings.model}  ·  {settings.base_url}")
     else:

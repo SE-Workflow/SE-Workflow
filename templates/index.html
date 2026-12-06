@@ -6,7 +6,7 @@
 <main class="home">
   <section class="home-hero">
     <div class="hero-copy">
-      <p class="eyebrow">SE WORKFLOW · V5 · LLM 两阶段编排</p>
+      <p class="eyebrow">SE WORKFLOW · LLM 任务分解 + HEFT 编排</p>
       <h1>一张工作流程图，<br><span class="grad">装下任务分解与 Agent 编排。</span></h1>
       <p class="lede">
         输入一句「我要做一个小红书」，或一份专业设计规格。大模型先把需求拆成一个个可执行任务，
@@ -81,8 +81,8 @@
     </article>
     <article class="step-card">
       <span class="step-index">03 · Agent 编排</span>
-      <h2>LLM 决定连线与排版</h2>
-      <p>阶段二以任务清单为输入，生成依赖边、阶段分层、并行分组，并为每个任务指派承接 Agent。</p>
+      <h2>HEFT 计算连线、指派与排期</h2>
+      <p>阶段二由外部 agent-orchestrator 接管：LLM 只给依赖/Agent 提示，HEFT 确定性计算阶段、关键路径与执行甘特；结果直接呈现在流程图上，并生成可编辑的 Agent 文档。</p>
     </article>
   </section>
 
@@ -107,7 +107,7 @@
 
 <footer class="site-footer">
   <span>SE Workflow Studio · V5</span>
-  <span>输入 → LLM 分解 → LLM 编排 → 一幅可编辑工作流程图</span>
+  <span>输入 → LLM 任务分解 → 外部 HEFT 编排 → 可编辑流程图 + 编排文档 + 任务执行</span>
 </footer>
 
 <div class="loading-overlay" id="loading" hidden>

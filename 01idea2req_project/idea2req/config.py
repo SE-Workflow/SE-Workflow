@@ -89,15 +89,28 @@ class Settings(Model):
 def load_settings(path: Path) -> Settings:
     data = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     settings = Settings.model_validate({} if data is None else data).model_dump()
-    for name, field in (("MODEL_NAME", "name"), ("MODEL_BASE_URL", "base_url")):
-        if value := os.getenv(name):
+    # 独立运行时用 MODEL_*；接入主项目时允许直接复用根目录 .env 的 LLM_*。
+    for env_names, field in (
+        (("MODEL_NAME", "LLM_MODEL"), "name"),
+        (("MODEL_BASE_URL", "LLM_BASE_URL"), "base_url"),
+    ):
+        value = next((os.getenv(name) for name in env_names if os.getenv(name)), "")
+        if value:
             settings["model"][field] = value
     return Settings.model_validate(settings)
 
 
 def load_environment() -> None:
+    # 根目录 .env 是主项目唯一的用户配置；01idea2req_project/.env 仅保留给独立运行。
+    root_env = ROOT.parent / ".env"
+    if root_env.is_file():
+        load_dotenv(root_env)
     load_dotenv(ROOT / ".env")
 
 
 def api_key() -> str | None:
-    return os.getenv("MODEL_API_KEY") or os.getenv("OPENAI_API_KEY")
+    return (
+        os.getenv("MODEL_API_KEY")
+        or os.getenv("OPENAI_API_KEY")
+        or os.getenv("LLM_API_KEY")
+    )

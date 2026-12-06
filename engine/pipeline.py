@@ -15,11 +15,17 @@ import logging
 import time
 
 from config import Settings, load_settings
+from .agent_document import generate_agent_document
 from .decompose import DecomposeStage
 from .llm_client import LLMClient, LLMError
 from .llm_json import StageError, StageResult
 from .mock import build_mock
 from .orchestrate import OrchestrateStage
+from .orchestrator_bridge import (
+    ExternalOrchestrationError,
+    ExternalOrchestrationResult,
+    orchestrate as orchestrate_external,
+)
 from .schema import build_plan, fallback_orchestration
 
 LOGGER = logging.getLogger(__name__)
@@ -96,11 +102,29 @@ def generate(
 
     decomposition: dict
     orchestration: dict
+    external_result: ExternalOrchestrationResult | None = None
 
     use_mock = force_mock or settings.mock_active
     if use_mock:
         engine = "mock"
-        decomposition, orchestration = build_mock(raw)
+        decomposition, mock_orchestration = build_mock(raw)
+        # Mock 的任务/依赖已经由规则引擎给出；仍交给外部 HEFT 引擎做统一调度，
+        # 这样 Mock 结果和正式编排使用同一套指标、阶段与看板。
+        try:
+            external_result = orchestrate_external(
+                raw,
+                decomposition["tasks"],
+                settings=settings,
+                use_llm=False,
+                edges=mock_orchestration.get("edges") or [],
+            )
+            orchestration = external_result.legacy
+            warnings.extend(external_result.warnings)
+        except ExternalOrchestrationError as exc:
+            LOGGER.warning("Mock 模式下外部编排失败，沿用规则编排：%s", exc.message)
+            orchestration = mock_orchestration
+            warnings.append(f"外部 HEFT 编排不可用，已沿用规则编排：{exc.message}")
+
         if force_mock:
             warnings.append("已按请求使用 Mock 演示模式（未调用大模型）。")
         elif not settings.configured:
@@ -132,26 +156,85 @@ def generate(
             degraded = True
             degraded_reason = f"LLM 任务分解失败，已回退 Mock：{_reason(exc)}"
             warnings.append(degraded_reason)
-            decomposition, orchestration = build_mock(raw)
+            decomposition, mock_orchestration = build_mock(raw)
+            try:
+                external_result = orchestrate_external(
+                    raw,
+                    decomposition["tasks"],
+                    settings=settings,
+                    use_llm=False,
+                    edges=mock_orchestration.get("edges") or [],
+                )
+                orchestration = external_result.legacy
+                warnings.extend(external_result.warnings)
+            except ExternalOrchestrationError as orchestration_exc:
+                orchestration = mock_orchestration
+                warnings.append(
+                    f"外部 HEFT 编排不可用，已沿用规则编排：{orchestration_exc.message}"
+                )
         else:
             try:
-                stage_two = OrchestrateStage(client, settings).run(raw, decomposition["tasks"])
-                orchestration = stage_two.value
-                llm_calls.append(_call_trace("orchestrate", stage_two))
-                LOGGER.info(
-                    "Agent 编排完成：%s 条边，%s 次尝试，%s ms",
-                    len(orchestration["edges"]),
-                    stage_two.attempts,
-                    stage_two.latency_ms,
+                external_result = orchestrate_external(
+                    raw,
+                    decomposition["tasks"],
+                    settings=settings,
+                    use_llm=True,
                 )
-            except (LLMError, StageError) as exc:
-                llm_calls.append(_failure_trace("orchestrate", exc))
-                engine = "llm-fallback"
-                degraded = True
-                degraded_reason = f"阶段二（Agent 编排）失败，已回退规则串行编排：{_reason(exc)}"
-                warnings.append(degraded_reason)
-                LOGGER.warning("阶段二失败，回退规则编排：%s", _reason(exc))
-                orchestration = fallback_orchestration(decomposition["tasks"])
+                orchestration = external_result.legacy
+                engine = "external-orchestrator"
+                warnings.extend(external_result.warnings)
+                attempts = int(external_result.meta.get("llm_attempts") or 1)
+                latency = int(external_result.meta.get("duration_ms") or 0)
+                llm_calls.append(
+                    {
+                        "stage": "orchestrate",
+                        "status": "ok",
+                        "engine": "agent-orchestrator",
+                        "attempts": attempts,
+                        "latency_ms": latency,
+                        "usage": {},
+                    }
+                )
+                LOGGER.info(
+                    "外部 HEFT 编排完成：%s 条边，%s 个阶段，%s 次 LLM 提示，%s ms",
+                    len(orchestration["edges"]),
+                    len(orchestration["stages"]),
+                    attempts,
+                    latency,
+                )
+            except ExternalOrchestrationError as exc:
+                # 外部引擎（含其 LLM 提示）失败时，仍保留原有 LLM 编排作为兜底，
+                # 避免用户因为新模块异常而拿不到任何可执行方案。
+                LOGGER.warning("外部编排失败，回退原 LLM 编排：%s", exc.message)
+                try:
+                    stage_two = OrchestrateStage(client, settings).run(raw, decomposition["tasks"])
+                    orchestration = stage_two.value
+                    engine = "llm-fallback"
+                    degraded = True
+                    degraded_reason = f"外部 HEFT 编排失败，已回退原 LLM 编排：{exc.message}"
+                    warnings.append(degraded_reason)
+                    llm_calls.append(_call_trace("orchestrate-fallback", stage_two))
+                except (LLMError, StageError) as fallback_exc:
+                    llm_calls.append(_failure_trace("orchestrate-fallback", fallback_exc))
+                    engine = "llm-fallback"
+                    degraded = True
+                    degraded_reason = (
+                        f"外部 HEFT 编排失败，原 LLM 编排也失败，已回退规则串行："
+                        f"{exc.message}；{_reason(fallback_exc)}"
+                    )
+                    warnings.append(degraded_reason)
+                    orchestration = fallback_orchestration(decomposition["tasks"])
+
+    orchestrator_meta = None
+    if external_result is not None and engine != "mock":
+        orchestrator_meta = {
+            "name": "agent-orchestrator",
+            "version": "1.2.0",
+            "mode": external_result.mode,
+            "policy": external_result.plan.policy.value,
+            "metrics": external_result.metrics,
+            "warnings": list(external_result.warnings),
+        }
 
     plan = build_plan(
         requirement=raw,
@@ -165,7 +248,9 @@ def generate(
             "degraded": degraded,
             "degraded_reason": degraded_reason,
             "llm_calls": llm_calls,
+            "orchestrator": orchestrator_meta,
         },
         warnings=warnings,
     )
+    plan["agent_document"] = generate_agent_document(plan)
     return plan

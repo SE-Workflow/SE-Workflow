@@ -1,0 +1,266 @@
+"""外部 Agent 编排引擎（agent-orchestrator v1.2.0）与主项目的桥接层。
+
+职责：
+- 把主项目当前的任务 / Agent 描述转换成外部引擎的 ``TaskSpec`` / ``AgentProfile``；
+- 调用 ``OrchestrationService``（HEFT + 可选 LLM 提示），得到 ``OrchestrationPlan``；
+- 用 ``to_legacy_orchestration`` 转回现有 ``build_plan`` 认识的结构；
+- 为结果页的「Agent 编排」Tab 生成外部报告 HTML。
+
+设计边界：
+- 外部引擎不直接依赖 Flask / 当前 engine；本文件是唯一适配层；
+- 真实 LLM 只提供提示，最终指派/排期由确定性 HEFT 决定；
+- 外部引擎不可用时抛出 ``ExternalOrchestrationError``，由 pipeline 决定回退。
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from agent_orchestrator import (
+    LLMClientAdapter,
+    OrchestrationConfig,
+    OrchestrationMode,
+    OrchestrationPlan,
+    OrchestrationService,
+    agents_from_catalog,
+    render_plan_html,
+    tasks_from_decomposition,
+    to_legacy_orchestration,
+)
+
+from config import AGENTS, Settings
+from .llm_client import LLMClient
+
+LOGGER = logging.getLogger(__name__)
+
+
+class ExternalOrchestrationError(RuntimeError):
+    """外部编排引擎调用失败（LLM 不可用、输入非法等）。"""
+
+    def __init__(self, message: str, *, hint: str = "", detail: str = "") -> None:
+        super().__init__(message)
+        self.message = message
+        self.hint = hint
+        self.detail = detail
+
+    def as_dict(self) -> dict:
+        return {"error": self.message, "hint": self.hint, "detail": self.detail}
+
+
+@dataclass
+class ExternalOrchestrationResult:
+    """桥接层的统一返回。"""
+
+    plan: OrchestrationPlan
+    legacy: dict
+    tasks: list[Any] = field(default_factory=list)
+    agents: list[Any] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    mode: str = "algorithmic"
+
+    @property
+    def metrics(self) -> dict:
+        return dict(self.plan.metrics or {})
+
+    @property
+    def meta(self) -> dict:
+        return dict(self.plan.meta or {})
+
+
+# ----------------------------------------------------------------------
+# 当前项目 → 外部引擎
+# ----------------------------------------------------------------------
+def agent_catalog() -> dict[str, dict]:
+    """把主项目 AGENTS 配置转成外部引擎可识别的目录。"""
+    return {
+        agent_id: {
+            "id": agent_id,
+            "name": meta.get("name", agent_id),
+            "role": meta.get("role", ""),
+            "color": meta.get("color", "#64748b"),
+            "icon": meta.get("icon", "•"),
+        }
+        for agent_id, meta in AGENTS.items()
+    }
+
+
+def _dependency_map(edges: list[dict] | None) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    for edge in edges or []:
+        if not isinstance(edge, dict):
+            continue
+        source = str(edge.get("from") or "")
+        target = str(edge.get("to") or "")
+        if source and target:
+            result.setdefault(target, [])
+            if source not in result[target]:
+                result[target].append(source)
+    return result
+
+
+def task_payload_from_tasks(
+    tasks: list[dict],
+    *,
+    edges: list[dict] | None = None,
+) -> list[dict]:
+    """把当前任务列表转成外部 ``tasks_from_decomposition`` 的输入。"""
+    dependencies = _dependency_map(edges)
+    payload: list[dict] = []
+    for task in tasks or []:
+        if not isinstance(task, dict) or not task.get("id"):
+            continue
+        task_id = str(task["id"])
+        depends_on = list(task.get("depends_on") or [])
+        for parent in dependencies.get(task_id, []):
+            if parent not in depends_on:
+                depends_on.append(parent)
+        payload.append(
+            {
+                "id": task_id,
+                "name": str(task.get("name") or task_id),
+                "description": str(task.get("description") or ""),
+                "module": str(task.get("module") or "通用"),
+                "priority": str(task.get("priority") or "P1"),
+                "effort": float(task.get("effort") or 1.0),
+                "suggested_agent": str(task.get("agent") or task.get("suggested_agent") or ""),
+                "acceptance": str(task.get("acceptance") or ""),
+                "depends_on": depends_on,
+            }
+        )
+    return payload
+
+
+def task_payload_from_plan(plan: dict) -> list[dict]:
+    """从当前统一 plan（nodes + edges）构造外部任务输入。"""
+    nodes = plan.get("nodes") or []
+    edges = plan.get("edges") or []
+    return task_payload_from_tasks(nodes, edges=edges)
+
+
+# ----------------------------------------------------------------------
+# 调用外部引擎
+# ----------------------------------------------------------------------
+def _enrich_assignments(legacy: dict) -> None:
+    """把外部通用 role 文案补上主项目 Agent 的职责，便于当前看板展示。"""
+    assignments = legacy.get("assignments") or {}
+    for item in assignments.values():
+        agent = AGENTS.get(item.get("agent", ""), {})
+        role = str(item.get("role") or "")
+        duty = str(agent.get("role") or "")
+        if duty:
+            item["role"] = f"{duty}；{role}" if role else duty
+
+
+def orchestrate(
+    requirement: str,
+    tasks: list[dict],
+    *,
+    settings: Settings | None = None,
+    use_llm: bool = False,
+    edges: list[dict] | None = None,
+    config: OrchestrationConfig | None = None,
+) -> ExternalOrchestrationResult:
+    """调用外部引擎完成编排，并返回 legacy + 完整外部计划。"""
+    payload = task_payload_from_tasks(tasks, edges=edges)
+    if not payload:
+        raise ExternalOrchestrationError("没有可编排的任务", hint="请先完成任务分解。")
+
+    specs = tasks_from_decomposition({"tasks": payload})
+    agents = agents_from_catalog(agent_catalog())
+    if not agents:
+        raise ExternalOrchestrationError("Agent 目录为空", hint="请检查 config/agents.py。")
+
+    service = OrchestrationService(config or OrchestrationConfig())
+    if use_llm:
+        if settings is None or not settings.configured:
+            raise ExternalOrchestrationError(
+                "外部编排的 LLM 模式需要配置 LLM_API_KEY",
+                hint="在 .env 中配置 Key，或改用确定性 HEFT 模式。",
+            )
+        client = LLMClient(settings)
+        service = OrchestrationService(
+            config or OrchestrationConfig(),
+            llm_port=LLMClientAdapter(client),
+        )
+        mode = OrchestrationMode.LLM_ASSISTED
+    else:
+        mode = OrchestrationMode.ALGORITHMIC
+
+    try:
+        plan = service.orchestrate(requirement, specs, agents, mode=mode)
+    except Exception as exc:  # noqa: BLE001 - 外部包异常类型较多，统一转成桥接错误
+        LOGGER.warning("外部编排引擎失败：%s", exc)
+        raise ExternalOrchestrationError(
+            "外部编排引擎执行失败",
+            hint="请检查任务数据、Agent 配置，或稍后重试。",
+            detail=str(exc)[:600],
+        ) from exc
+
+    if use_llm and plan.meta.get("mode") != OrchestrationMode.LLM_ASSISTED.value:
+        raise ExternalOrchestrationError(
+            "外部编排的 LLM 未能给出有效编排提示",
+            hint="已保留任务分解结果，稍后可重试或改用确定性 HEFT。",
+            detail="LLM 返回为空或未形成有效依赖/指派。",
+        )
+
+    legacy = to_legacy_orchestration(plan)
+    _enrich_assignments(legacy)
+    warnings = list(plan.warnings or [])
+    return ExternalOrchestrationResult(
+        plan=plan,
+        legacy=legacy,
+        tasks=specs,
+        agents=agents,
+        warnings=warnings,
+        mode=str(plan.meta.get("mode") or mode.value),
+    )
+
+
+def orchestrate_from_plan(
+    plan: dict,
+    *,
+    settings: Settings | None = None,
+    use_llm: bool = False,
+) -> ExternalOrchestrationResult:
+    """按当前统一 plan（编辑后的节点/边）重新生成外部编排结果。
+
+    看板/报告使用确定性模式，避免刷新页面时再次消耗 LLM；
+    设置 ``suggestion_tolerance=1.0`` 与 ``reduce_edges=False`` 尽量沿用
+    当前节点上的 Agent 与依赖，保证报告与用户看到的图一致。
+    """
+    config = OrchestrationConfig(
+        reduce_edges=False,
+        honor_suggestion=True,
+        suggestion_tolerance=1.0,
+    )
+    requirement = plan.get("requirement") or ""
+    if isinstance(requirement, dict):
+        requirement = requirement.get("raw") or requirement.get("summary") or "当前方案"
+    return orchestrate(
+        str(requirement or "当前方案"),
+        plan.get("nodes") or [],
+        settings=settings,
+        use_llm=use_llm,
+        edges=plan.get("edges") or [],
+        config=config,
+    )
+
+
+def render_report(result: ExternalOrchestrationResult) -> str:
+    """渲染外部包的完整 HTML 报告。"""
+    return render_plan_html(result.plan, result.tasks, result.agents)
+
+
+def external_snapshot(result: ExternalOrchestrationResult) -> dict:
+    """给前端/API 的精简外部编排快照。"""
+    return {
+        "version": "1.2.0",
+        "mode": result.mode,
+        "metrics": result.metrics,
+        "critical_path": list(result.plan.critical_path),
+        "warnings": list(result.warnings),
+        "meta": result.meta,
+        "plan": result.plan.to_dict(),
+    }

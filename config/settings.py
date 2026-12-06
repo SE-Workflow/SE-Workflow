@@ -117,12 +117,24 @@ class Settings:
     json_mode: bool = True
     host: str = "127.0.0.1"
     port: int = 5000
+    execution_backend: str = "simulated"
+    execution_endpoint: str = ""
+    execution_api_key: str = ""
+    execution_timeout: float = 300.0
+    api_access_key: str = ""
 
     # ------------------------------------------------------------------ 状态
     @property
     def configured(self) -> bool:
         """是否具备调用真实 LLM 的最小配置。"""
         return bool(self.api_key and self.base_url and self.model)
+
+    @property
+    def execution_configured(self) -> bool:
+        """当前执行后端是否可用；simulated 永远可用。"""
+        if self.execution_backend != "http":
+            return True
+        return self.execution_endpoint.startswith(("http://", "https://"))
 
     @property
     def mock_active(self) -> bool:
@@ -153,6 +165,13 @@ class Settings:
             "max_retries": self.max_retries,
             "allow_mock": self.allow_mock,
             "force_mock": self.force_mock,
+            "execution_backend": self.execution_backend,
+            "execution_endpoint": self.execution_endpoint,
+            "execution_api_key_masked": mask_secret(self.execution_api_key),
+            "execution_configured": self.execution_configured,
+            "execution_timeout": self.execution_timeout,
+            "api_auth_enabled": bool(self.api_access_key),
+            "api_key_masked": mask_secret(self.api_access_key),
             "env_file": ENV_FILE.name,
             "env_exists": ENV_FILE.exists(),
         }
@@ -173,4 +192,11 @@ def load_settings() -> Settings:
         json_mode=_env_bool("LLM_JSON_MODE", True),
         host=_env("HOST", "127.0.0.1") or "127.0.0.1",
         port=_env_int("PORT", 5000, minimum=1, maximum=65535),
+        execution_backend=(_env("EXECUTION_BACKEND", "simulated") or "simulated").lower(),
+        execution_endpoint=_env("EXECUTION_ENDPOINT").rstrip("/"),
+        execution_api_key=_env("EXECUTION_API_KEY"),
+        execution_timeout=_env_float(
+            "EXECUTION_TIMEOUT", 300.0, minimum=10.0, maximum=1800.0
+        ),
+        api_access_key=_env("API_ACCESS_KEY"),
     )

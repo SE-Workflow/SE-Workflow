@@ -1,0 +1,106 @@
+{% set task_plan = task_decomposition.plan %}
+{% set panel_endpoint = 'planner_page' if decomposition_origin == 'planner' else 'index' %}
+<section class="panel task-decomposition-panel" id="task-decomposition" aria-labelledby="task-decomposition-title">
+  <div class="box-head"><h2 id="task-decomposition-title">任务分解</h2></div>
+  <div class="box-body">
+    {% if task_decomposition.error %}
+    <div class="notice" role="alert" tabindex="-1" {% if focus_decomposition %}data-decomposition-focus{% endif %}>{{ task_decomposition.error }}</div>
+    {% endif %}
+    {% if task_decomposition.specs %}
+    <form class="decomposition-form" id="decomposition-form" method="post" action="{{ url_for('decomposition.generate', _anchor='task-decomposition') }}">
+      <label for="decomposition-source">已审批的需求规格</label>
+      <select class="input" id="decomposition-source" name="source" required>
+        <option value="">选择需求版本</option>
+        {% for spec in task_decomposition.specs %}
+        <option value="{{ spec.value }}" {% if spec.value == task_decomposition.selected %}selected{% endif %}>{{ spec.name }} · V{{ spec.version }} · {{ spec.count }} 项需求 · {{ spec.value[:8] }}</option>
+        {% endfor %}
+      </select>
+      <input type="hidden" name="request_id" value="{{ task_decomposition.request_id }}">
+      <input type="hidden" name="origin" value="{{ decomposition_origin | default('workspace') }}">
+      <div class="hero-actions"><button class="button primary" type="submit">同步并生成任务计划</button></div>
+      <p class="muted" id="decomposition-progress" role="status" hidden>正在同步规格并生成计划。</p>
+    </form>
+    {% else %}
+    {% if not task_plan %}
+    <p class="muted">真实需求规格审批冻结后，即可在这里生成正式任务计划。 <a class="decomposition-link" href="{{ url_for('requirements.page') }}">查看需求与规格 →</a></p>
+    {% endif %}
+    {% endif %}
+
+    {% if task_plan %}
+    <section class="decomposition-result" aria-labelledby="decomposition-result-title">
+      <div class="decomposition-result-heading">
+        <h3 id="decomposition-result-title">{{ '智能课程管理系统' if task_decomposition.is_demo else task_plan.source.project_name }} · V{{ task_plan.source_requirement_version }}</h3>
+        <span class="pill">{{ 'Mock 演示结果' if task_decomposition.is_demo else {'draft':'草稿','reviewed':'已审核','changes_requested':'待修改','published':'已发布'}.get(task_plan.status, task_plan.status) }}</span>
+      </div>
+      <p class="muted">{{ '对应 V1 的 11 项演示需求，已通过序图完整度与追溯校验。' if task_decomposition.is_demo else task_plan.summary }}</p>
+      <div class="metric-grid">
+        <div><b>{{ task_plan.modules | length }}</b><span>交付模块</span></div>
+        <div><b>{{ task_plan.work_packages | length }}</b><span>工作包</span></div>
+        <div><b>{{ task_plan.tasks | length }}</b><span>可执行任务</span></div>
+        <div><b>{{ task_plan.validation_result.requirement_coverage | round(1) }}%</b><span>需求覆盖率</span></div>
+      </div>
+      {% if task_plan.dependencies.critical_path %}<p>关键路径 {{ task_plan.dependencies.critical_path | join(' → ') }} · {{ task_plan.dependencies.critical_hours | round(1) }} 人时</p>{% endif %}
+      {% if not task_plan.validation_result.passed %}
+      <div class="notice"><b>校验待处理</b><ul>{% for issue in task_plan.validation_result.issues %}<li>{{ issue }}</li>{% endfor %}</ul></div>
+      {% endif %}
+      <nav class="decomposition-view-nav" aria-label="任务计划视图">
+        <a href="#decomposition-wbs">WBS 任务树</a>
+        <a href="#decomposition-graph">任务依赖图</a>
+        <a href="#decomposition-document">任务文档</a>
+      </nav>
+      <section class="decomposition-view decomposition-wbs" id="decomposition-wbs" aria-label="WBS 任务树">
+        {% for module in task_plan.modules %}
+        <details {% if loop.first %}open{% endif %}>
+          <summary>{{ module.title }} <small>{{ module.module_id }}</small></summary>
+          <p>{{ module.objective }}</p>
+          {% for package in task_plan.work_packages if package.module_id == module.module_id %}
+          <details open>
+            <summary>{{ package.title }} <small>{{ package.work_package_id }}</small></summary>
+            <ul class="decomposition-task-list">
+              {% for task in task_plan.tasks if task.work_package_id == package.work_package_id and task.module_id == module.module_id %}
+              <li>
+                <a href="#decomposition-task-{{ task.task_id }}"><b>{{ task.task_id }}</b> {{ task.title }}</a>
+                <small>{{ task.owner_role }} · {{ task.estimated_effort }} 人时 · {{ task.priority }}</small>
+              </li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endfor %}
+        </details>
+        {% endfor %}
+      </section>
+      <section class="decomposition-view" id="decomposition-graph" aria-label="任务依赖图">
+        <div class="decomposition-graph-toolbar">
+          <p><span class="decomposition-graph-line" aria-hidden="true"></span> 关键路径 <span class="muted">· 点击节点打开任务详情</span></p>
+          <div class="decomposition-graph-actions">
+            <button class="button" type="button" data-graph-action="zoom-in">放大</button>
+            <button class="button" type="button" data-graph-action="zoom-out">缩小</button>
+            <button class="button" type="button" data-graph-action="fit">查看全图</button>
+          </div>
+        </div>
+        <div class="decomposition-graph-canvas" id="decomposition-graph-canvas" aria-label="任务依赖关系"></div>
+        <noscript><p>交互图需要 JavaScript。可以在下方查看依赖关系。</p></noscript>
+        <details class="decomposition-dependencies">
+          <summary>查看任务依赖关系表</summary>
+          <ul class="decomposition-task-list">
+            {% for task in task_plan.tasks %}
+            <li><a href="#decomposition-task-{{ task.task_id }}">{{ task.task_id }} · {{ task.title }}</a><small>前置任务 {{ task.dependencies | join('、') if task.dependencies else '无' }}</small></li>
+            {% endfor %}
+          </ul>
+        </details>
+        <script type="application/json" id="decomposition-graph-data">
+        {"ids": {{ task_plan.tasks | map(attribute='task_id') | list | tojson }},
+         "titles": {{ task_plan.tasks | map(attribute='title') | list | tojson }},
+         "dependencies": {{ task_plan.dependencies | tojson }}}
+        </script>
+      </section>
+      {% include "task_plan_document.html" %}
+    </section>
+    {% elif task_decomposition.demo_available %}
+    <div class="hero-actions"><a class="button" href="{{ url_for(panel_endpoint, task_plan='course-demo', _anchor='task-decomposition') }}">查看 V1 演示任务计划</a></div>
+    {% endif %}
+  </div>
+</section>
+<link rel="stylesheet" href="{{ url_for('decomposition.static', filename='decomposition.css') }}">
+{% if task_plan %}<script src="{{ url_for('static', filename='vendor/vis-network.min.js') }}" defer></script>{% endif %}
+<script src="{{ url_for('decomposition.static', filename='decomposition.js') }}" defer></script>

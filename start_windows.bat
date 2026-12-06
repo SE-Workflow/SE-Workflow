@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 echo ============================================
 echo   SE Workflow Studio · V5
-echo   任务分解 + Agent 编排 → 一幅可编辑工作流程图
+echo   任务分解 + Agent 编排 + 编排文档 + 任务执行
 echo ============================================
 echo.
 
@@ -15,9 +15,9 @@ if errorlevel 1 (
     exit /b 1
 )
 
-python -c "import flask, requests" >nul 2>&1
+python -c "import flask, requests, fastapi, sqlalchemy, autogen_agentchat, pytest" >nul 2>&1
 if errorlevel 1 (
-    echo 正在安装依赖 ...
+    echo 正在安装主项目、需求分析与序图后端依赖 ...
     python -m pip install -r requirements.txt
     if errorlevel 1 (
         echo [错误] 依赖安装失败，请手动执行：python -m pip install -r requirements.txt

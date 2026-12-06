@@ -560,8 +560,10 @@ def _normalize_meta(meta: dict | None) -> dict:
     engine = str(meta.get("engine") or "llm")
     labels = {
         "llm": "LLM 两阶段编排",
-        "llm-fallback": "LLM 分解 + 规则编排兜底",
+        "external-orchestrator": "外部 HEFT 编排引擎",
+        "llm-fallback": "LLM 分解 + 回退编排",
         "mock": "Mock 规则模拟",
+        "task-decomposition": "序图任务分解",
         "edited": "人工编辑后的方案",
     }
     return {
@@ -579,6 +581,11 @@ def _normalize_meta(meta: dict | None) -> dict:
         "edited": bool(meta.get("edited")),
         "edited_at": _text(meta.get("edited_at"), 40),
         "plan_id": _text(meta.get("plan_id"), 40),
+        "task_plan_id": _text(meta.get("task_plan_id"), 40),
+        "task_plan_version": meta.get("task_plan_version"),
+        "source_project_id": _text(meta.get("source_project_id"), 80),
+        "source_requirement_version": _text(meta.get("source_requirement_version"), 40),
+        "orchestrator": dict(meta.get("orchestrator") or {}) if isinstance(meta.get("orchestrator"), dict) else {},
     }
 
 
@@ -917,6 +924,19 @@ def rebuild_plan(plan: dict) -> dict:
     )
     if plan.get("meta", {}).get("orchestration_summary"):
         rebuilt["meta"]["orchestration_summary"] = plan["meta"]["orchestration_summary"]
+    if isinstance(plan.get("task_decomposition"), dict):
+        rebuilt["task_decomposition"] = plan["task_decomposition"]
+    # 文档：用户改过就保留原文并标记 stale；没改过则跟随任务图自动更新。
+    document = plan.get("agent_document")
+    if isinstance(document, dict) and document.get("markdown"):
+        if document.get("edited"):
+            preserved = dict(document)
+            preserved["stale"] = True
+            rebuilt["agent_document"] = preserved
+        else:
+            from .agent_document import generate_agent_document
+
+            rebuilt["agent_document"] = generate_agent_document(rebuilt)
     return rebuilt
 
 

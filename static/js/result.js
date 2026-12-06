@@ -36,6 +36,16 @@
   };
   const CRITICAL_COLOR = "#ef4444";
   const AGENT_COLORS_FALLBACK = "#64748b";
+  const EXECUTION_META = {
+    pending: { label: "待执行", icon: "○", background: "#ffffff", border: "#cbd5e1" },
+    running: { label: "执行中", icon: "▶", background: "#dbeafe", border: "#2563eb" },
+    completed: { label: "已完成", icon: "✓", background: "#dcfce7", border: "#16a34a" },
+    failed: { label: "失败", icon: "!", background: "#fee2e2", border: "#dc2626" },
+    blocked: { label: "阻塞", icon: "⊘", background: "#fef3c7", border: "#d97706" },
+    skipped: { label: "已跳过", icon: "⤼", background: "#f1f5f9", border: "#94a3b8" },
+    waiting_human: { label: "待人工", icon: "?", background: "#ffedd5", border: "#ea580c" },
+    cancelled: { label: "已停止", icon: "×", background: "#f1f5f9", border: "#94a3b8" },
+  };
 
   const state = {
     plan: boot.plan,
@@ -45,6 +55,12 @@
     agentsCatalog: boot.agents_catalog || [],
     activeView: "graph",
     decomposeQuery: "",
+    documentMarkdown: "",
+    documentDirty: false,
+    documentLoaded: false,
+    execution: null,
+    execTimer: null,
+    execBusy: false,
     selectedNodeId: null,
     selectedEdgeId: null,
     dirty: false,
@@ -631,9 +647,23 @@
   // ------------------------------------------------------------------
   // 节点 / 边视图
   // ------------------------------------------------------------------
+  function executionTask(nodeId) {
+    return (state.execution && state.execution.tasks && state.execution.tasks[nodeId]) || null;
+  }
+
   function nodeCoreColor(node) {
     const agentColor = node.agent_color || AGENT_COLORS_FALLBACK;
     const isCritical = state.showCritical && node.critical;
+    const exec = executionTask(node.id);
+    if (exec && exec.status !== "pending" && EXECUTION_META[exec.status]) {
+      const meta = EXECUTION_META[exec.status];
+      return {
+        background: meta.background,
+        border: meta.border,
+        highlight: { background: meta.background, border: meta.border },
+        hover: { background: meta.background, border: meta.border },
+      };
+    }
     return {
       background: tint(agentColor, 0.1),
       border: isCritical ? CRITICAL_COLOR : agentColor,
@@ -644,15 +674,18 @@
 
   function nodeView(node) {
     const isCritical = state.showCritical && node.critical;
+    const exec = executionTask(node.id);
+    const execMeta = exec ? EXECUTION_META[exec.status] : null;
+    const statusPrefix = execMeta && exec.status !== "pending" ? `${execMeta.icon} ` : "";
     const view = {
       id: node.id,
-      label: `${node.id} · ${truncate(node.name, 14)}\n${node.agent_icon || "•"} ${node.agent_name}`,
+      label: `${statusPrefix}${node.id} · ${truncate(node.name, 14)}\n${node.agent_icon || "•"} ${node.agent_name}`,
       title: nodeTooltip(node),
       shape: "box",
       margin: { top: 9, bottom: 9, left: 12, right: 12 },
       widthConstraint: { minimum: 156, maximum: 200 },
       color: nodeCoreColor(node),
-      borderWidth: isCritical ? 3 : 1.8,
+      borderWidth: exec && exec.status === "running" ? 3.5 : isCritical ? 3 : 1.8,
       font: {
         color: "#1e293b",
         size: 12.5,
@@ -711,9 +744,17 @@
         return found ? `${id} ${found.name}` : id;
       })
       .join("、");
+    const exec = executionTask(node.id);
+    const execMeta = exec ? EXECUTION_META[exec.status] : null;
     return [
       `<div class="tt-title">${esc(node.id)} · ${esc(node.name)}</div>`,
       node.critical ? '<span class="tt-badge">关键路径任务</span>' : "",
+      execMeta
+        ? `<span class="tt-badge exec-badge">${esc(execMeta.icon)} 执行状态：${esc(execMeta.label)}</span>`
+        : "",
+      exec && exec.result && exec.result.summary
+        ? `<div class="tt-exec">${esc(exec.result.summary)}</div>`
+        : "",
       node.description ? `<div style="margin-bottom:6px">${esc(node.description)}</div>` : "",
       `<div class="tt-row"><span class="tt-key">模块</span><span class="tt-val">${esc(node.module)}</span></div>`,
       `<div class="tt-row"><span class="tt-key">优先级</span><span class="tt-val">${esc(
@@ -1085,6 +1126,7 @@
     renderStages();
     renderAgents();
     renderParallel();
+    renderExecutionCard();
     renderInspector();
     renderDecompose();
     renderMetaChips();
@@ -1120,6 +1162,15 @@
         return `<span class="legend-item"><i class="legend-line ${cls}"></i>${esc(meta.label)}</span>`;
       })
       .join("");
+    const execLegend = state.execution
+      ? `<div class="legend-group"><span class="lg-label">执行</span>${Object.entries(EXECUTION_META)
+          .filter(([status]) => status !== "pending")
+          .map(
+            ([status, meta]) =>
+              `<span class="legend-item"><i class="legend-status" style="--c:${meta.border}"></i>${meta.icon} ${meta.label}</span>`
+          )
+          .join("")}</div>`
+      : "";
 
     $("legend").innerHTML = `
       <div class="legend-group">
@@ -1141,6 +1192,7 @@
         <span class="legend-item"><i class="legend-line critical"></i>关键路径（红框 / 红线）</span>
         <span class="legend-item">方框底色 / 标签 = 承接 Agent</span>
       </div>
+      ${execLegend}
       <div class="legend-group">
         <span class="lg-label">排版</span>
         <span class="legend-item">上下 = 依赖先后</span>
@@ -1221,6 +1273,59 @@
       <div class="card-head"><h2>可并行任务</h2><span class="count-badge">${groups.length}</span></div>
       <div class="parallel-list">${body}</div>
     `;
+  }
+
+  function renderExecutionCard() {
+    const card = $("execution-card");
+    if (!card) return;
+    if (!state.execution) {
+      card.hidden = true;
+      card.innerHTML = "";
+      return;
+    }
+    const execution = state.execution;
+    const tasks = Object.values(execution.tasks || {});
+    const completed = tasks.filter((task) => task.status === "completed").length;
+    const failed = tasks.filter((task) => ["failed", "blocked"].includes(task.status)).length;
+    const waiting = tasks.filter((task) => task.status === "waiting_human").length;
+    const percent = tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
+    const statusMeta =
+      EXECUTION_META[execution.status] ||
+      {
+        completed_with_issues: { label: "完成但有阻塞", icon: "!", border: "#d97706" },
+      }[execution.status] || {
+        label: execution.status,
+        icon: "•",
+        border: "#64748b",
+      };
+    const rows = (state.computed?.nodes || [])
+      .map((node) => {
+        const task = execution.tasks[node.id];
+        if (!task) return "";
+        const meta = EXECUTION_META[task.status] || EXECUTION_META.pending;
+        return `<details class="exec-task">
+          <summary><span class="exec-task-id">${esc(node.id)}</span><span class="exec-task-name">${esc(node.name)}</span><span class="exec-task-status" style="--c:${meta.border}">${meta.icon} ${meta.label}</span></summary>
+          <div class="exec-task-body">
+            ${task.result ? `<p>${esc(task.result.summary || "")}</p>${task.result.output ? `<p class="muted">${esc(task.result.output)}</p>` : ""}${(task.result.checks || []).map((check) => `<p class="exec-check ${check.passed ? "pass" : "fail"}">${check.passed ? "✓" : "×"} ${esc(check.item)}</p>`).join("")}${task.result.artifacts && task.result.artifacts.length ? `<p class="muted">产物：${task.result.artifacts.map(esc).join("、")}</p>` : ""}${task.result.error ? `<p class="exec-error">${esc(task.result.error)}</p>` : ""}` : '<p class="muted">暂无执行结果。</p>'}
+          </div>
+        </details>`;
+      })
+      .join("");
+
+    card.hidden = false;
+    card.innerHTML = `
+      <div class="card-head">
+        <h2>任务执行</h2>
+        <span class="exec-badge" style="--c:${statusMeta.border}">${statusMeta.icon} ${esc(statusMeta.label)}</span>
+      </div>
+      <div class="exec-progress"><i style="width:${percent}%"></i></div>
+      <p class="exec-summary">${completed}/${tasks.length} 完成${failed ? ` · ${failed} 异常` : ""}${waiting ? ` · ${waiting} 待人工` : ""}</p>
+      ${execution.status === "waiting_human" ? '<button class="btn-primary small exec-human-btn" type="button" data-exec-human>处理人工干预</button>' : ""}
+      <p class="exec-current">${execution.current_task ? `当前：${esc(execution.current_task)}` : "当前无运行任务"}</p>
+      <div class="exec-list">${rows}</div>
+    `;
+    const humanButton = card.querySelector("[data-exec-human]");
+    if (humanButton) humanButton.addEventListener("click", openHumanModal);
   }
 
   // ------------------------------------------------------------------
@@ -1336,16 +1441,15 @@
   }
 
   function switchView(view) {
-    if (view !== "decompose" && view !== "graph") return;
+    if (!["decompose", "graph", "document"].includes(view)) return;
     if (state.activeView === view) return;
     state.activeView = view;
 
-    $("tab-decompose").classList.toggle("is-active", view === "decompose");
-    $("tab-graph").classList.toggle("is-active", view === "graph");
-    $("tab-decompose").setAttribute("aria-selected", String(view === "decompose"));
-    $("tab-graph").setAttribute("aria-selected", String(view === "graph"));
-    $("pane-decompose").hidden = view !== "decompose";
-    $("pane-graph").hidden = view !== "graph";
+    ["decompose", "graph", "document"].forEach((name) => {
+      $(`tab-${name}`).classList.toggle("is-active", view === name);
+      $(`tab-${name}`).setAttribute("aria-selected", String(view === name));
+      $(`pane-${name}`).hidden = view !== name;
+    });
 
     if (view === "graph" && state.network) {
       // 容器从隐藏恢复后，vis-network 需要按容器尺寸重绘，并恢复原视角
@@ -1364,6 +1468,181 @@
         })
       );
     }
+    if (view === "document") {
+      loadDocument();
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Agent 编排文档
+  // ------------------------------------------------------------------
+  function renderInline(text) {
+    return esc(text)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+  }
+
+  function renderMarkdown(markdown) {
+    const lines = String(markdown || "").split(/\r?\n/);
+    const html = [];
+    let inList = false;
+    let inCode = false;
+    let codeLines = [];
+    const closeList = () => {
+      if (inList) {
+        html.push("</ul>");
+        inList = false;
+      }
+    };
+    lines.forEach((line) => {
+      if (/^```/.test(line.trim())) {
+        closeList();
+        if (inCode) {
+          html.push(`<pre><code>${esc(codeLines.join("\n"))}</code></pre>`);
+          codeLines = [];
+          inCode = false;
+        } else {
+          inCode = true;
+        }
+        return;
+      }
+      if (inCode) {
+        codeLines.push(line);
+        return;
+      }
+      const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+      if (heading) {
+        closeList();
+        const level = heading[1].length;
+        html.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
+        return;
+      }
+      if (/^\s*[-*]\s+/.test(line)) {
+        if (!inList) {
+          html.push("<ul>");
+          inList = true;
+        }
+        html.push(`<li>${renderInline(line.replace(/^\s*[-*]\s+/, ""))}</li>`);
+        return;
+      }
+      if (/^\s*\d+\.\s+/.test(line)) {
+        closeList();
+        html.push(`<p class="doc-numbered">${renderInline(line.trim())}</p>`);
+        return;
+      }
+      if (!line.trim()) {
+        closeList();
+        return;
+      }
+      closeList();
+      html.push(`<p>${renderInline(line)}</p>`);
+    });
+    if (inCode) html.push(`<pre><code>${esc(codeLines.join("\n"))}</code></pre>`);
+    closeList();
+    return html.join("");
+  }
+
+  function updateDocumentPreview() {
+    const editor = $("doc-editor");
+    if (!editor) return;
+    $("doc-preview").innerHTML = renderMarkdown(editor.value);
+    $("doc-count").textContent = `${editor.value.length} 字符`;
+    if (state.documentDirty) {
+      setDocumentState("有未保存修改", "is-dirty");
+    }
+  }
+
+  function setDocumentState(text, className = "") {
+    const stateEl = $("doc-state");
+    if (!stateEl) return;
+    stateEl.textContent = text;
+    stateEl.className = `doc-state ${className}`.trim();
+  }
+
+  function applyDocument(document) {
+    const markdown = (document && document.markdown) || "";
+    state.documentMarkdown = markdown;
+    state.documentDirty = false;
+    state.documentLoaded = true;
+    if (state.plan) state.plan.agent_document = document;
+    const editor = $("doc-editor");
+    if (editor) editor.value = markdown;
+    updateDocumentPreview();
+    const generated = document?.generated_at ? `生成于 ${document.generated_at}` : "";
+    if (document?.stale) {
+      setDocumentState(`${generated} · 任务图已修改，建议重新生成`, "is-stale");
+    } else if (document?.edited) {
+      setDocumentState(`${generated} · 已人工编辑 ${document.updated_at || ""}`.trim(), "is-saved");
+    } else {
+      setDocumentState(generated, "is-saved");
+    }
+  }
+
+  async function loadDocument(force = false) {
+    if (state.documentLoaded && !force) return;
+    try {
+      const response = await fetch(`/api/plan/${encodeURIComponent(state.planId)}/document`);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      applyDocument(payload.document);
+    } catch (error) {
+      setDocumentState(`文档读取失败：${error.message || "网络错误"}`, "is-error");
+      showToast(`文档读取失败：${error.message || "网络错误"}`, "error");
+    }
+  }
+
+  async function saveDocument() {
+    const editor = $("doc-editor");
+    if (!editor) return;
+    const markdown = editor.value;
+    if (!markdown.trim()) {
+      showToast("文档内容不能为空", "error");
+      return;
+    }
+    try {
+      const response = await fetch(`/api/plan/${encodeURIComponent(state.planId)}/document`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      applyDocument(payload.document);
+      showToast("编排文档已保存", "success");
+    } catch (error) {
+      showToast(`文档保存失败：${error.message || "网络错误"}`, "error");
+    }
+  }
+
+  async function regenerateDocument() {
+    if (!window.confirm("重新生成会覆盖当前文档内容，确定继续吗？")) return;
+    try {
+      const response = await fetch(
+        `/api/plan/${encodeURIComponent(state.planId)}/document/regenerate`,
+        { method: "POST" }
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      applyDocument(payload.document);
+      showToast("已按当前任务图重新生成文档", "success");
+    } catch (error) {
+      showToast(`重新生成失败：${error.message || "网络错误"}`, "error");
+    }
+  }
+
+  function downloadDocument() {
+    const editor = $("doc-editor");
+    const text = editor ? editor.value : state.documentMarkdown;
+    const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `agent-work-document-${state.planId}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    showToast("已导出 Markdown 文档", "success");
   }
 
   function renderInspector() {
@@ -1538,9 +1817,46 @@
           <button class="btn-danger" type="button" data-action="delete">删除任务</button>
         </div>
         <p class="form-hint">保存后立即更新流程图、分层与底层 JSON；顶部「保存」可写入服务端。</p>
+        ${renderExecutionBlock(node)}
       </form>
     `;
     bindNodeForm(inspector, node);
+  }
+
+  function renderExecutionBlock(node) {
+    const exec = executionTask(node.id);
+    if (!exec) return "";
+    const meta = EXECUTION_META[exec.status] || EXECUTION_META.pending;
+    const result = exec.result;
+    const checks = result && result.checks && result.checks.length
+      ? `<ul class="exec-checks">${result.checks
+          .map((check) => `<li class="${check.passed ? "pass" : "fail"}">${check.passed ? "✓" : "×"} ${esc(check.item)}</li>`)
+          .join("")}</ul>`
+      : "";
+    return `
+      <details class="exec-result-card">
+        <summary>执行结果 · ${esc(meta.icon)} ${esc(meta.label)}（默认隐藏，点击展开）</summary>
+        <div class="exec-result-body">
+          ${
+            result
+              ? `<p><b>${esc(result.summary || "已完成")}</b></p>
+                 ${result.output ? `<p class="muted">${esc(result.output)}</p>` : ""}
+                 ${result.artifacts && result.artifacts.length ? `<p class="muted">产物：${result.artifacts.map(esc).join("、")}</p>` : ""}
+                 ${checks || '<p class="muted">暂无验收检查项。</p>'}
+                 ${result.error ? `<p class="exec-error">${esc(result.error)}</p>` : ""}`
+              : `<p class="muted">该任务${esc(meta.label)}，暂无执行结果。</p>`
+          }
+          ${
+            exec.conflicts && exec.conflicts.length
+              ? `<p class="exec-attempts">自我调整 ${exec.adjustments || exec.conflicts.length} 次</p>
+                 <ul class="exec-conflicts">${exec.conflicts
+                   .map((item) => `<li>第 ${item.attempt} 次：${esc(item.message)}</li>`)
+                   .join("")}</ul>`
+              : ""
+          }
+        </div>
+      </details>
+    `;
   }
 
   function renderEdgeInspector(inspector) {
@@ -1858,7 +2174,7 @@
   // 保存 / 导出 / 模态
   // ------------------------------------------------------------------
   async function savePlan() {
-    if (state.saving) return;
+    if (state.saving) return false;
     state.saving = true;
     const button = $("btn-save");
     if (button) button.disabled = true;
@@ -1878,12 +2194,21 @@
       state.initialPlan = deepClone(payload.plan);
       state.dirty = false;
       state.lastSavedAt = nowText();
+      // 任务图变化后，旧执行会话失效；服务端保存时也会清理。
+      state.execution = null;
+      if (!state.documentDirty) state.documentLoaded = false;
       renderGraph({ preserveView: true });
+      updateExecutionToolbar();
+      if (state.activeView === "document" && !state.documentDirty) {
+        loadDocument(true);
+      }
       setSaveState(`已保存 ${state.lastSavedAt}`, "is-saved");
       showToast("方案已保存到服务端", "success");
+      return true;
     } catch (error) {
       setSaveState("保存失败，修改仍在页面中", "is-dirty");
       showToast(`保存失败：${error.message || "网络错误"}`, "error");
+      return false;
     } finally {
       state.saving = false;
       if (button) button.disabled = false;
@@ -1908,6 +2233,201 @@
     if (!element) return;
     element.textContent = text;
     element.className = `save-state ${className || ""}`.trim();
+  }
+
+  // ------------------------------------------------------------------
+  // 任务执行
+  // ------------------------------------------------------------------
+  function updateExecutionToolbar() {
+    const start = $("btn-execute");
+    const stop = $("btn-execute-stop");
+    const indicator = $("exec-indicator");
+    if (!start || !stop || !indicator) return;
+    if (!state.execution) {
+      start.hidden = false;
+      start.textContent = "▶ 任务执行";
+      stop.hidden = true;
+      indicator.hidden = true;
+      return;
+    }
+    const status = state.execution.status;
+    const active = status === "running" || status === "waiting_human";
+    start.hidden = active;
+    start.textContent = "▶ 再次执行";
+    stop.hidden = !active;
+    const tasks = Object.values(state.execution.tasks || {});
+    const completed = tasks.filter((task) => task.status === "completed").length;
+    const labels = {
+      running: `执行中 ${completed}/${tasks.length}`,
+      waiting_human: "待人工处理",
+      completed: "执行完成",
+      completed_with_issues: "完成但有阻塞",
+      failed: "执行失败",
+      cancelled: "已停止",
+    };
+    indicator.hidden = false;
+    indicator.textContent = labels[status] || status;
+    indicator.className = `exec-indicator is-${status}`;
+  }
+
+  function applyExecution(execution, { refresh = true } = {}) {
+    state.execution = execution;
+    if (refresh) renderGraph({ preserveView: true });
+    renderExecutionCard();
+    renderInspector();
+    updateExecutionToolbar();
+    if (execution && execution.status === "waiting_human" && execution.human) {
+      openHumanModal();
+    }
+  }
+
+  function scheduleExecutionStep(delay = 700) {
+    if (state.execTimer) clearTimeout(state.execTimer);
+    state.execTimer = setTimeout(executionStep, delay);
+  }
+
+  async function startExecution() {
+    if (state.execution && ["running", "waiting_human"].includes(state.execution.status)) {
+      if (!window.confirm("当前已有执行会话，确定重新开始吗？")) return;
+    }
+    if (state.dirty) {
+      const saved = await savePlan();
+      if (!saved) return;
+    }
+    try {
+      const response = await fetch(
+        `/api/plan/${encodeURIComponent(state.planId)}/execution/start`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            inject_conflict: Boolean($("exec-inject-conflict")?.checked),
+          }),
+        }
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      applyExecution(payload);
+      showToast("任务执行开始；节点会按依赖顺序高亮", "success");
+      scheduleExecutionStep(300);
+    } catch (error) {
+      showToast(`无法开始执行：${error.message || "网络错误"}`, "error");
+    }
+  }
+
+  async function executionStep() {
+    if (!state.execution || state.execution.status !== "running") {
+      updateExecutionToolbar();
+      return;
+    }
+    try {
+      const response = await fetch(
+        `/api/plan/${encodeURIComponent(state.planId)}/execution/step`,
+        { method: "POST" }
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      applyExecution(payload);
+      if (payload.status === "running") {
+        scheduleExecutionStep(700);
+      } else if (payload.status === "completed") {
+        showToast("任务执行完成；点击节点可展开执行结果", "success");
+      } else if (payload.status === "completed_with_issues") {
+        showToast("执行结束，但存在阻塞任务，请查看执行结果", "error");
+      } else if (payload.status === "failed") {
+        showToast("执行失败，请查看节点结果或人工干预", "error");
+      }
+    } catch (error) {
+      state.execution = null;
+      updateExecutionToolbar();
+      showToast(`执行中断：${error.message || "网络错误"}`, "error");
+    }
+  }
+
+  async function stopExecution() {
+    if (!state.execution) return;
+    if (!window.confirm("确定停止本次执行吗？已完成的任务结果会保留。")) return;
+    if (state.execTimer) clearTimeout(state.execTimer);
+    try {
+      const response = await fetch(
+        `/api/plan/${encodeURIComponent(state.planId)}/execution/stop`,
+        { method: "POST" }
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      applyExecution(payload);
+      showToast("执行已停止", "success");
+    } catch (error) {
+      showToast(`停止失败：${error.message || "网络错误"}`, "error");
+    }
+  }
+
+  function openHumanModal() {
+    const execution = state.execution;
+    if (!execution || !execution.human) return;
+    const human = execution.human;
+    $("human-task").textContent = `${human.task_id} · ${human.task_name}`;
+    $("human-problem").textContent = human.problem || "执行遇到无法自动解决的冲突";
+    $("human-detail").textContent = human.detail || "";
+    $("human-attempts").textContent = `系统已连续自我调整 ${human.attempts || 3} 次，仍未解决。请选择下一步：`;
+    $("human-note").value = "";
+    $("human-options").innerHTML = (human.options || [])
+      .map(
+        (option) =>
+          `<button class="human-option" type="button" data-option="${esc(option.id)}">
+            <b>${esc(option.label)}</b>
+            <span>${esc(option.description)}</span>
+          </button>`
+      )
+      .join("");
+    $("human-options").querySelectorAll("[data-option]").forEach((button) => {
+      button.addEventListener("click", () => decideHuman(button.dataset.option));
+    });
+    $("exec-human-modal").hidden = false;
+    document.body.style.overflow = "hidden";
+  }
+
+  function closeHumanModal() {
+    $("exec-human-modal").hidden = true;
+    document.body.style.overflow = "";
+  }
+
+  async function decideHuman(option) {
+    const note = $("human-note") ? $("human-note").value.trim() : "";
+    try {
+      const response = await fetch(
+        `/api/plan/${encodeURIComponent(state.planId)}/execution/decision`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ option, note }),
+        }
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      closeHumanModal();
+      applyExecution(payload);
+      if (payload.status === "running") {
+        showToast("已记录人工决定，继续执行", "success");
+        scheduleExecutionStep(400);
+      } else {
+        showToast("已记录人工决定", "success");
+      }
+    } catch (error) {
+      showToast(`人工决定提交失败：${error.message || "网络错误"}`, "error");
+    }
+  }
+
+  async function restoreExecution() {
+    try {
+      const response = await fetch(`/api/plan/${encodeURIComponent(state.planId)}/execution`);
+      if (!response.ok) return;
+      const payload = await response.json();
+      applyExecution(payload);
+      if (payload.status === "running") scheduleExecutionStep(500);
+    } catch (error) {
+      // 页面刚打开时没有执行会话是正常情况，不提示。
+    }
   }
 
   function currentPlanJson() {
@@ -2053,6 +2573,13 @@
 
     $("btn-link-mode").addEventListener("click", () => setLinkMode(!state.linkMode));
     $("btn-add-node").addEventListener("click", addNodeAction);
+    $("btn-execute").addEventListener("click", startExecution);
+    $("btn-execute-stop").addEventListener("click", stopExecution);
+    $("btn-human-close").addEventListener("click", closeHumanModal);
+    $("btn-human-later").addEventListener("click", closeHumanModal);
+    $("exec-human-modal").addEventListener("click", (event) => {
+      if (event.target === $("exec-human-modal")) closeHumanModal();
+    });
     $("btn-relayout").addEventListener("click", relayoutGraph);
     $("btn-reset").addEventListener("click", resetPlan);
     $("btn-zoom-in").addEventListener("click", () => {
@@ -2072,10 +2599,24 @@
       applyFilters();
     });
 
-    // 视图切换：任务分解 <-> 工作流程图
+    // 视图切换：工作流程图 / 任务分解 / 编排文档
     document.querySelectorAll(".view-tab").forEach((tab) => {
       tab.addEventListener("click", () => switchView(tab.dataset.view));
     });
+
+    const docEditor = $("doc-editor");
+    if (docEditor) {
+      docEditor.addEventListener("input", () => {
+        state.documentDirty = true;
+        updateDocumentPreview();
+      });
+    }
+    const docSave = $("btn-doc-save");
+    if (docSave) docSave.addEventListener("click", saveDocument);
+    const docRegenerate = $("btn-doc-regenerate");
+    if (docRegenerate) docRegenerate.addEventListener("click", regenerateDocument);
+    const docDownload = $("btn-doc-download");
+    if (docDownload) docDownload.addEventListener("click", downloadDocument);
 
     // 任务分解视图：搜索
     const decomposeSearch = $("decompose-search");
@@ -2149,6 +2690,10 @@
 
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
+        if (!$("exec-human-modal").hidden) {
+          closeHumanModal();
+          return;
+        }
         if (!$("json-modal").hidden) {
           closeJsonModal();
           return;
@@ -2161,12 +2706,16 @@
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        savePlan();
+        if (state.activeView === "document") {
+          saveDocument();
+        } else {
+          savePlan();
+        }
       }
     });
 
     window.addEventListener("beforeunload", (event) => {
-      if (!state.dirty) return undefined;
+      if (!state.dirty && !state.documentDirty) return undefined;
       event.preventDefault();
       event.returnValue = "";
       return "";
@@ -2197,6 +2746,8 @@
       renderGraph({ fit: true, preserveView: false });
       state.lastSavedAt = "";
       updateSaveState();
+      updateExecutionToolbar();
+      restoreExecution();
       // 调试 / 自动化入口：方便在浏览器控制台检查图数据与编辑动作
       window.__SE_WORKFLOW__ = {
         state,
@@ -2212,6 +2763,11 @@
         removeEdge,
         addNode: addNodeAction,
         savePlan,
+        startExecution,
+        executionStep,
+        stopExecution,
+        decideHuman,
+        loadDocument,
         showToast,
         switchView,
       };
