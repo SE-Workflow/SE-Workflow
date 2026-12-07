@@ -16,9 +16,6 @@ import platform_a
 from app import app
 from engine import PipelineError, build_view, generate, validate_saved_plan
 from config import MAX_TASKS, MIN_TASKS
-import taskdoc
-import assign
-import executor
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -206,33 +203,52 @@ class TestPlatformPagesSmoke:
 
 
 class TestFullChain:
-    """SRS → 分解/编排 → 任务文档 → 分配 → 执行 全链路一致性。"""
+    """SRS → 分解 → 真实 HEFT 编排 → 任务文档 → 真实执行运行时，四层任务集必须一致。"""
 
-    def test_all_modules_agree_on_task_set(self, pipeline):
-        _, _, spec, spec_md = pipeline
-        plan = generate(spec_md, force_mock=True)
-        node_ids = {n["id"] for n in plan["nodes"]}
-        docs = taskdoc.build_task_docs(plan, spec)
-        assignment = assign.assign(plan)
-        result = executor.run(plan, assignment)
-        assert {d["task_id"] for d in docs["docs"]} == node_ids
-        assert {a["task_id"] for a in assignment["assignments"]} == node_ids
-        assert {t["task_id"] for t in result["tasks"]} == node_ids
+    def _chain(self, spec_md):
+        from engine.agent_document import generate_agent_document
+        from engine.execution_runtime import ExecutionManager
+        from engine.orchestrator_bridge import ensure_schedule_snapshot, external_snapshot, orchestrate_from_plan
 
-    def test_chain_execution_success_and_requirement_coverage(self, pipeline):
-        _, _, spec, spec_md = pipeline
-        plan = generate(spec_md, force_mock=True)
-        docs = taskdoc.build_task_docs(plan, spec)
-        result = executor.run(plan, assign.assign(plan))
-        assert docs["coverage"]["ratio"] == 1.0
-        assert result["counts"]["failed"] == result["counts"]["skipped"] == 0
-        assert result["counts"]["succeeded"] == len(plan["nodes"])
+        plan = ensure_schedule_snapshot(generate(spec_md, force_mock=True))
+        snapshot = external_snapshot(orchestrate_from_plan(plan))
+        document = generate_agent_document(plan)["markdown"]
+        manager = ExecutionManager()
+        manager.start("chain", plan)
+        for _ in range(400):
+            state = manager.step("chain")
+            if state["status"] != "running":
+                break
+        return plan, snapshot, document, state
 
-    def test_chain_timeline_visualizes_full_plan(self, pipeline):
+    def test_all_layers_agree_on_task_set(self, pipeline):
         _, _, _, spec_md = pipeline
-        plan = generate(spec_md, force_mock=True)
-        timeline = executor.build_timeline(executor.run(plan, assign.assign(plan)))
-        executed = {n["id"] for n in plan["nodes"]}
-        bars = {b["task_id"] for row in timeline["rows"] for b in row["bars"]}
-        assert bars == executed
-        assert timeline["waves"] >= 1
+        plan, snapshot, document, state = self._chain(spec_md)
+        node_ids = {n["id"] for n in plan["nodes"]}
+        assert {a["task_id"] for a in snapshot["plan"]["assignments"]} == node_ids
+        assert set(state["tasks"]) == node_ids
+        assert set(state["order"]) == node_ids
+        for node_id in node_ids:
+            assert node_id in document
+
+    def test_chain_completes_without_failure(self, pipeline):
+        _, _, _, spec_md = pipeline
+        plan, _, _, state = self._chain(spec_md)
+        assert state["status"] == "completed"
+        assert state["summary"]["completed"] == len(plan["nodes"])
+        assert state["summary"]["failed"] == state["summary"]["blocked"] == 0
+
+    def test_schedule_and_execution_agree_on_agents(self, pipeline):
+        _, _, _, spec_md = pipeline
+        plan, snapshot, _, state = self._chain(spec_md)
+        assigned = {a["task_id"]: a["agent_id"] for a in snapshot["plan"]["assignments"]}
+        for task_id, agent_id in assigned.items():
+            assert state["tasks"][task_id]["agent"] == agent_id
+
+    def test_critical_path_is_executed_in_order(self, pipeline):
+        _, _, _, spec_md = pipeline
+        plan, snapshot, _, state = self._chain(spec_md)
+        index = {t: i for i, t in enumerate(state["order"])}
+        path = snapshot["critical_path"]
+        positions = [index[t] for t in path if t in index]
+        assert positions == sorted(positions)

@@ -1,4 +1,9 @@
-"""全仓质量门禁：依次运行平台引擎、M1 idea2req 与 M6 测试套件并汇总。"""
+"""全仓质量门禁：依次运行平台引擎、M1 idea2req 与 M6 测试套件并汇总。
+
+附带页面自检：templates/testing.html 声称「用例数为当前收集值」，但数字是写死的。
+这里把实际通过数与页面数字逐一比对，不一致就明确报出，避免页面长期谎报实时状态。
+"""
+import re
 import sys
 from pathlib import Path
 
@@ -6,18 +11,57 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = [
-    ("平台与 V5 引擎", ROOT / "tests"),
-    ("M1 idea2req", ROOT / "01idea2req_project" / "tests"),
-    ("M6 测试模块", ROOT / "06testing_project" / "tests"),
+    ("平台与 V5 引擎", ROOT / "tests", "平台与 V5 引擎"),
+    ("M1 idea2req", ROOT / "01idea2req_project" / "tests", "M1 需求分析"),
+    ("M6 测试模块", ROOT / "06testing_project" / "tests", "M6 测试模块"),
 ]
+TEMPLATE = ROOT / "templates" / "testing.html"
+CLAIM = "用例数为当前收集值"
+
+
+class _Counter:
+    def __init__(self) -> None:
+        self.passed = 0
+
+    def pytest_runtest_logreport(self, report) -> None:
+        if report.when == "call" and report.passed:
+            self.passed += 1
+
+
+def page_counts() -> dict[str, int]:
+    if not TEMPLATE.is_file():
+        return {}
+    text = TEMPLATE.read_text(encoding="utf-8")
+    return {label: int(number) for number, label in
+            re.findall(r"<b>(\d+)</b><span>([^<]+)</span>", text)}
 
 
 def main() -> int:
     failed = False
-    for name, path in SUITES:
+    actual: dict[str, int] = {}
+    for name, path, label in SUITES:
         print(f"\n=== {name}  {path.relative_to(ROOT)} ===")
-        code = pytest.main([str(path), "-q", "--no-header", "-p", "no:cacheprovider"])
-        failed = failed or code != 0
+        counter = _Counter()
+        failed = failed or pytest.main([str(path), "-q", "--no-header",
+                                        "-p", "no:cacheprovider"], plugins=[counter]) != 0
+        actual[label] = counter.passed
+
+    declared = page_counts()
+    if declared:
+        total = sum(actual.values())
+        drift = [(label, declared[label], actual[label]) for label in actual
+                 if label in declared and declared[label] != actual[label]]
+        if "合计用例" in declared and declared["合计用例"] != total:
+            drift.append(("合计用例", declared["合计用例"], total))
+        if drift:
+            claims_live = CLAIM in TEMPLATE.read_text(encoding="utf-8")
+            print("\n页面自检：templates/testing.html 数字与实际不符"
+                  + ("（且页面标称「" + CLAIM + "」）" if claims_live else ""))
+            for label, shown, real in drift:
+                print(f"  · {label}：页面 {shown}，实际 {real}")
+        else:
+            print("\n页面自检：testing.html 数字与实际一致")
+
     print("\n门禁结果：" + ("全部通过" if not failed else "存在失败，禁止合入"))
     return 0 if not failed else 1
 
