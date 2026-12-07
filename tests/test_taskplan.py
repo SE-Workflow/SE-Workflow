@@ -52,8 +52,8 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         cls.task_plan = json.loads(FIXTURE.read_text(encoding="utf-8"))
         cls.client = app_module.app.test_client()
 
-    def test_workspace_shows_demo_task_plan(self) -> None:
-        response = self.client.get("/?task_plan=course-demo")
+    def test_planner_shows_demo_task_plan(self) -> None:
+        response = self.client.get("/tools/planner?task_plan=course-demo",follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
         self.assertIn('id="task-decomposition"', html)
@@ -70,7 +70,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         location = response.headers["Location"]
         self.assertIn("/result/", location)
-        plan_id = location.rstrip("/").split("/")[-1]
+        plan_id = location.split("#",1)[0].rstrip("/").split("/")[-1]
         plan = app_module.store.get(plan_id)
         self.assertIsNotNone(plan)
         self.assertEqual(plan["meta"]["task_plan_id"], self.task_plan["plan_id"])
@@ -80,11 +80,70 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn("task-decomposition", html)
         self.assertIn("decomposition-result", html)
 
+    def test_workspace_is_overview_and_decomposition_links_use_planner(self):
+        home=self.client.get('/').get_data(as_text=True)
+        self.assertNotIn('id="task-decomposition"',home)
+        self.assertIn('/tools/planner#task-decomposition',home)
+        link=self.client.get('/tools/decomposition?run='+'a'*32+'&version=2')
+        self.assertEqual(link.status_code,409)  # Unknown/unapproved source never starts a model call.
+        previous=self.client.get('/tools/decomposition/course-demo')
+        self.assertIn('/tools/planner?',previous.headers['Location'])
+
     def test_demo_download(self) -> None:
         response = self.client.get("/tools/decomposition/course-demo/download/md")
         self.assertEqual(response.status_code, 200)
         self.assertIn("text/markdown", response.mimetype)
         self.assertIn("# 项目任务分解计划", response.get_data(as_text=True))
+
+    def test_navigation_resumes_last_viewed_and_switches_in_result_page(self):
+        import tempfile
+        from engine.store import PlanStore
+        with tempfile.TemporaryDirectory() as directory, patch('app.store',PlanStore(Path(directory))):
+            client=app_module.app.test_client()
+            empty=client.get('/tools/planner')
+            self.assertEqual(empty.status_code,200)
+            self.assertIn('还没有可以继续的任务',empty.get_data(as_text=True))
+            plan=plan_from_taskplan(self.task_plan)
+            app_module.store.save('first-project',plan)
+            import copy
+            app_module.store.save('second-project',copy.deepcopy(plan))
+            viewed=client.get('/result/first-project')
+            self.assertIn('切换项目',viewed.get_data(as_text=True))
+            self.assertIn('last_task_plan=',viewed.headers['Set-Cookie'])
+            resumed=client.get('/tools/planner')
+            self.assertIn('/result/first-project',resumed.headers['Location'])
+            switched=client.get('/tools/planner?plan_id=second-project',follow_redirects=True)
+            self.assertIn('second-project',switched.request.path)
+            self.assertIn('/result/second-project',client.get('/tools/planner').headers['Location'])
+
+    def test_demo_continues_to_orchestration_without_backend(self):
+        with patch('app.ensure_task_decomposition_backend') as backend, patch('app.task_decomposition_call') as call:
+            response = self.client.get('/tools/taskplan/course-demo/import',follow_redirects=True)
+        self.assertEqual(response.status_code,200)
+        backend.assert_not_called()
+        call.assert_not_called()
+        html = response.get_data(as_text=True)
+        self.assertIn('课程任务编排演示',html)
+        self.assertIn('aria-controls="pane-execution"',html)
+        before_execution, execution = html.split('id="pane-execution"',1)
+        self.assertIn('id="btn-open-execution"',before_execution)
+        self.assertNotIn('id="btn-execute"',before_execution)
+        self.assertIn('id="btn-execute"',execution)
+        self.assertIn('id="execution-download"',execution)
+        plan_id = response.request.path.rsplit('/',1)[-1]
+        self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
+        from dataclasses import replace
+        from config import load_settings
+        with patch('app.load_settings',return_value=replace(load_settings(),execution_backend='simulated')):
+            started = self.client.post(f'/api/plan/{plan_id}/execution/start',json={})
+            self.assertEqual(started.status_code,200)
+            state = started.get_json()
+            for _ in range(100):
+                if state['status']!='running':break
+                state=self.client.post(f'/api/plan/{plan_id}/execution/step').get_json()
+            self.assertEqual(state['status'],'completed')
+        with patch('app.load_settings',return_value=replace(load_settings(),execution_backend='http',execution_endpoint='http://unused.invalid')):
+            self.assertEqual(self.client.post(f'/api/plan/{plan_id}/execution/start',json={}).status_code,400)
 
 
 if __name__ == "__main__":

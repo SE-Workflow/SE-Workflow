@@ -232,17 +232,9 @@ def panel_context_for_plan(plan: dict):
         "error": "",
         "plan": task_plan if isinstance(task_plan, dict) else None,
         "plan_id": meta.get("task_plan_id") or "",
-        "is_demo": False,
+        "is_demo": bool(meta.get("mock_demo")),
         "demo_available": _demo_available(),
     }
-
-
-@bp.app_context_processor
-def studio_context():
-    if request.endpoint not in {"index", "planner_page", "analyze_route"}:
-        return {}
-    return {"task_decomposition": panel_context(),
-            "decomposition_origin": "workspace" if request.endpoint == "index" else "planner"}
 
 
 def install(app):
@@ -253,8 +245,14 @@ def install(app):
 
 @bp.get("/tools/decomposition")
 def page():
-    return redirect(url_for("index", run=request.args.get("run"), version=request.args.get("version"),
-                            _anchor="task-decomposition"))
+    run_id, version = request.args.get("run", ""), request.args.get("version", "")
+    try:
+        spec = approved_spec(run_id, version)
+    except (LookupError, ValueError) as exc:
+        return render_template("message.html", title="暂时不能继续任务分解", message=str(exc),
+                               settings=load_settings().public()), 409
+    return render_template("task_generation.html", spec=spec, run_id=run_id,
+                           request_id=uuid4().hex, settings=load_settings().public())
 
 
 @bp.post("/tools/planner/decomposition")
@@ -264,8 +262,8 @@ def generate():
     request_id = request.form.get("request_id", "")
 
     def render_error(message, status):
-        return render_template("workspace.html", task_decomposition=panel_context(
-            selected=selection, request_id=request_id, error=message), focus_decomposition=True), status
+        return render_template("message.html", settings=load_settings().public(),
+                               title="任务分解尚未完成", message=message), status
 
     if not (re.fullmatch(r"[1-9][0-9]*", version) and re.fullmatch(r"[0-9a-f]{32}", request_id)):
         return render_error("请选择一个已审批冻结的需求版本。", 400)
@@ -293,7 +291,7 @@ def generate():
 @bp.get("/tools/decomposition/<plan_id>")
 def previous_result(plan_id):
     if plan_id == DEMO_ID:
-        return redirect(url_for("index", task_plan=plan_id, _anchor="task-decomposition"))
+        return redirect(url_for("planner_page", task_plan=plan_id, _anchor="task-decomposition"))
     return redirect(url_for("taskplan_import", task_plan_id=plan_id))
 
 

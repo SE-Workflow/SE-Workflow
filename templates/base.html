@@ -18,7 +18,7 @@
     <nav class="site-nav" aria-label="主导航">
       <a class="nav-link {% if request.endpoint == 'index' %}active{% endif %}" href="{{ url_for('index') }}">工作台</a>
       <a class="nav-link {% if request.endpoint == 'requirements.page' %}active{% endif %}" href="/requirements">需求与规格</a>
-      <a class="nav-link {% if request.endpoint == 'planner_page' %}active{% endif %}" href="{{ url_for('planner_page') }}">任务与编排</a>
+      <a class="nav-link {% if request.endpoint in ['planner_page', 'result', 'decomposition.page', 'decomposition.generate'] %}active{% endif %}" href="{{ url_for('planner_page') }}">任务与编排</a>
       <a class="nav-link {% if request.endpoint == 'testing_page' %}active{% endif %}" href="{{ url_for('testing_page') }}">测试与质量</a>
       <a class="nav-link {% if request.endpoint == 'settings_page' %}active{% endif %}" href="{{ url_for('settings_page') }}">设置</a>
       {% if settings is defined and settings %}

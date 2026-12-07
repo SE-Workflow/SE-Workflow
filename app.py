@@ -33,7 +33,7 @@ import re
 from datetime import datetime
 from html import escape as html_escape
 
-from flask import Flask, Response, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, jsonify, redirect, render_template, request, url_for, make_response
 
 from config import (
     AGENTS,
@@ -110,8 +110,8 @@ def _base_context(**extra) -> dict:
 def _index_page(*, error: str = "", requirement: str = "", status: int = 200):
     return (
         render_template(
-            "index.html",
-            **_base_context(error=error, requirement=requirement),
+            "message.html",
+            **_base_context(title="请从需求规格继续", message=error or "请先完成需求规格，再继续任务分解。"),
         ),
         status,
     )
@@ -127,8 +127,10 @@ def _remember(plan: dict, plan_id: str | None = None) -> str:
 def taskplan_import(task_plan_id: str):
     """把序图 TaskPlan 转为 Studio plan，进入工作流程图/编排。"""
     if task_plan_id == TASK_DECOMPOSITION_DEMO_ID:
-        return redirect(url_for("index", task_plan=task_plan_id, _anchor="task-decomposition"))
-    if not re.fullmatch(r"[0-9a-f]{32}", task_plan_id):
+        from integrations.se_workflow_studio import DEMO_DIR
+        import json
+        task_plan = json.loads((DEMO_DIR / "TaskPlan.json").read_text(encoding="utf-8"))
+    elif not re.fullmatch(r"[0-9a-f]{32}", task_plan_id):
         return (
             render_template(
                 "message.html",
@@ -139,10 +141,11 @@ def taskplan_import(task_plan_id: str):
             404,
         )
     try:
-        ensure_task_decomposition_backend()
-        task_plan = task_decomposition_call(
-            TASK_DECOMPOSITION_PLANS_API + f"/{task_plan_id}"
-        )
+        if task_plan_id != TASK_DECOMPOSITION_DEMO_ID:
+            ensure_task_decomposition_backend()
+            task_plan = task_decomposition_call(
+                TASK_DECOMPOSITION_PLANS_API + f"/{task_plan_id}"
+            )
     except TaskServiceError as exc:
         return (
             render_template(
@@ -155,6 +158,9 @@ def taskplan_import(task_plan_id: str):
         )
     try:
         plan = plan_from_taskplan(task_plan)
+        if task_plan_id == TASK_DECOMPOSITION_DEMO_ID:
+            plan["meta"]["mock_demo"] = True
+            plan["meta"]["engine_label"] = "预置课程计划 · 编排演示"
     except (ValueError, KeyError) as exc:
         LOGGER.exception("TaskPlan 转 Studio plan 失败")
         return (
@@ -167,7 +173,7 @@ def taskplan_import(task_plan_id: str):
             400,
         )
     plan_id = _remember(plan)
-    return redirect(url_for("result", plan_id=plan_id))
+    return redirect(url_for("result", plan_id=plan_id, _anchor="decompose"))
 
 
 def _error_response(exc: Exception, *, want_json: bool, status: int = 500):
@@ -206,7 +212,17 @@ def index():
 
 @app.get("/tools/planner")
 def planner_page():
-    return _index_page()
+    if request.args.get('run') and request.args.get('version'):
+        return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version']))
+    if request.args.get('task_plan'):
+        return redirect(url_for('taskplan_import', task_plan_id=request.args['task_plan']))
+    projects = store.recent()
+    requested = request.args.get('plan_id') or request.cookies.get('last_task_plan')
+    selected = next((p for p in projects if p['id'] == requested), None)
+    selected = selected or (projects[0] if projects else None)
+    if selected:
+        return redirect(url_for('result', plan_id=selected['id'], _anchor='decompose'))
+    return render_template('tasks_empty.html', settings=load_settings().public())
 
 
 @app.get("/testing")
@@ -244,7 +260,7 @@ def result(plan_id: str):
     if not plan.get("agent_document"):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
-    return render_template(
+    response = make_response(render_template(
         "result.html",
         plan=plan,
         view=build_view(plan),
@@ -256,7 +272,10 @@ def result(plan_id: str):
         task_decomposition=panel_context_for_plan(plan),
         decomposition_origin="result",
         prompt_version=PROMPT_VERSION,
-    )
+        task_projects=store.recent(),
+    ))
+    response.set_cookie('last_task_plan', plan_id, max_age=30*24*3600, httponly=True, samesite='Lax')
+    return response
 
 
 @app.get("/result/<plan_id>/orchestration-report")
@@ -460,6 +479,8 @@ def api_execution_start(plan_id: str):
     payload = request.get_json(silent=True) or {}
     inject_conflict = bool(payload.get("inject_conflict"))
     settings = load_settings()
+    if plan.get("meta", {}).get("mock_demo") and settings.execution_backend == "http":
+        return jsonify(error="这是预置任务演示，请将执行方式设置为 simulated 后再运行，避免调用真实执行服务。"), 400
     if settings.execution_backend == "http" and not settings.execution_configured:
         return jsonify(
             {

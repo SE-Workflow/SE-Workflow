@@ -86,6 +86,33 @@ class PlanStore:
         self._remember(plan_id, plan)
         return plan
 
+    def recent(self) -> list[dict]:
+        """Small project index for the unified task page; tolerate stale files."""
+        candidates = list(reversed(list(self._memory)))
+        try:
+            candidates.extend(p.stem for p in sorted(self.directory.glob('*.json'),
+                              key=lambda p: p.stat().st_mtime, reverse=True))
+        except OSError:
+            pass
+        result, seen = [], set()
+        for plan_id in candidates:
+            if plan_id in seen:
+                continue
+            seen.add(plan_id)
+            plan = self._memory.get(plan_id)
+            if plan is None and self.valid_id(plan_id):
+                try:
+                    plan = json.loads(self._path(plan_id).read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    continue
+            if not isinstance(plan, dict) or not plan.get('nodes'):
+                continue
+            requirement = plan.get('requirement') or {}
+            title = requirement.get('raw', '') if isinstance(requirement, dict) else str(requirement)
+            result.append({'id': plan_id, 'title': title[:80] or '未命名任务',
+                           'demo': bool(plan.get('meta', {}).get('mock_demo'))})
+        return result
+
     def _prune(self) -> None:
         try:
             files = sorted(
