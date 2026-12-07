@@ -68,6 +68,7 @@
     linkSource: null,
     layout: "hierarchical",
     showCritical: true,
+    essentialOnly: true,
     filters: { q: "", agent: "", priority: "" },
     computed: null,
     visibleMap: new Map(),
@@ -161,6 +162,28 @@
     return false;
   }
 
+  function peakConcurrency(intervals) {
+    const events = [];
+    intervals.forEach(([start, finish]) => {
+      if (!(finish > start)) return;
+      events.push([start, 1], [finish, -1]);
+    });
+    events.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let peak = 0;
+    let current = 0;
+    events.forEach(([, delta]) => {
+      current += delta;
+      peak = Math.max(peak, current);
+    });
+    return peak;
+  }
+
+  function numOrNull(value) {
+    if (value === null || value === undefined || value === "") return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
   function computePlan(plan) {
     const rawNodes = Array.isArray(plan.nodes) ? plan.nodes : [];
     if (!rawNodes.length) throw new Error("方案中没有任务节点");
@@ -194,6 +217,15 @@
       if (!Number.isFinite(node.x)) node.x = null;
       if (!Number.isFinite(node.y)) node.y = null;
       node.pinned = Boolean(node.pinned);
+      node.resources = node.resources && typeof node.resources === "object" ? node.resources : {};
+      node.deadline = numOrNull(node.deadline);
+      node.release_time = numOrNull(node.release_time) ?? 0;
+      node.scheduled_start = numOrNull(node.scheduled_start);
+      node.scheduled_finish = numOrNull(node.scheduled_finish);
+      node.scheduled_duration = numOrNull(node.scheduled_duration);
+      node.data_ready = numOrNull(node.data_ready);
+      node.wait_reason = String(node.wait_reason || "");
+      node.wait_kind = String(node.wait_kind || "");
       nodes.push(node);
       nodeMap.set(id, node);
     });
@@ -337,6 +369,42 @@
       criticalPath.reverse();
     }
 
+    const snapshotCandidate = (!state.dirty && plan.orchestration && !plan.orchestration.stale)
+      ? plan.orchestration
+      : null;
+    const snapshot = (
+      snapshotCandidate
+      && Array.isArray(snapshotCandidate.assignments)
+      && snapshotCandidate.assignments.length
+      && Array.isArray(snapshotCandidate.critical_path)
+      && snapshotCandidate.critical_path.length
+    ) ? snapshotCandidate : null;
+    const snapshotStale = Boolean(
+      !snapshot || (plan.orchestration && plan.orchestration.stale) || state.dirty
+    );
+    if (snapshotStale) {
+      nodes.forEach((node) => {
+        node.scheduled_start = null;
+        node.scheduled_finish = null;
+        node.scheduled_duration = null;
+        node.assignment_source = "";
+        node.assignment_score = null;
+        node.assignment_overridden = false;
+        node.assignment_reason = "";
+        node.data_ready = null;
+        node.wait_reason = "";
+        node.wait_kind = "";
+      });
+    }
+    const snapshotAssignments = new Map(
+      ((snapshot && snapshot.assignments) || []).map((item) => [item.task_id, item])
+    );
+    const snapshotCritical = new Set((snapshot && snapshot.critical_path) || []);
+    const snapshotLinks = new Set(
+      ((snapshot && snapshot.critical_links) || []).map((link) => `${link.from}\u0000${link.to}`)
+    );
+    const snapshotFresh = Boolean(snapshot && snapshotCritical.size && snapshotAssignments.size);
+
     // ---- 阶段名称：优先沿用原阶段名，再按节点投票兜底
     const oldStages = Array.isArray(plan.stages) ? plan.stages : [];
     const oldNamesByLevel = new Map();
@@ -371,30 +439,103 @@
       if (!stageBuckets.has(level)) stageBuckets.set(level, []);
       stageBuckets.get(level).push(node.id);
     });
+    // 阶段起止必须优先用快照里的 HEFT 区间；节点上的 scheduled_* 只在
+    // 快照缺失时兜底，避免旧数据/部分回填时把 CPM 当成实际排期。
+    const stageSchedule = (node) => {
+      const assignment = snapshotAssignments.get(node.id);
+      if (assignment) {
+        const start = numOrNull(assignment.start);
+        const finish = numOrNull(assignment.finish);
+        if (start !== null && finish !== null) {
+          return {
+            start,
+            finish,
+            data_ready: numOrNull(assignment.data_ready),
+            wait_kind: String(assignment.wait_kind || ""),
+          };
+        }
+      }
+      if (node.scheduled_start !== null && node.scheduled_finish !== null) {
+        return {
+          start: node.scheduled_start,
+          finish: node.scheduled_finish,
+          data_ready: node.data_ready,
+          wait_kind: node.wait_kind,
+        };
+      }
+      return null;
+    };
     const stages = [...stageBuckets.keys()]
       .sort((a, b) => a - b)
       .map((level) => {
         const ids = stageBuckets
           .get(level)
           .sort((a, b) => orderIndex.get(a) - orderIndex.get(b) || a.localeCompare(b));
+        const members = ids.map((id) => nodeMap.get(id)).filter(Boolean);
+        const scheduled = members
+          .map((node) => ({ node, slot: stageSchedule(node) }))
+          .filter((item) => item.slot);
+        const start = scheduled.length
+          ? Math.min(...scheduled.map((item) => item.slot.start))
+          : null;
+        const finish = scheduled.length
+          ? Math.max(...scheduled.map((item) => item.slot.finish))
+          : null;
+        const peak = scheduled.length
+          ? peakConcurrency(scheduled.map((item) => [item.slot.start, item.slot.finish]))
+          : 0;
         return {
           level,
           name: stageName(level),
-          parallel: ids.length > 1,
+          parallel: scheduled.length ? peak > 1 : false,
           node_ids: ids,
           effort: round(ids.reduce((sum, id) => sum + effort.get(id), 0), 1),
+          start: start === null ? null : round(start, 2),
+          finish: finish === null ? null : round(finish, 2),
+          peak,
+          waiting: scheduled.filter(
+            (item) =>
+              item.slot.wait_kind &&
+              item.slot.data_ready !== null &&
+              item.slot.start > item.slot.data_ready + 1e-6
+          ).length,
         };
       });
 
     // ---- 回写节点
     nodes.forEach((node) => {
       const id = node.id;
+      const scheduled = snapshotAssignments.get(id);
+      if (scheduled) {
+        node.scheduled_start = numOrNull(scheduled.start);
+        node.scheduled_finish = numOrNull(scheduled.finish);
+        node.scheduled_duration = numOrNull(scheduled.duration);
+        node.data_ready = numOrNull(scheduled.data_ready);
+        node.wait_reason = String(scheduled.wait_reason || "");
+        node.wait_kind = String(scheduled.wait_kind || "");
+        node.assignment_source = String(scheduled.source || "");
+        node.assignment_score = scheduled.score
+          ? numOrNull(scheduled.score.total_score)
+          : numOrNull(scheduled.assignment_score);
+        node.assignment_overridden = Boolean(scheduled.overridden);
+        node.assignment_reason = String(scheduled.override_reason || "");
+      }
       node.level = levels.get(id);
       const stage = stages.find((item) => item.level === node.level);
       node.stage = stage ? stage.name : stageName(node.level);
-      node.critical = Boolean(critical.get(id));
-      node.earliest_start = earliestStart.get(id);
-      node.earliest_finish = earliestFinish.get(id);
+      node.cpm_critical = Boolean(critical.get(id));
+      node.schedule_critical = snapshotFresh
+        ? snapshotCritical.has(id)
+        : Boolean(critical.get(id));
+      node.critical = node.schedule_critical;
+      node.cpm_earliest_start = earliestStart.get(id);
+      node.cpm_earliest_finish = earliestFinish.get(id);
+      node.earliest_start = snapshotFresh && node.scheduled_start !== null
+        ? node.scheduled_start
+        : earliestStart.get(id);
+      node.earliest_finish = snapshotFresh && node.scheduled_finish !== null
+        ? node.scheduled_finish
+        : earliestFinish.get(id);
       node.latest_start = latestStart.get(id);
       node.slack = slack.get(id);
       node.depends_on = [...predecessors.get(id)];
@@ -404,12 +545,56 @@
     // ---- 回写边
     keptEdges.forEach((edge, index) => {
       edge.id = `E${String(index + 1).padStart(3, "0")}`;
-      edge.critical = Boolean(
-        critical.get(edge.from) &&
-          critical.get(edge.to) &&
-          Math.abs(earliestFinish.get(edge.from) - earliestStart.get(edge.to)) < 1e-6
-      );
+      const from = nodeMap.get(edge.from);
+      const to = nodeMap.get(edge.to);
+      edge.critical = snapshotFresh
+        ? Boolean(
+            snapshotLinks.has(`${edge.from}\u0000${edge.to}`) ||
+              (from &&
+                to &&
+                from.schedule_critical &&
+                to.schedule_critical &&
+                from.scheduled_finish !== null &&
+                to.scheduled_start !== null &&
+                Math.abs(from.scheduled_finish - to.scheduled_start) < 1e-6)
+          )
+        : Boolean(
+            critical.get(edge.from) &&
+              critical.get(edge.to) &&
+              Math.abs(earliestFinish.get(edge.from) - earliestStart.get(edge.to)) < 1e-6
+          );
     });
+
+    // ---- 必需依赖：优先使用后端 finalize_plan 的统一标记；
+    // 旧 plan 没有 edge.essential 时才在前端按同一规则兜底。
+    const hasCanonicalEssential = keptEdges.every((edge) => typeof edge.essential === "boolean");
+    if (!hasCanonicalEssential) {
+      keptEdges.forEach((edge) => {
+        edge.essential = Boolean(edge.critical);
+      });
+      const finishOfTask = (id) => {
+        const node = nodeMap.get(id);
+        if (!node) return 0;
+        return (
+          numOrNull(node.scheduled_finish) ??
+          numOrNull(node.earliest_finish) ??
+          numOrNull(node.cpm_earliest_finish) ??
+          0
+        );
+      };
+      const incomingEdges = new Map();
+      keptEdges.forEach((edge) => {
+        if (!incomingEdges.has(edge.to)) incomingEdges.set(edge.to, []);
+        incomingEdges.get(edge.to).push(edge);
+      });
+      incomingEdges.forEach((edges) => {
+        const primary = edges.slice().sort((a, b) =>
+          finishOfTask(b.from) - finishOfTask(a.from) ||
+          (b.critical ? 1 : 0) - (a.critical ? 1 : 0)
+        )[0];
+        if (primary) primary.essential = true;
+      });
+    }
 
     // ---- 并行分组：保留 LLM 显式标注，再自动补同层分组
     const namedGroups = (Array.isArray(plan.parallel_groups) ? plan.parallel_groups : [])
@@ -423,9 +608,9 @@
       .filter((group) => group.node_ids.length >= 2);
     const parallelGroups = [...namedGroups];
     stages.forEach((stage) => {
-      if (stage.node_ids.length > 1) {
+      if (stage.node_ids.length > 1 && stage.parallel) {
         parallelGroups.push({
-          name: `${stage.name} · 可并行`,
+          name: `${stage.name} · 同层并发 ${stage.peak || 0}`,
           level: stage.level,
           node_ids: [...stage.node_ids],
           source: "auto",
@@ -470,9 +655,17 @@
 
     const modules = new Set(nodes.map((node) => node.module));
     const criticalNodeIds = nodes.filter((node) => node.critical).map((node) => node.id);
+    const cpmCriticalIds = nodes.filter((node) => node.cpm_critical).map((node) => node.id);
     const parallelIds = new Set(
-      stages.filter((stage) => stage.node_ids.length > 1).flatMap((stage) => stage.node_ids)
+      stages.filter((stage) => stage.parallel).flatMap((stage) => stage.node_ids)
     );
+    const scheduledFinishes = nodes
+      .map((node) => node.scheduled_finish)
+      .filter((value) => Number.isFinite(value));
+    const scheduleMakespan = scheduledFinishes.length
+      ? Math.max(...scheduledFinishes)
+      : null;
+    const snapshotMetrics = (snapshot && snapshot.metrics) || {};
     const stats = {
       nodes: nodes.length,
       edges: keptEdges.length,
@@ -481,10 +674,24 @@
       stages: stages.length,
       total_effort: totalEffort,
       critical_days: round(makespan, 2),
-      critical_nodes: criticalNodeIds.length,
+      cpm_makespan: round(makespan, 2),
+      cpm_critical_nodes: cpmCriticalIds.length,
+      schedule_makespan: scheduleMakespan === null ? null : round(scheduleMakespan, 2),
+      schedule_critical_nodes: criticalNodeIds.length,
+      heft_assigned: scheduledFinishes.length,
+      waiting_nodes: nodes.filter(
+        (node) =>
+          Boolean(node.wait_kind) &&
+          node.scheduled_start !== null &&
+          node.data_ready !== null &&
+          node.scheduled_start > node.data_ready + 1e-6
+      ).length,
+      critical_nodes: cpmCriticalIds.length,
       parallel_nodes: parallelIds.size,
       parallel_ratio: nodes.length ? round(parallelIds.size / nodes.length, 2) : 0,
-      avg_parallelism: makespan ? round(totalEffort / makespan, 2) : 0,
+      avg_parallelism:
+        (snapshotMetrics.parallelism && snapshotMetrics.parallelism.avg_concurrency) ??
+        (makespan ? round(totalEffort / makespan, 2) : 0),
       p0_nodes: nodes.filter((node) => node.priority === "P0").length,
     };
 
@@ -503,15 +710,22 @@
       edge_kinds: Object.entries(EDGE_KINDS)
         .filter(([kind]) => kind === "dependency" || keptEdges.some((edge) => edge.kind === kind))
         .map(([kind, meta]) => ({ kind, ...meta })),
-      critical: { label: "关键路径", color: CRITICAL_COLOR },
+      critical: {
+        label: snapshotFresh ? "关键链" : "关键路径（CPM 估算）",
+        color: CRITICAL_COLOR,
+      },
       stages: stages.map((stage) => ({ level: stage.level, name: stage.name })),
       agents_used: agents.map((agent) => agent.id),
     };
 
+    const effectiveCriticalPath = snapshotFresh
+      ? [...snapshotCritical].filter((id) => nodeMap.has(id))
+      : criticalPath;
     plan.nodes = nodes;
     plan.edges = keptEdges;
     plan.stages = stages;
-    plan.critical_path = criticalPath;
+    plan.critical_path = effectiveCriticalPath;
+    plan.cpm_critical_path = criticalPath;
     plan.parallel_groups = parallelGroups;
     plan.agents = agents;
     plan.stats = stats;
@@ -528,7 +742,8 @@
       agents,
       stats,
       levels,
-      criticalPath,
+      criticalPath: effectiveCriticalPath,
+      cpmCriticalPath: criticalPath,
       critical,
       schedule: { earliestStart, earliestFinish, latestStart, slack, makespan },
       parallelGroups,
@@ -714,6 +929,8 @@
       // 连线说明只在悬停提示里展示，画布上不渲染文字，避免长依赖图被标签淹没。
       label: "",
       title: edgeTooltip(edge),
+      // 默认只显示关键链和每个任务的主依赖；选中任务或取消勾选后再展开其余依赖。
+      hidden: Boolean(state.essentialOnly && !edge.essential),
       arrows: { to: { enabled: true, scaleFactor: 0.55 } },
       color: {
         color: critical ? CRITICAL_COLOR : "#b9c5d8",
@@ -746,9 +963,10 @@
       .join("、");
     const exec = executionTask(node.id);
     const execMeta = exec ? EXECUTION_META[exec.status] : null;
+    const hasHeft = node.scheduled_start != null && state.computed && state.computed.snapshotFresh;
     return [
       `<div class="tt-title">${esc(node.id)} · ${esc(node.name)}</div>`,
-      node.critical ? '<span class="tt-badge">关键路径任务</span>' : "",
+      node.critical ? `<span class="tt-badge">${hasHeft ? "关键链任务" : "关键路径任务"}</span>` : "",
       execMeta
         ? `<span class="tt-badge exec-badge">${esc(execMeta.icon)} 执行状态：${esc(execMeta.label)}</span>`
         : "",
@@ -769,9 +987,17 @@
       `<div class="tt-row"><span class="tt-key">阶段</span><span class="tt-val">${esc(
         node.stage
       )} · 第 ${node.level + 1} 层</span></div>`,
-      `<div class="tt-row"><span class="tt-key">时间</span><span class="tt-val">第 ${fmt(
-        node.earliest_start
-      )}–${fmt(node.earliest_finish)} 天 · 时差 ${fmt(node.slack)} 天</span></div>`,
+      `<div class="tt-row"><span class="tt-key">${hasHeft ? "HEFT" : "CPM"}</span><span class="tt-val">第 ${fmt(
+        node.scheduled_start ?? node.earliest_start
+      )}–${fmt(node.scheduled_finish ?? node.earliest_finish)} 天${
+        hasHeft ? ` · 时长 ${fmt(node.scheduled_duration)} 天` : "（估算）"
+      }</span></div>`,
+      `<div class="tt-row"><span class="tt-key">CPM</span><span class="tt-val">ES ${fmt(
+        node.cpm_earliest_start ?? node.earliest_start
+      )} · 时差 ${fmt(node.slack)} 天</span></div>`,
+      node.wait_reason
+        ? `<div class="tt-row"><span class="tt-key">等待</span><span class="tt-val">${esc(node.wait_reason)}</span></div>`
+        : "",
       `<div class="tt-row"><span class="tt-key">前置</span><span class="tt-val">${esc(
         dependencies || "无"
       )}</span></div>`,
@@ -800,7 +1026,7 @@
       `<div class="tt-row"><span class="tt-key">终点</span><span class="tt-val">${esc(
         to ? to.name : edge.to
       )}</span></div>`,
-      edge.critical ? '<span class="tt-badge">关键路径连线</span>' : "",
+      edge.critical ? '<span class="tt-badge">关键链连线</span>' : "",
       edge.label ? `<div class="tt-row"><span class="tt-key">说明</span><span class="tt-val">${esc(edge.label)}</span></div>` : "",
     ]
       .filter(Boolean)
@@ -1035,10 +1261,15 @@
       const endpointsVisible =
         state.visibleMap.get(edge.from) !== false && state.visibleMap.get(edge.to) !== false;
       if (!endpointsVisible) return { ...base, hidden: true };
-      let active = true;
+      if (!hasSelection) {
+        // 无选中时：默认保留关键链和主依赖；取消“必要依赖”后恢复全部。
+        return { ...base, hidden: Boolean(state.essentialOnly && !edge.essential) };
+      }
+      let active = false;
       if (selectingEdge) active = edge.id === selectingEdge;
       else if (selectingNode) active = related.has(edge.from) && related.has(edge.to);
       if (active) return { ...base, hidden: false };
+      if (state.essentialOnly && !edge.essential) return { ...base, hidden: true };
       return {
         ...base,
         hidden: false,
@@ -1140,13 +1371,19 @@
       [stats.edges, "依赖连线"],
       [stats.agents, "承接 Agent"],
       [stats.stages, "执行阶段"],
-      [`${fmt(stats.critical_days)}<small>天</small>`, "关键路径"],
+      [
+        `${fmt(stats.schedule_makespan ?? stats.critical_days)}<small>天</small>`,
+        stats.schedule_makespan != null ? "HEFT 工期" : "CPM 工期（未排期）",
+        stats.schedule_makespan != null
+          ? `CPM 估算 ${fmt(stats.cpm_makespan ?? stats.critical_days)} 天`
+          : "尚无 HEFT 快照；保存或重新生成后会显示真实排期",
+      ],
       [`${fmt(stats.total_effort)}<small>人天</small>`, "总工作量"],
     ];
     $("stat-strip").innerHTML = cards
       .map(
-        ([value, label]) =>
-          `<div class="stat-card"><span class="stat-value">${value}</span><span class="stat-label">${label}</span></div>`
+        ([value, label, title]) =>
+          `<div class="stat-card"${title ? ` title="${esc(title)}"` : ""}><span class="stat-value">${value}</span><span class="stat-label">${esc(label)}</span></div>`
       )
       .join("");
   }
@@ -1189,14 +1426,14 @@
       <div class="legend-group"><span class="lg-label">连线</span>${edgeItems}</div>
       <div class="legend-group">
         <span class="lg-label">标记</span>
-        <span class="legend-item"><i class="legend-line critical"></i>关键路径（红框 / 红线）</span>
+        <span class="legend-item"><i class="legend-line critical"></i>关键链（红框 / 红线）</span>
         <span class="legend-item">方框底色 / 标签 = 承接 Agent</span>
       </div>
       ${execLegend}
       <div class="legend-group">
         <span class="lg-label">排版</span>
         <span class="legend-item">上下 = 依赖先后</span>
-        <span class="legend-item">同层 = 可并行</span>
+        <span class="legend-item">同层 = 无硬依赖（并发以排期为准）</span>
       </div>
     `;
   }
@@ -1214,8 +1451,14 @@
             <div class="stage-info">
               <div class="stage-name" title="${esc(stage.name)}">${esc(stage.name)}</div>
               <div class="stage-meta">${stage.node_ids.length} 个任务 · ${
-                stage.parallel ? "可并行" : "串行"
-              } · ${fmt(stage.effort)} 人天</div>
+                stage.start !== null
+                  ? `第 ${fmt(stage.start)}–${fmt(stage.finish)} 天`
+                  : "待排期"
+              } · ${
+                stage.peak > 1 ? `同层并发 ${stage.peak}` : "实际无重叠"
+              } · ${fmt(stage.effort)} 人天${
+                stage.waiting ? ` · ${stage.waiting} 个等待` : ""
+              }</div>
             </div>
             <button class="stage-jump" type="button" data-level="${stage.level}">定位</button>
           </li>`
@@ -1440,12 +1683,29 @@
     </article>`;
   }
 
+  const VIEWS = ["decompose", "graph", "document", "schedule", "execution"];
+
+  function reloadScheduleFrame(force) {
+    const frame = $("schedule-frame");
+    if (!frame) return;
+    const base = frame.dataset.src || frame.getAttribute("src") || "";
+    if (!base) return;
+    frame.dataset.src = base;
+    if (force) {
+      const url = new URL(base, window.location.href);
+      url.searchParams.set("_ts", String(Date.now()));
+      frame.setAttribute("src", url.toString());
+    } else if (!frame.getAttribute("src")) {
+      frame.setAttribute("src", base);
+    }
+  }
+
   function switchView(view) {
-    if (!["decompose", "graph", "document", "execution"].includes(view)) return;
+    if (!VIEWS.includes(view)) return;
     if (state.activeView === view) return;
     state.activeView = view;
 
-    ["decompose", "graph", "document", "execution"].forEach((name) => {
+    VIEWS.forEach((name) => {
       $(`tab-${name}`).classList.toggle("is-active", view === name);
       $(`tab-${name}`).setAttribute("aria-selected", String(view === name));
       $(`pane-${name}`).hidden = view !== name;
@@ -1470,6 +1730,10 @@
     }
     if (view === "document") {
       loadDocument();
+    }
+    if (view === "schedule") {
+      // 每次进入都按当前方案重新加载，避免保存/补算后还看旧 iframe。
+      reloadScheduleFrame(true);
     }
   }
 
@@ -1686,15 +1950,19 @@
         plan.requirement.summary || plan.requirement.raw || "点击任意方框开始编辑。"
       )}</p>
       <div class="inspector-section">
-        <h3>关键路径 · ${fmt(computed.stats.critical_days)} 天 · ${computed.criticalPath.length} 个任务</h3>
-        <div class="critical-chain">${critical || '<span class="dep-empty">暂无关键路径</span>'}</div>
+        <h3>${
+          computed.stats.schedule_makespan != null
+            ? `关键链 · HEFT ${fmt(computed.stats.schedule_makespan)} 天`
+            : `关键路径 · CPM ${fmt(computed.stats.critical_days)} 天（尚未排期）`
+        } · ${computed.criticalPath.length} 个任务</h3>
+        <div class="critical-chain">${critical || '<span class="dep-empty">暂无关键链</span>'}</div>
       </div>
       <div class="inspector-section">
         <h3>怎么编辑</h3>
         <ul class="tip-list">
           <li>点击方框，在右侧修改名称、描述、优先级、工作量、Agent 与验收标准。</li>
           <li>在编辑面板中增删前置 / 后继依赖，或开启「连线模式」点两个方框添加连线。</li>
-          <li>保存后立即重算分层与关键路径；点顶部「保存」写入服务端，点「导出」下载 JSON。</li>
+          <li>保存后立即重算分层、CPM 关键路径与 HEFT 排期；点顶部「保存」写入服务端，点「导出」下载 JSON。</li>
         </ul>
       </div>
       <div class="form-actions">
@@ -1807,8 +2075,10 @@
         <div class="node-meta-grid">
           <div><span>执行阶段</span><b>${esc(node.stage)}</b></div>
           <div><span>层级</span><b>第 ${node.level + 1} 层</b></div>
-          <div><span>时间窗口</span><b>第 ${fmt(node.earliest_start)}–${fmt(node.earliest_finish)} 天</b></div>
-          <div><span>时差</span><b>${fmt(node.slack)} 天 ${node.critical ? "· 关键" : ""}</b></div>
+          <div><span>${node.scheduled_start != null ? "HEFT 排期" : "CPM 估算"}</span><b>第 ${fmt(node.scheduled_start ?? node.earliest_start)}–${fmt(node.scheduled_finish ?? node.earliest_finish)} 天</b></div>
+          <div><span>CPM 时差</span><b>${fmt(node.slack)} 天 ${node.cpm_critical ? "· CPM 关键" : ""}</b></div>
+          <div><span>${node.scheduled_start != null ? "关键链" : "关键路径"}</span><b>${node.schedule_critical ? "是" : "否"}</b></div>
+          <div><span>等待原因</span><b>${esc(node.wait_reason || "无")}</b></div>
         </div>
 
         <div class="form-actions">
@@ -1886,7 +2156,7 @@
       </div>
       <div class="node-meta-grid">
         <div><span>连线类型</span><b>${esc(edgeKindMeta(edge.kind).label)}</b></div>
-        <div><span>关键路径</span><b>${edge.critical ? "是" : "否"}</b></div>
+        <div><span>关键链</span><b>${edge.critical ? "是" : "否"}</b></div>
         <div><span>起点 Agent</span><b>${esc(from ? from.agent_name : "-")}</b></div>
         <div><span>终点 Agent</span><b>${esc(to ? to.agent_name : "-")}</b></div>
       </div>
@@ -1964,7 +2234,7 @@
       state.selectedEdgeId = null;
       renderGraph({ preserveView: true });
       renderInspector();
-      showToast("任务已更新，图层级与关键路径已重算", "success");
+      showToast("任务已更新；保存后会按最新依赖重算 HEFT 排期", "success");
     });
 
     const cancel = form.querySelector('[data-action="cancel"]');
@@ -2024,11 +2294,71 @@
   // ------------------------------------------------------------------
   // 编辑操作
   // ------------------------------------------------------------------
+  // 编辑任何节点/边后，旧 HEFT 排期不再是当前方案的排期：先在前端
+  // 失效快照并清掉节点上的排期字段，保存后由服务端补算。否则页面会在
+  // 编辑后继续把旧 scheduled_* 画成“Agent 排期”，并可能误标关键链。
+  function invalidateScheduleSnapshot(reason) {
+    const plan = state.plan;
+    if (!plan) return;
+    plan.meta = plan.meta || {};
+    plan.meta.schedule_stale = true;
+    if (plan.orchestration && typeof plan.orchestration === "object") {
+      plan.orchestration.stale = true;
+      plan.orchestration.stale_reason = reason || "方案已编辑，旧 HEFT 排期失效。";
+    }
+    const scheduleFields = [
+      "scheduled_start", "scheduled_finish", "scheduled_duration",
+      "assignment_source", "assignment_score", "assignment_overridden",
+      "assignment_reason", "assignment_score_note", "data_ready",
+      "wait_reason", "wait_kind",
+    ];
+    (plan.nodes || []).forEach((node) => {
+      scheduleFields.forEach((key) => { node[key] = null; });
+      node.schedule_critical = false;
+      node.critical = Boolean(node.cpm_critical);
+    });
+    (plan.edges || []).forEach((edge) => {
+      // 旧 essential 是上一次 HEFT 边集的产物；图编辑后必须让
+      // computePlan 按最新依赖重新选主依赖，不能继续沿用。
+      delete edge.essential;
+      edge.critical = false;
+    });
+    plan.critical_path = Array.isArray(plan.cpm_critical_path)
+      ? plan.cpm_critical_path.slice()
+      : [];
+    (plan.stages || []).forEach((stage) => {
+      stage.start = null;
+      stage.finish = null;
+      stage.peak = 0;
+      stage.parallel = false;
+      stage.waiting = 0;
+    });
+    if (plan.stats) {
+      plan.stats.schedule_makespan = null;
+      plan.stats.schedule_critical_nodes = 0;
+      plan.stats.heft_assigned = 0;
+      plan.stats.waiting_nodes = 0;
+      plan.stats.orchestrator_health = null;
+      plan.stats.orchestrator_makespan = null;
+      plan.stats.avg_parallelism = 0;
+    }
+    if (plan.legend && plan.legend.critical) {
+      plan.legend.critical.label = "关键路径（CPM 估算）";
+    }
+    const handoff = document.querySelector(".handoff-banner");
+    if (handoff) {
+      handoff.classList.add("is-stale");
+      const note = handoff.querySelector(".handoff-note");
+      if (note) note.textContent = "方案已编辑，HEFT 排期待保存后重算。";
+    }
+  }
+
   function markDirty() {
     state.dirty = true;
     state.plan.meta = state.plan.meta || {};
     state.plan.meta.edited = true;
     state.plan.meta.edited_at = new Date().toLocaleString("zh-CN", { hour12: false });
+    invalidateScheduleSnapshot();
     updateSaveState();
     renderMetaChips();
   }
@@ -2198,6 +2528,7 @@
       state.execution = null;
       if (!state.documentDirty) state.documentLoaded = false;
       renderGraph({ preserveView: true });
+      reloadScheduleFrame(true);
       updateExecutionToolbar();
       if (state.activeView === "document" && !state.documentDirty) {
         loadDocument(true);
@@ -2531,14 +2862,19 @@
     if (meta.model) chips.push(`<span class="chip muted-chip">${esc(meta.model)}</span>`);
     if (meta.generated_at) chips.push(`<span class="chip muted-chip">生成于 ${esc(meta.generated_at)}</span>`);
     if (meta.edited) chips.push('<span class="chip edited-chip">已编辑</span>');
+    if ((state.plan.orchestration && state.plan.orchestration.stale) || meta.schedule_stale) {
+      chips.push('<span class="chip edited-chip">HEFT 待重算</span>');
+    }
     container.innerHTML = chips.join("");
   }
 
   function updateFooter() {
     const stats = state.computed.stats;
-    $("footer-meta").textContent = `${stats.nodes} 个任务 · ${stats.edges} 条依赖 · ${stats.agents} 个 Agent · 关键路径 ${fmt(
-      stats.critical_days
-    )} 天`;
+    $("footer-meta").textContent = `${stats.nodes} 个任务 · ${stats.edges} 条依赖 · ${stats.agents} 个 Agent · ${
+      stats.schedule_makespan != null ? "HEFT" : "CPM"
+    } 工期 ${fmt(
+      stats.schedule_makespan ?? stats.critical_days
+    )} 天${stats.schedule_makespan != null ? `（CPM ${fmt(stats.cpm_makespan ?? stats.critical_days)} 天）` : ""}`;
   }
 
   // ------------------------------------------------------------------
@@ -2569,7 +2905,7 @@
       renderGraph({ fit: true, preserveView: false });
     });
     $("toggle-critical").addEventListener("change", (event) => {
-      state.showCritical = event.target.checked;
+      state.essentialOnly = event.target.checked;
       renderGraph({ preserveView: true });
     });
 

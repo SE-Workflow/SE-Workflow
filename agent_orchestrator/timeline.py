@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .exceptions import OrchestratorError
 from .models import ScheduleEntry
 
 
@@ -26,6 +27,9 @@ class AgentTimeline:
     entries: list[ScheduleEntry] = field(default_factory=list)
     # task_id -> 该任务的多维资源需求
     resource_requests: dict[str, dict[str, float]] = field(default_factory=dict)
+    # 最近一次 earliest_slot 失败/等待的原因，供甘特图与审计展示
+    last_block_reason: str = ""
+    last_block_kind: str = ""
 
     def __post_init__(self) -> None:
         self.entries.sort(key=lambda e: e.start)
@@ -37,8 +41,20 @@ class AgentTimeline:
         start: float,
         finish: float,
         resources: dict[str, float] | None = None,
+        *,
+        data_ready: float = 0.0,
+        wait_reason: str = "",
+        wait_kind: str = "",
     ) -> ScheduleEntry:
-        entry = ScheduleEntry(task_id=task_id, start=start, finish=finish)
+        entry = ScheduleEntry(
+            task_id=task_id,
+            start=start,
+            finish=finish,
+            resources=dict(resources or {}),
+            data_ready=data_ready,
+            wait_reason=wait_reason,
+            wait_kind=wait_kind,
+        )
         self.entries.append(entry)
         self.entries.sort(key=lambda e: e.start)
         if resources:
@@ -49,7 +65,7 @@ class AgentTimeline:
         return round(sum(e.finish - e.start for e in self.entries), 2)
 
     def last_finish(self) -> float:
-        return self.entries[-1].finish if self.entries else 0.0
+        return max((entry.finish for entry in self.entries), default=0.0)
 
     # ------------------------------------------------------------------
     def _peak_concurrency(self, start: float, finish: float) -> int:
@@ -98,20 +114,50 @@ class AgentTimeline:
         finish: float,
         extra_resources: dict[str, float] | None = None,
     ) -> bool:
-        # 并发槽约束
-        if self._peak_concurrency(start, finish) >= self.capacity:
-            return False
-        # 多维资源约束：区间峰值 + 新需求不得超过容量
-        if self.resource_capacity and extra_resources:
+        ok, _, _ = self._check_free(start, finish, extra_resources)
+        return ok
+
+    def _check_free(
+        self,
+        start: float,
+        finish: float,
+        extra_resources: dict[str, float] | None = None,
+    ) -> tuple[bool, str, str]:
+        """检查区间是否可安排，并返回 (是否可行, 阻塞原因, 原因类型)。
+
+        原因类型用于前端区分「等并发槽」和「等资源」；错误信息必须说清
+        真实约束，而不是笼统地报一个与本次需求无关的容量数字。
+        """
+        if self.capacity < 1:
+            return False, "并发容量为 0（配置错误）", "capacity"
+        # 多维资源约束优先于并发槽：这样 cpu/gpu 不足时不会被误报成并发满
+        if extra_resources:
+            if not self.resource_capacity:
+                return (
+                    False,
+                    "Agent 未声明任何多维资源容量",
+                    "resource",
+                )
             peak = self._peak_resource_usage(start, finish)
             for name, request in extra_resources.items():
                 available = self.resource_capacity.get(name)
                 if available is None:
-                    # Agent 未声明该资源维度，视为不提供
-                    return False
-                if peak.get(name, 0.0) + request > available + 1e-9:
-                    return False
-        return True
+                    return False, f"Agent 不提供资源 {name}", "resource"
+                used = peak.get(name, 0.0)
+                if used + request > available + 1e-9:
+                    return (
+                        False,
+                        f"资源 {name} 不足（区间已占 {used:g}，本次需求 {request:g}，容量 {available:g}）",
+                        "resource",
+                    )
+        peak_slots = self._peak_concurrency(start, finish)
+        if peak_slots >= self.capacity:
+            return (
+                False,
+                f"并发槽已满（已占 {peak_slots}/{self.capacity}）",
+                "capacity",
+            )
+        return True, "", ""
 
     def earliest_slot(
         self,
@@ -125,7 +171,10 @@ class AgentTimeline:
 
         候选起点包括：就绪时间、可用时间以及每个已排任务的结束点；
         逐个验证该起点起的 duration 区间是否有空闲并发槽与资源。
+        失败时保留最后一次真实阻塞原因，抛出的异常不再张冠李戴。
         """
+        self.last_block_reason = ""
+        self.last_block_kind = ""
         initial = max(ready_time, available_from, 0.0)
         candidates = [initial]
         candidates.extend(
@@ -134,7 +183,28 @@ class AgentTimeline:
             if entry.finish > initial
         )
         for start in sorted(set(candidates)):
-            if self._is_free(start, start + duration, resources):
+            ok, reason, kind = self._check_free(
+                start, start + duration, resources
+            )
+            if ok:
                 return start
-        # 理论上不会走到：队尾之后一定有空
-        return max(initial, self.last_finish())
+            self.last_block_reason = reason
+            self.last_block_kind = kind
+        # 队尾之后没有任何已排任务，正常情况下并发为 0、一定可行。
+        fallback = max(initial, self.last_finish())
+        ok, reason, kind = self._check_free(
+            fallback, fallback + duration, resources
+        )
+        if ok:
+            return fallback
+        self.last_block_reason = reason or self.last_block_reason
+        self.last_block_kind = kind or self.last_block_kind
+        detail = self.last_block_reason or "没有可用时隙"
+        request = ""
+        if resources:
+            request = "；本次需求 " + "、".join(
+                f"{name}={value:g}" for name, value in resources.items()
+            )
+        raise OrchestratorError(
+            f"Agent {self.agent_id} 无法安排该任务：{detail}{request}"
+        )

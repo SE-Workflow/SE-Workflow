@@ -53,6 +53,54 @@ def _gini(values: list[float]) -> float:
     return round((2 * weighted) / (n * total) - (n + 1) / n, 4)
 
 
+def _concurrency_profile(
+    assignments: list,
+    makespan: float,
+) -> dict:
+    """按时间积分计算真实并发度。
+
+    - ``avg_concurrency``：整个工期内平均同时执行的任务数（时间加权，
+      不是 total_effort / makespan 这种“工作量强度”）；
+    - ``parallel_time_ratio``：至少 2 个任务同时执行的时间占比；
+    - ``peak``：峰值并发。
+    """
+    if makespan <= 0:
+        return {
+            "avg_concurrency": 0.0,
+            "parallel_time_ratio": 0.0,
+            "parallel_time": 0.0,
+            "peak": 0,
+        }
+    events: list[tuple[float, int]] = []
+    for item in assignments:
+        if item.finish <= item.start:
+            continue
+        events.append((item.start, 1))
+        events.append((item.finish, -1))
+    # 同一时刻先结束后开始：首尾相接不算并发
+    events.sort(key=lambda event: (event[0], event[1]))
+
+    area = 0.0
+    parallel_time = 0.0
+    peak = 0
+    current = 0
+    last_time = 0.0
+    for time_value, delta in events:
+        segment = max(0.0, time_value - last_time)
+        area += current * segment
+        if current >= 2:
+            parallel_time += segment
+        current += delta
+        peak = max(peak, current)
+        last_time = time_value
+    return {
+        "avg_concurrency": round(area / makespan, 2),
+        "parallel_time_ratio": round(parallel_time / makespan, 3),
+        "parallel_time": round(parallel_time, 2),
+        "peak": peak,
+    }
+
+
 def compute_metrics(
     result: SchedulingResult,
     tasks: dict[str, TaskSpec],
@@ -66,13 +114,25 @@ def compute_metrics(
 
     agent_stats: dict[str, dict] = {}
     utilizations: list[float] = []
+    engaged_utilizations: list[float] = []
+    capacity_utilizations: list[float] = []
     for agent in agents:
         timeline = result.timelines[agent.id]
         busy = _union_busy_time(timeline)
         utilization = round(busy / makespan, 3) if makespan else 0.0
+        task_count = sum(1 for a in assignments if a.agent_id == agent.id)
+        allocated = timeline.allocated_effort()
+        slot_utilization = (
+            round(allocated / (makespan * agent.capacity), 3)
+            if makespan and agent.capacity
+            else 0.0
+        )
         utilizations.append(utilization)
+        capacity_utilizations.append(slot_utilization)
+        if task_count:
+            engaged_utilizations.append(utilization)
         agent_stats[agent.id] = {
-            "tasks": sum(1 for a in assignments if a.agent_id == agent.id),
+            "tasks": task_count,
             "effort": round(
                 sum(
                     float(tasks[a.task_id].effort)
@@ -82,19 +142,35 @@ def compute_metrics(
                 1,
             ),
             "busy_time": busy,
+            "allocated_time": allocated,
             "utilization": utilization,
+            "slot_utilization": slot_utilization,
+            "capacity": agent.capacity,
         }
 
     mean_util = sum(utilizations) / len(utilizations) if utilizations else 0.0
-    variance = (
-        sum((u - mean_util) ** 2 for u in utilizations) / len(utilizations)
-        if utilizations
-        else 0.0
+    mean_engaged = (
+        sum(engaged_utilizations) / len(engaged_utilizations)
+        if engaged_utilizations else 0.0
     )
-    cv = round(math.sqrt(variance) / mean_util, 4) if mean_util else 0.0
+    # 负载均衡只在“真正承接了任务”的 Agent 之间比较；
+    # 把闲置 Agent 的 0% 也算进 CV，会把“没人可分”误判成“分配不均”。
+    variance = (
+        sum((u - mean_engaged) ** 2 for u in engaged_utilizations)
+        / len(engaged_utilizations)
+        if engaged_utilizations else 0.0
+    )
+    cv = round(math.sqrt(variance) / mean_engaged, 4) if mean_engaged else 0.0
+    variance_all = (
+        sum((u - mean_util) ** 2 for u in utilizations) / len(utilizations)
+        if utilizations else 0.0
+    )
+    cv_all = round(math.sqrt(variance_all) / mean_util, 4) if mean_util else 0.0
     gini = _gini(utilizations)
 
-    # 并行任务占比：处于多任务阶段的任务数 / 总任务数
+    concurrency = _concurrency_profile(assignments, makespan)
+    # 兼容旧字段：parallel_ratio 是“处于多任务阶段的任务占比”，
+    # 新 UI 应使用 parallel_time_ratio（时间口径）。
     parallel_task_count = sum(
         len(stage.node_ids) for stage in stages if stage.parallel
     )
@@ -102,14 +178,22 @@ def compute_metrics(
         round(parallel_task_count / len(tasks), 3) if tasks else 0.0
     )
     avg_parallelism = round(total_effort / makespan, 2) if makespan else 0.0
+    # 兼容旧字段名，但语义改为真实时间加权并发；工作量强度另存，避免把
+    # “任务很密”误读成“同时在跑很多任务”。
+    workload_intensity = avg_parallelism
+    avg_parallelism = concurrency["avg_concurrency"]
+    engaged_count = len(engaged_utilizations)
 
-    # 健康度：利用率 45% + 均衡 35% + 并行度 20%
+    # 健康度：在岗利用率 35% + 在岗均衡 35% + 并发利用 30%
     balance_health = max(0.0, 1.0 - min(cv, 1.0))
-    parallel_health = min(avg_parallelism / max(1.0, len(agents)), 1.0)
+    parallel_health = min(
+        concurrency["avg_concurrency"] / max(1.0, float(engaged_count)),
+        1.0,
+    )
     health = round(
-        0.45 * mean_util
+        0.35 * mean_engaged
         + 0.35 * balance_health
-        + 0.20 * parallel_health,
+        + 0.30 * parallel_health,
         3,
     )
 
@@ -145,18 +229,43 @@ def compute_metrics(
         "agent_stats": agent_stats,
         "utilization": {
             "mean": round(mean_util, 3),
+            "mean_all": round(mean_util, 3),
+            "mean_engaged": round(mean_engaged, 3),
             "min": round(min(utilizations), 3) if utilizations else 0,
             "max": round(max(utilizations), 3) if utilizations else 0,
             "spread": round(max(utilizations) - min(utilizations), 3)
             if utilizations
             else 0,
+            "agents_total": len(agents),
+            "agents_engaged": engaged_count,
+            "agents_idle": max(0, len(agents) - engaged_count),
         },
-        "load_balance": {"cv": cv, "gini": gini},
+        "capacity_utilization": {
+            "mean": round(
+                sum(capacity_utilizations) / len(capacity_utilizations), 3
+            ) if capacity_utilizations else 0.0,
+            "min": round(min(capacity_utilizations), 3)
+            if capacity_utilizations else 0.0,
+            "max": round(max(capacity_utilizations), 3)
+            if capacity_utilizations else 0.0,
+        },
+        "load_balance": {
+            "cv": cv,
+            "cv_all": cv_all,
+            "gini": gini,
+            "basis": "engaged_agents",
+        },
         "parallelism": {
             "avg_parallelism": avg_parallelism,
+            "avg_concurrency": concurrency["avg_concurrency"],
+            "workload_intensity": workload_intensity,
             "parallel_ratio": parallel_ratio,
+            "parallel_time_ratio": concurrency["parallel_time_ratio"],
+            "parallel_time": concurrency["parallel_time"],
+            "peak_concurrency": concurrency["peak"],
             "parallel_tasks": parallel_task_count,
             "critical_tasks": len(result.critical_path),
+            "critical_links": len(result.critical_links),
         },
         "deadlines": {
             "total": len(deadline_details),

@@ -82,6 +82,64 @@ def _optional_float(value: Any, *, limit: float = 1_000_000.0) -> float | None:
     return round(number, 1)
 
 
+def _optional_number(value: Any, *, digits: int = 2, limit: float = 1_000_000.0) -> float | None:
+    """排期数值（开始/完成/得分）保留两位小数，不用坐标的一位精度。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or abs(number) > limit:
+        return None
+    return round(number, digits)
+
+
+def _as_str_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        tokens = re.split(r"[,，;；、\s]+", value)
+    elif isinstance(value, (list, tuple, set)):
+        tokens = list(value)
+    else:
+        tokens = [value]
+    result: list[str] = []
+    for token in tokens:
+        text = str(token).strip()
+        if text and text not in result:
+            result.append(text[:40])
+    return result
+
+
+def _as_resource_map(value: Any) -> dict[str, float]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, float] = {}
+    for key, amount in value.items():
+        try:
+            number = float(amount)
+        except (TypeError, ValueError):
+            continue
+        if number >= 0:
+            result[str(key)[:24]] = round(number, 3)
+    return result
+
+
+def _peak_concurrency(intervals: list[tuple[float, float]]) -> int:
+    """半开区间峰值并发；首尾相接不算重叠。"""
+    events: list[tuple[float, int]] = []
+    for start, finish in intervals:
+        if finish <= start:
+            continue
+        events.append((start, 1))
+        events.append((finish, -1))
+    events.sort(key=lambda item: (item[0], item[1]))
+    peak = current = 0
+    for _, delta in events:
+        current += delta
+        peak = max(peak, current)
+    return peak
+
+
 def _as_bool(value: Any, default: bool = False) -> bool:
     if isinstance(value, bool):
         return value
@@ -121,6 +179,7 @@ def _normalize_priority(value: Any) -> str:
         "MEDIUM": "P1",
         "LOW": "P2",
         "CRITICAL": "P0",
+        "P3": "P2",
     }
     return mapping.get(text, "P1")
 
@@ -203,6 +262,41 @@ def _normalize_task(raw: dict, index: int, warnings: list[str]) -> dict | None:
         ),
         "agent": agent_id,
         "acceptance": acceptance,
+        # ---- 调度输入：任务分解即使暂时不产出，也要原样保留，避免接缝丢字段
+        "resources": _as_resource_map(
+            _first(raw, ["resources", "resource_request", "resource_requirements"])
+        ),
+        "required_skills": _as_str_list(raw.get("required_skills")),
+        "release_time": _optional_number(
+            _first(raw, ["release_time", "arrival_time", "release", "ready_at"])
+        ) or 0.0,
+        "deadline": _optional_number(_first(raw, ["deadline", "due", "due_date"])),
+        "optimistic": _optional_number(_first(raw, ["optimistic", "opt", "best_case"])),
+        "pessimistic": _optional_number(_first(raw, ["pessimistic", "pess", "worst_case"])),
+        "cost": _optional_number(raw.get("cost")),
+        "wbs_code": _text(raw.get("wbs_code"), 40),
+        "module_id": _text(raw.get("module_id"), 40),
+        "work_package_id": _text(raw.get("work_package_id"), 60),
+        # ---- 上游追溯与执行输入：不能只留在 LLM 原始响应里
+        "owner_role": _text(
+            _first(raw, ["owner_role", "business_role", "role"]), 120
+        ),
+        "requirement_ids": _as_str_list(raw.get("requirement_ids")),
+        "acceptance_ids": _as_str_list(raw.get("acceptance_ids")),
+        "upstream_status": _text(raw.get("upstream_status"), 30),
+        "deliverables": _as_str_list(raw.get("deliverables")),
+        "steps": _as_str_list(raw.get("steps")),
+        "inputs": _as_str_list(raw.get("inputs")),
+        "outputs": _as_str_list(raw.get("outputs")),
+        "depends_on": _as_str_list(
+            _first(
+                raw,
+                [
+                    "depends_on", "dependencies", "prerequisites",
+                    "predecessors", "blocked_by", "depends", "deps",
+                ],
+            )
+        ),
     }
 
 
@@ -222,7 +316,7 @@ def normalize_decomposition(payload: Any, requirement: str = "") -> dict:
 
     warnings: list[str] = []
     tasks: list[dict] = []
-    seen_ids: Counter[str] = Counter()
+    seen_ids: set[str] = set()
     for index, raw in enumerate(raw_tasks, start=1):
         if not isinstance(raw, dict):
             warnings.append(f"第 {index} 个任务不是对象，已忽略。")
@@ -231,11 +325,11 @@ def normalize_decomposition(payload: Any, requirement: str = "") -> dict:
         if task is None:
             warnings.append(f"第 {index} 个任务缺少名称，已忽略。")
             continue
-        base_id = task["id"]
-        seen_ids[base_id] += 1
-        if seen_ids[base_id] > 1:
-            task["id"] = f"{base_id}-{seen_ids[base_id]}"
-            warnings.append(f"任务 ID「{base_id}」重复，已改为 {task['id']}。")
+        if task["id"] in seen_ids:
+            # 不允许静默改名：边、Agent 指派和追溯编号都按 task id 引用，
+            # 改名后上游引用会对不上，宁可让调用方看到明确错误。
+            raise ValidationError(f"任务 ID 存在重复：{task['id']}")
+        seen_ids.add(task["id"])
         tasks.append(task)
 
     if len(tasks) < 3:
@@ -255,12 +349,38 @@ def normalize_decomposition(payload: Any, requirement: str = "") -> dict:
         platforms = [platforms]
     platforms = [_text(item, 40) for item in platforms if _text(item, 40)]
 
+    # 阶段一除了 tasks 之外还可能给顶层依赖图。此前只保留 tasks，
+    # 真实 LLM 分支调用外部 HEFT 时就把依赖图丢掉了；这里先归一化，
+    # 让 pipeline 能把同一份显式边传给模块3。
+    ids, lowered, names = _build_id_lookup(tasks)
+    raw_edges = _first(payload, ["edges", "links", "dependencies", "relations"])
+    if isinstance(raw_edges, dict):
+        raw_edges = raw_edges.get("edges") or []
+    edges: list[dict] = []
+    seen_edges: set[tuple[str, str]] = set()
+    for item in raw_edges if isinstance(raw_edges, list) else []:
+        if not isinstance(item, dict):
+            continue
+        source = _resolve_node_id(
+            _first(item, ["from", "source", "from_id", "source_id", "parent", "predecessor"]),
+            ids, lowered, names,
+        )
+        target = _resolve_node_id(
+            _first(item, ["to", "target", "to_id", "target_id", "child", "successor"]),
+            ids, lowered, names,
+        )
+        if not source or not target or source == target or (source, target) in seen_edges:
+            continue
+        seen_edges.add((source, target))
+        edges.append({"from": source, "to": target, "kind": "dependency"})
+
     return {
         "summary": summary,
         "domain": _text(_first(payload, ["domain", "domain_name", "industry"]), 40),
         "scale": scale,
         "platforms": platforms[:6],
         "tasks": tasks,
+        "edges": edges,
         "warnings": warnings,
     }
 
@@ -586,6 +706,11 @@ def _normalize_meta(meta: dict | None) -> dict:
         "source_project_id": _text(meta.get("source_project_id"), 80),
         "source_requirement_version": _text(meta.get("source_requirement_version"), 40),
         "orchestrator": dict(meta.get("orchestrator") or {}) if isinstance(meta.get("orchestrator"), dict) else {},
+        "orchestration_config": (
+            dict(meta.get("orchestration_config") or {})
+            if isinstance(meta.get("orchestration_config"), dict) else {}
+        ),
+        "orchestration_summary": _text(meta.get("orchestration_summary"), 300),
     }
 
 
@@ -598,9 +723,40 @@ def finalize_plan(
     meta: dict | None = None,
     warnings: Iterable[str] | None = None,
     parallel_groups: list[dict] | None = None,
+    schedule: dict | None = None,
 ) -> dict:
-    """把节点、边、阶段组装成最终计划：补齐层级、关键路径、统计、图例。"""
+    """把节点、边、阶段组装成最终计划：补齐层级、关键路径、统计、图例。
+
+    ``schedule`` 是模块3 的真实排期（legacy orchestration）：包含
+    ``assignments`` / ``critical_path`` / ``metrics``。传入后节点会携带
+    ``scheduled_start/finish``、指派依据与等待原因，阶段会按实际并发回填；
+    不传时退化为纯 CPM（兼容旧调用与人工编辑前的预览）。
+    """
     warnings = list(warnings or [])
+    schedule = schedule if isinstance(schedule, dict) else {}
+    raw_assignments = schedule.get("assignments") or {}
+    if isinstance(raw_assignments, list):
+        # 兼容外部 OrchestrationPlan.to_dict() 的 list 形态；统一成 task_id -> item。
+        raw_assignments = {
+            str(item.get("task_id")): item
+            for item in raw_assignments
+            if isinstance(item, dict) and item.get("task_id")
+        }
+    schedule_assignments = raw_assignments if isinstance(raw_assignments, dict) else {}
+    has_schedule = bool(schedule_assignments)
+    schedule_cp = [
+        str(item) for item in (schedule.get("critical_path") or [])
+    ] if has_schedule else []
+    schedule_cp_set = set(schedule_cp) if has_schedule else set()
+    critical_dependency_pairs = {
+        (str(link.get("from")), str(link.get("to")))
+        for link in (schedule.get("critical_links") or [])
+        if has_schedule and isinstance(link, dict) and link.get("from") and link.get("to")
+    }
+    schedule_metrics = schedule.get("metrics") or {} if has_schedule else {}
+    # 没有本次 schedule 时，节点上可能还残留上一次保存的 scheduled_*。
+    # 这些字段不能继续参与 CPM-only finalize，否则会生成“HEFT 时间 +
+    # CPM 关键链”的混合计划。只有调用方明确传入 schedule 才接管排期字段。
     if not isinstance(nodes, list) or not nodes:
         raise ValidationError("方案中没有任务节点")
 
@@ -611,10 +767,14 @@ def finalize_plan(
             continue
         node_id = _clean_id(node.get("id")) or f"T{index + 1:02d}"
         if node_id in seen:
-            node_id = f"{node_id}-{index + 1}"
+            raise ValidationError(f"任务 ID 存在重复：{node_id}")
         seen.add(node_id)
         agent_id = _resolve_agent(node.get("agent"))
         agent_meta = _agent_meta(agent_id)
+        assignment = (
+            schedule_assignments.get(node_id) or {}
+            if has_schedule else {}
+        )
         clean_nodes.append(
             {
                 "id": node_id,
@@ -629,13 +789,56 @@ def finalize_plan(
                 "agent_color": agent_meta["agent_color"],
                 "agent_icon": agent_meta["agent_icon"],
                 "agent_role": _text(node.get("agent_role"), 120, agent_meta["agent_role"]),
-                "role": _text(node.get("role"), 120, agent_meta["agent_role"]),
+                "role": _text(
+                    assignment.get("role") or node.get("role"),
+                    120,
+                    agent_meta["agent_role"],
+                ),
                 "order": int(node.get("order") or index),
                 "is_new": bool(node.get("is_new")),
                 # 前端自由拖拽后的坐标；pinned=True 表示用户手动固定过位置
                 "x": _optional_float(node.get("x")),
                 "y": _optional_float(node.get("y")),
                 "pinned": bool(node.get("pinned")),
+                # ---- 调度输入（此前在接缝处被丢掉，导致资源/截止期约束失效）
+                "resources": _as_resource_map(node.get("resources")),
+                "required_skills": _as_str_list(node.get("required_skills")),
+                "release_time": _optional_number(node.get("release_time")) or 0.0,
+                "deadline": _optional_number(node.get("deadline")),
+                "optimistic": _optional_number(node.get("optimistic")),
+                "pessimistic": _optional_number(node.get("pessimistic")),
+                "cost": _optional_number(node.get("cost")),
+                "wbs_code": _text(node.get("wbs_code"), 40),
+                "module_id": _text(node.get("module_id"), 40),
+                "work_package_id": _text(node.get("work_package_id"), 60),
+                "owner_role": _text(
+                    node.get("owner_role") or assignment.get("owner_role"), 120
+                ),
+                "requirement_ids": _as_str_list(
+                    assignment.get("requirement_ids") or node.get("requirement_ids")
+                ),
+                "acceptance_ids": _as_str_list(
+                    assignment.get("acceptance_ids") or node.get("acceptance_ids")
+                ),
+                "upstream_status": _text(node.get("upstream_status"), 30),
+                "deliverables": _as_str_list(node.get("deliverables")),
+                "steps": _as_str_list(node.get("steps")),
+                "inputs": _as_str_list(node.get("inputs")),
+                "outputs": _as_str_list(node.get("outputs")),
+                # ---- HEFT 真实排期（不是 CPM 估算）
+                "scheduled_start": _optional_number(assignment.get("start")),
+                "scheduled_finish": _optional_number(assignment.get("finish")),
+                "scheduled_duration": _optional_number(assignment.get("duration")),
+                "assignment_source": _text(assignment.get("source"), 30),
+                "assignment_score": _optional_number(assignment.get("score"), digits=4),
+                "assignment_overridden": bool(assignment.get("overridden", False)),
+                "assignment_reason": _text(
+                    assignment.get("override_reason") or assignment.get("assignment_reason"),
+                    300,
+                ),
+                "data_ready": _optional_number(assignment.get("data_ready")),
+                "wait_reason": _text(assignment.get("wait_reason"), 200),
+                "wait_kind": _text(assignment.get("wait_kind"), 20),
             }
         )
 
@@ -677,11 +880,21 @@ def finalize_plan(
         stage = stage_names.get(level) or PHASE_LABELS.get(level) or f"阶段 {level + 1}"
         node["level"] = level
         node["stage"] = stage
-        node["critical"] = bool(schedule["critical"].get(node["id"]))
+        cpm_critical = bool(schedule["critical"].get(node["id"]))
+        node["cpm_critical"] = cpm_critical
+        node["schedule_critical"] = node["id"] in schedule_cp_set
+        # 有 HEFT 快照时，页面上的“关键”以真实关键链为准；CPM 单独留在 cpm_critical
+        node["critical"] = (
+            node["schedule_critical"] if schedule_cp_set else cpm_critical
+        )
         node["earliest_start"] = round(schedule["earliest_start"][node["id"]], 2)
         node["earliest_finish"] = round(schedule["earliest_finish"][node["id"]], 2)
         node["latest_start"] = round(schedule["latest_start"][node["id"]], 2)
         node["slack"] = round(schedule["slack"][node["id"]], 2)
+        node["cpm_earliest_start"] = node["earliest_start"]
+        node["cpm_earliest_finish"] = node["earliest_finish"]
+        node["cpm_latest_start"] = node["latest_start"]
+        node["cpm_slack"] = node["slack"]
         node["depends_on"] = sorted(
             edge["from"] for edge in clean_edges if edge["to"] == node["id"]
         )
@@ -693,22 +906,93 @@ def finalize_plan(
         source = nodes_by_id[edge["from"]]
         target = nodes_by_id[edge["to"]]
         edge["id"] = f"E{index:03d}"
-        edge["critical"] = bool(
-            source["critical"]
-            and target["critical"]
-            and abs(source["earliest_finish"] - target["earliest_start"]) <= 1e-6
-        )
+        if schedule_cp_set:
+            edge["critical"] = bool(
+                (source["id"], target["id"]) in critical_dependency_pairs
+                or (
+                    source.get("schedule_critical")
+                    and target.get("schedule_critical")
+                    and source.get("scheduled_finish") is not None
+                    and target.get("scheduled_start") is not None
+                    and abs(source["scheduled_finish"] - target["scheduled_start"]) <= 1e-6
+                )
+            )
+        else:
+            edge["critical"] = bool(
+                source["critical"]
+                and target["critical"]
+                and abs(source["earliest_finish"] - target["earliest_start"]) <= 1e-6
+            )
+
+    # 必要依赖只在这里算一次：关键链 + 每个任务的主依赖（前驱中完成最晚）。
+    # 结果页与编排报告都消费 edge.essential，避免两个前端各自排序选出不同边集。
+    incoming_edges: dict[str, list[dict]] = {}
+    for edge in clean_edges:
+        edge["essential"] = bool(edge.get("critical"))
+        incoming_edges.setdefault(edge["to"], []).append(edge)
+
+    def _edge_finish(edge: dict) -> float:
+        parent = nodes_by_id.get(edge["from"]) or {}
+        value = parent.get("scheduled_finish")
+        if value is None:
+            value = parent.get("cpm_earliest_finish")
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
+
+    for edges in incoming_edges.values():
+        primary = sorted(
+            edges,
+            key=lambda item: (
+                _edge_finish(item),
+                1 if item.get("critical") else 0,
+            ),
+            reverse=True,
+        )[0]
+        primary["essential"] = True
 
     stage_list = []
     for level in sorted(level_groups):
         member_ids = sorted(level_groups[level], key=lambda node_id: (nodes_by_id[node_id]["order"], node_id))
+        members = [nodes_by_id[node_id] for node_id in member_ids]
+        scheduled_members = [
+            node for node in members
+            if node.get("scheduled_start") is not None
+            and node.get("scheduled_finish") is not None
+        ]
+        if scheduled_members:
+            stage_start = round(min(node["scheduled_start"] for node in scheduled_members), 2)
+            stage_finish = round(max(node["scheduled_finish"] for node in scheduled_members), 2)
+            stage_peak = _peak_concurrency([
+                (node["scheduled_start"], node["scheduled_finish"])
+                for node in scheduled_members
+            ])
+        else:
+            # 没有 HEFT 排期时不伪装成已排：起止留空、不标记可并行。
+            # CPM 的 ES/EF 已保留在节点 cpm_earliest_*，页面可单独展示估算。
+            stage_start = None
+            stage_finish = None
+            stage_peak = 0
+        stage_waiting = sum(
+            1 for node in scheduled_members
+            if node.get("wait_kind")
+            and node.get("scheduled_start") is not None
+            and node.get("data_ready") is not None
+            and node["scheduled_start"] > node["data_ready"] + 1e-6
+        )
         stage_list.append(
             {
                 "level": level,
                 "name": stage_names.get(level) or PHASE_LABELS.get(level) or f"阶段 {level + 1}",
-                "parallel": len(member_ids) > 1,
+                # 只有实际重叠才叫“可并行”；纯 CPM 预览不再把同层说成并行
+                "parallel": stage_peak > 1,
                 "node_ids": member_ids,
                 "effort": round(sum(nodes_by_id[node_id]["effort"] for node_id in member_ids), 1),
+                "start": stage_start,
+                "finish": stage_finish,
+                "peak": stage_peak,
+                "waiting": stage_waiting,
             }
         )
 
@@ -732,7 +1016,7 @@ def finalize_plan(
             }
         )
     for stage in stage_list:
-        if len(stage["node_ids"]) < 2:
+        if len(stage["node_ids"]) < 2 or not stage["parallel"]:
             continue
         key = tuple(sorted(stage["node_ids"]))
         if key in seen_groups:
@@ -740,7 +1024,11 @@ def finalize_plan(
         seen_groups.add(key)
         merged_groups.append(
             {
-                "name": f"{stage['name']} · 可并行",
+                "name": (
+                    f"{stage['name']} · 同层并发 {stage['peak']}"
+                    if stage["peak"] else
+                    f"{stage['name']} · 同层（未排期，并行性待确认）"
+                ),
                 "level": stage["level"],
                 "node_ids": list(stage["node_ids"]),
                 "source": "auto",
@@ -781,10 +1069,22 @@ def finalize_plan(
     for node in clean_nodes:
         if node["module"] not in modules:
             modules.append(node["module"])
-    critical_nodes = [node["id"] for node in clean_nodes if node["critical"]]
+    cpm_critical_nodes = [
+        node["id"] for node in clean_nodes if node.get("cpm_critical")
+    ]
+    schedule_critical_nodes = [
+        node["id"] for node in clean_nodes if node.get("schedule_critical")
+    ]
     parallel_ids = {
-        node_id for stage in stage_list if len(stage["node_ids"]) > 1 for node_id in stage["node_ids"]
+        node_id for stage in stage_list if stage.get("parallel") for node_id in stage["node_ids"]
     }
+    scheduled_nodes = [
+        node for node in clean_nodes if node.get("scheduled_start") is not None
+    ] if has_schedule else []
+    schedule_makespan = (
+        round(max((node["scheduled_finish"] for node in scheduled_nodes), default=0.0), 2)
+        if scheduled_nodes else None
+    )
     stats = {
         "nodes": len(clean_nodes),
         "edges": len(clean_edges),
@@ -793,12 +1093,31 @@ def finalize_plan(
         "stages": len(stage_list),
         "total_effort": round(total_effort, 1),
         "critical_days": schedule["makespan"],
-        "critical_nodes": len(critical_nodes),
+        "critical_nodes": len(cpm_critical_nodes),
+        "cpm_makespan": schedule["makespan"],
+        "cpm_critical_nodes": len(cpm_critical_nodes),
+        "schedule_makespan": schedule_makespan,
+        "schedule_critical_nodes": len(schedule_critical_nodes),
+        "heft_assigned": len(scheduled_nodes),
+        "waiting_nodes": sum(
+            1 for node in clean_nodes
+            if node.get("wait_kind")
+            and node.get("scheduled_start") is not None
+            and node.get("data_ready") is not None
+            and node["scheduled_start"] > node["data_ready"] + 1e-6
+        ),
         "parallel_nodes": len(parallel_ids),
         "parallel_ratio": round(len(parallel_ids) / len(clean_nodes), 2) if clean_nodes else 0,
-        "avg_parallelism": round(total_effort / schedule["makespan"], 2) if schedule["makespan"] else 0,
+        "avg_parallelism": 0,
         "p0_nodes": sum(1 for node in clean_nodes if node["priority"] == "P0"),
     }
+    if schedule_metrics:
+        stats["orchestrator_health"] = schedule_metrics.get("health_score")
+        stats["orchestrator_makespan"] = schedule_metrics.get("makespan")
+        stats["avg_parallelism"] = (
+            (schedule_metrics.get("parallelism") or {}).get("avg_concurrency")
+            or 0
+        )
 
     used_agent_ids = {node["agent"] for node in clean_nodes}
     legend = {
@@ -820,7 +1139,10 @@ def finalize_plan(
             for kind, meta in EDGE_KIND_META.items()
             if any(edge["kind"] == kind for edge in clean_edges) or kind == "dependency"
         ],
-        "critical": {"label": "关键路径", "color": CRITICAL_COLOR},
+        "critical": {
+            "label": "关键链（实际排期）" if schedule_cp_set else "关键路径（CPM 估算）",
+            "color": CRITICAL_COLOR,
+        },
         "stages": [{"level": stage["level"], "name": stage["name"]} for stage in stage_list],
         "agents_used": sorted(used_agent_ids),
     }
@@ -831,7 +1153,9 @@ def finalize_plan(
         "nodes": clean_nodes,
         "edges": clean_edges,
         "stages": stage_list,
-        "critical_path": graph["critical_path"],
+        # 有 HEFT 排期时，顶层关键路径就是关键链；CPM 结果单独保留可核对
+        "critical_path": schedule_cp or graph["critical_path"],
+        "cpm_critical_path": graph["critical_path"],
         "parallel_groups": merged_groups,
         "stats": stats,
         "agents": agents,
@@ -847,6 +1171,7 @@ def build_plan(
     orchestration: dict,
     meta: dict | None = None,
     warnings: Iterable[str] | None = None,
+    orchestration_snapshot: dict | None = None,
 ) -> dict:
     """阶段一 + 阶段二 → 统一计划。"""
     tasks = decomposition["tasks"]
@@ -873,6 +1198,24 @@ def build_plan(
                 "role": assignment.get("role") or agent_meta["agent_role"],
                 "order": index,
                 "is_new": False,
+                "resources": task.get("resources") or {},
+                "required_skills": task.get("required_skills") or [],
+                "release_time": task.get("release_time") or 0.0,
+                "deadline": task.get("deadline"),
+                "optimistic": task.get("optimistic"),
+                "pessimistic": task.get("pessimistic"),
+                "cost": task.get("cost"),
+                "wbs_code": task.get("wbs_code") or "",
+                "module_id": task.get("module_id") or "",
+                "work_package_id": task.get("work_package_id") or "",
+                "owner_role": task.get("owner_role") or "",
+                "requirement_ids": task.get("requirement_ids") or [],
+                "acceptance_ids": task.get("acceptance_ids") or [],
+                "upstream_status": task.get("upstream_status") or "",
+                "deliverables": task.get("deliverables") or [],
+                "steps": task.get("steps") or [],
+                "inputs": task.get("inputs") or [],
+                "outputs": task.get("outputs") or [],
             }
         )
     plan = finalize_plan(
@@ -883,7 +1226,10 @@ def build_plan(
         meta=meta,
         warnings=list(warnings or []) + list(decomposition.get("warnings") or []) + list(orchestration.get("warnings") or []),
         parallel_groups=orchestration.get("parallel_groups") or [],
+        schedule=orchestration,
     )
+    if isinstance(orchestration_snapshot, dict) and orchestration_snapshot:
+        plan["orchestration"] = orchestration_snapshot
     plan["requirement"].update(
         {
             "summary": decomposition.get("summary") or plan["requirement"]["summary"],
@@ -926,6 +1272,53 @@ def rebuild_plan(plan: dict) -> dict:
         rebuilt["meta"]["orchestration_summary"] = plan["meta"]["orchestration_summary"]
     if isinstance(plan.get("task_decomposition"), dict):
         rebuilt["task_decomposition"] = plan["task_decomposition"]
+
+    # 保存后重算 HEFT，而不是只重算 CPM：
+    # 否则用户改完图，页面显示的仍是生成时的旧排期，甘特图与节点时间对不上。
+    try:
+        from .orchestrator_bridge import (
+            apply_schedule_to_plan,
+            orchestrate_from_plan,
+        )
+
+        external = orchestrate_from_plan(rebuilt, prefer_snapshot=False)
+        apply_schedule_to_plan(rebuilt, external)
+    except Exception as exc:  # noqa: BLE001 - 编排失败不应让保存整体失败
+        rebuilt.setdefault("warnings", []).append(
+            f"保存后 HEFT 重算失败，已保留 CPM 结果：{str(exc)[:200]}"
+        )
+        for node in rebuilt.get("nodes") or []:
+            for key in (
+                "scheduled_start", "scheduled_finish", "scheduled_duration",
+                "assignment_source", "assignment_score", "assignment_overridden",
+                "assignment_reason", "data_ready", "wait_reason", "wait_kind",
+            ):
+                node[key] = None
+            node["schedule_critical"] = False
+            node["critical"] = bool(node.get("cpm_critical"))
+        for key in (
+            "schedule_makespan", "schedule_critical_nodes", "heft_assigned",
+            "waiting_nodes", "orchestrator_health", "orchestrator_makespan",
+            "avg_parallelism", "parallel_nodes", "parallel_ratio",
+        ):
+            rebuilt.get("stats", {}).pop(key, None)
+        for stage in rebuilt.get("stages") or []:
+            stage["start"] = None
+            stage["finish"] = None
+            stage["peak"] = 0
+            stage["parallel"] = False
+            stage["waiting"] = 0
+        if isinstance(plan.get("orchestration"), dict):
+            snapshot = dict(plan["orchestration"])
+            snapshot["stale"] = True
+            snapshot["stale_reason"] = str(exc)[:200]
+            rebuilt["orchestration"] = snapshot
+        else:
+            rebuilt["orchestration"] = {
+                "stale": True,
+                "stale_reason": str(exc)[:200],
+            }
+
     # 文档：用户改过就保留原文并标记 stale；没改过则跟随任务图自动更新。
     document = plan.get("agent_document")
     if isinstance(document, dict) and document.get("markdown"):

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import app as app_module
 from engine.taskplan_bridge import plan_from_taskplan
+from engine.orchestrator_bridge import ExternalOrchestrationError
 
 FIXTURE = (
     Path(__file__).resolve().parent.parent
@@ -37,6 +38,35 @@ class TaskPlanBridgeTests(unittest.TestCase):
         first = next(node for node in plan["nodes"] if node["id"] == "T01")
         self.assertEqual(first["agent"], "pm")
         self.assertGreater(first["effort"], 0)
+
+    def test_taskplan_has_heft_snapshot_and_traceability(self) -> None:
+        plan = plan_from_taskplan(self.task_plan)
+        snapshot = plan.get("orchestration")
+        self.assertIsInstance(snapshot, dict)
+        self.assertFalse(snapshot.get("stale"))
+        self.assertIsNotNone(plan["stats"]["schedule_makespan"])
+        self.assertEqual(plan["stats"]["heft_assigned"], len(plan["nodes"]))
+        self.assertTrue(plan["critical_path"])
+        self.assertEqual(plan["stats"]["schedule_critical_nodes"], len(plan["critical_path"]))
+        first = next(node for node in plan["nodes"] if node["id"] == "T01")
+        self.assertIn("主责承接", first["role"])
+        self.assertEqual(first["owner_role"], "产品经理")
+        self.assertTrue(first["requirement_ids"])
+        self.assertTrue(first["acceptance_ids"])
+        self.assertIsNotNone(first["scheduled_start"])
+        self.assertIsNotNone(first["scheduled_finish"])
+
+    def test_taskplan_heft_failure_leaves_no_mixed_schedule(self) -> None:
+        with patch(
+            "engine.taskplan_bridge.orchestrate_from_plan",
+            side_effect=ExternalOrchestrationError("HEFT unavailable"),
+        ):
+            plan = plan_from_taskplan(self.task_plan)
+        self.assertIsNone(plan["stats"]["schedule_makespan"])
+        self.assertEqual(plan["stats"]["heft_assigned"], 0)
+        self.assertEqual(plan["stats"]["schedule_critical_nodes"], 0)
+        self.assertIsNone(plan["nodes"][0]["scheduled_start"])
+        self.assertTrue(any("HEFT 编排失败" in item for item in plan["warnings"]))
 
     def test_taskplan_has_wbs_document(self) -> None:
         plan = plan_from_taskplan(self.task_plan, orchestrate=False)

@@ -2,7 +2,7 @@
 
 ## 统一紫色工作台
 
-全站复用原 Studio 紫色主题、顶部导航与公共模板。首页 `/` 提供阶段说明和服务端需求记录；`/requirements` 是同一网站的需求分析工作页；`/tools/planner` 保留任务分解与可编辑编排图；`/settings` 为原工具配置页。编排结果直接呈现在工作流程图上，没有单独的编排报告页面，也没有第二套平台或绿色导航。
+全站复用 Studio 紫色主题、顶部导航与公共模板。首页 `/` 提供阶段说明和服务端需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 用于继续已有项目，`/settings` 用于配置。结果页提供任务分解、工作流程图、编排文档、Agent 排期和执行任务。排期甘特图支持在结果页查看或单独打开。
 
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
@@ -14,7 +14,7 @@
 
 公共模板与主题：`templates/base.html`、`static/css/style.css`、`static/css/workspace.css`。工作台：`templates/workspace.html`、`static/js/workspace.js`。需求页面：`templates/requirements.html`、`templates/requirements_panel.html`、`static/js/requirements.js`。连接层：`platform_a.py`；原需求模块代码不做 UI 改动。
 
-验证：`python -m unittest discover -s tests`（258 个，含外部包 191 个）。新增 M6 质量门禁后，完整命令见「测试与质量」；测试使用 Mock 和本地假服务，不消耗真实 API 额度。
+验证：`python -m unittest discover -s tests`（264 个，含外部包 196 个）。新增 M6 质量门禁后，完整命令见「测试与质量」；测试使用 Mock 和本地假服务，不消耗真实 API 额度。
 
 ## 从 GitHub 下载后怎么跑
 
@@ -41,7 +41,7 @@ python app.py
 ## 任务分解（序图 TaskPlan）
 
 - 来源：`C:\Users\Nelson\Desktop\tem-main` 的 `integrations/se_workflow_studio` + `backend`，已复制到 `integrations/se_workflow_studio/` 与 `backend/`。
-- 工作台「02 任务分解」和结果页「任务分解」Tab 都使用新面板：从已审批冻结的需求规格生成三级 WBS（交付模块 / 工作包 / 可执行任务）、依赖图、追溯矩阵和 TaskPlan.md。
+- 在需求工作页确认规格后，点击「继续任务分解」进入生成页。完成后，结果页「任务分解」展示三级 WBS（交付模块 / 工作包 / 可执行任务）、依赖图、追溯矩阵和 TaskPlan.md。
 - 生成后走 `engine/taskplan_bridge.py`：
   1. TaskPlan 任务 → Studio `nodes`（人时换算人天，`owner_role` 映射 Agent）；
   2. TaskPlan 依赖 → `edges`；
@@ -61,7 +61,7 @@ python app.py
 
 - 已纳入 M6 测试模块：`06testing_project/tests/`（409 个 pytest 用例）。
 - 已纳入 M2/M3/M4 参考实现：`02taskdoc_project/`、`03assignment_project/`、`04execution_project/`，供 M6 契约测试使用，后续可替换为真实实现。
-- 三套门禁合计 **730** 个用例：平台与 V5 **258** + M1 需求分析 **63** + M6 **409**。
+- 三套门禁合计 **744** 个用例：平台与 V5 **272** + M1 需求分析 **63** + M6 **409**。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python 06testing_project/run_all.py`。
 - 完整操作步骤见 [操作流程.md](操作流程.md)；测试页面：`http://127.0.0.1:5000/testing`。
@@ -118,11 +118,11 @@ GET  /api/v1/requirements-source/...
 
 - 外部包已复制到 `agent_orchestrator/`，纯标准库、无第三方运行时依赖；来源与 MIT 许可见 `agent_orchestrator/UPSTREAM.md`。
 - 流水线阶段二默认由外部 `OrchestrationService` 接管：LLM 只提供依赖/Agent 提示，最终指派、阶段、关键路径、时间线与质量指标由 HEFT 确定性计算；失败时回退原 LLM 编排，再失败回退规则串行。
-- **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，不再单独开一个编排报告界面；节点仍然可点击编辑。
+- **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，节点仍然可点击编辑；「Agent 排期」Tab 内嵌完整 HEFT 甘特报告，也可新窗口打开。
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
 - 相关代码：`engine/orchestrator_bridge.py`、`engine/agent_document.py`、`engine/execution_runtime.py`、`engine/pipeline.py`、`app.py`、`templates/result.html`、`static/js/result.js`。
-- API：`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端仍保留 `GET /result/<plan_id>/orchestration-report` 供调试/集成，前端不再单独展示。
+- API：`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
 
 ![Agent 编排文档](docs/document.png)
 
@@ -269,9 +269,8 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 
 ### 不配置 Key 也能看效果
 
-- 首页点击 **「Mock 演示」**，或直接把 `LLM_MOCK_MODE=true` 写入 `.env`；
-- 系统会使用规则引擎生成演示方案，不发起任何网络请求；
-- 首页与设置页会明确显示当前处于 `Mock 模式（未配置 Key）`。
+- 从需求工作页启动 Mock 流程，完成需求演示后点击「继续任务分解」，进入预置课程计划。
+- 也可直接打开 `/tools/planner?task_plan=course-demo` 体验 HEFT 排期和模拟执行。这个入口不调用大模型。
 
 ---
 
@@ -325,7 +324,7 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 
 ## 工作原理：任务分解 + 外部 HEFT 编排
 
-> 新「任务分解」板块优先走序图 TaskPlan：`approved spec → TaskPlan → engine/taskplan_bridge.py → HEFT`；下图及本节描述的是旧 `/tools/planner` 输入页的 LLM 分解兼容流程，两条路径最终都进入同一套 HEFT、文档和执行。
+> 结果页的任务分解来自已审批的规格：`approved spec → TaskPlan → engine/taskplan_bridge.py → HEFT`。下图及本节描述 `/analyze` 和 `/api/analyze` 保留的 LLM 分解兼容流程，两条路径共用 HEFT、编排文档和执行能力。
 
 ```mermaid
 flowchart LR
@@ -474,7 +473,7 @@ Prompt 位于 `config/prompts.py`，要求模型只输出 JSON：
 
 - 未配置 `LLM_API_KEY`；
 - `LLM_MOCK_MODE=true`；
-- 首页点击「Mock 演示」；
+- 兼容接口显式请求 Mock，如 `POST /api/analyze` 传入 `mock: true`；
 - 真实调用失败且 `LLM_ALLOW_MOCK=true`（结果页会显示降级原因）。
 
 Mock 的数据来自 `engine/legacy/` 中保留的规则引擎：它读取 `config/modules.py` 的领域模块模板，将模块展开为任务、依赖、优先级与工作量；随后同样交给外部 HEFT 引擎计算 Agent 指派、阶段、时间线与报告，因此 Mock 和真实模式共用同一套编排算法与看板。
@@ -553,19 +552,22 @@ se-workflow/
 │
 ├── templates/
 │   ├── base.html              #   全局头部 / 导航 / 模式徽标
-│   ├── index.html             #   输入页（需求 + 示例 + 配置状态）
-│   ├── result.html            #   结果页：工作流程图 + 任务分解 + 编排文档
+│   ├── workspace.html         #   工作台与需求记录
+│   ├── task_generation.html   #   从已审批规格生成任务计划
+│   ├── tasks_empty.html       #   尚无任务计划时的入口
+│   ├── result.html            #   任务、流程图、文档、排期与执行
 │   ├── settings.html          #   LLM 配置 / 测试连接 / Prompt 预览
 │   └── message.html           #   提示页
 │
 ├── static/
 │   ├── css/style.css
-│   ├── js/home.js             #   首页交互 + 两阶段加载提示
+│   ├── js/workspace.js        #   工作台与需求记录
+│   ├── js/task_generation.js  #   生成任务计划与重试提示
 │   ├── js/result.js           #   vis-network 图、编辑、保存、文档、任务执行
 │   ├── js/settings.js         #   测试连接
 │   └── vendor/vis-network.min.js
 │
-├── tests/                     # 项目测试 + tests/orchestrator_suite/（外部 191 个测试）
+├── tests/                     # 项目测试 + tests/orchestrator_suite/（外部 196 个测试）
 └── data/                      # 运行数据（git 忽略）
     └── plans/<plan_id>.json   # 生成 / 保存的方案
 ```
@@ -585,7 +587,7 @@ se-workflow/
 | Agent 编排 | `agent_orchestrator/` + `engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
 | 任务执行 | `engine/execution_runtime.py` + `engine/task_executor.py` | DAG 顺序执行、节点状态、真实/模拟执行器、自调整与人工干预 |
-| 测试与质量 | `06testing_project/` + `run_tests.bat` | 730 个用例的平台/M1/M6 质量门禁 |
+| 测试与质量 | `06testing_project/` + `run_tests.bat` | 744 个用例的平台/M1/M6 质量门禁 |
 | 兼容兜底 | `engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
 | 计划组装 | `engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
@@ -602,12 +604,12 @@ se-workflow/
 | --- | --- | --- |
 | `*` | `/api/v1/*` | **对外统一 API**；详见上一节与 `/api/v1/openapi.json` |
 | `GET` | `/api/v1/docs` | 在线接口列表 |
-| `GET` | `/` | 工作台：阶段入口 + 任务分解面板 |
-| `GET` | `/tools/planner` | 旧任务输入页（LLM 分解兼容入口） |
+| `GET` | `/` | 工作台：阶段入口和需求记录 |
+| `GET` | `/tools/planner` | 继续已有项目、导入演示计划或接收审批规格 |
 | `POST` | `/analyze` | 表单提交；`mode=llm` 或 `mode=mock`；成功 302 到结果页 |
-| `GET` | `/result/<plan_id>` | 结果页：工作流程图 / 任务分解 / 编排文档 |
-| `GET` | `/result/<plan_id>/orchestration-report` | 后端调试用 HEFT HTML 报告（前端不单独展示） |
-| `GET` | `/tools/decomposition` | 序图任务分解入口（跳转工作台锚点） |
+| `GET` | `/result/<plan_id>` | 结果页：任务分解 / 工作流程图 / 编排文档 / Agent 排期 / 执行任务 |
+| `GET` | `/result/<plan_id>/orchestration-report` | HEFT HTML 报告，可嵌入排期标签或独立打开 |
+| `GET` | `/tools/decomposition` | 验证指定的已审批规格并打开任务生成页 |
 | `GET` | `/tools/taskplan/<task_plan_id>/import` | TaskPlan → Studio plan，跳转结果页 |
 | `GET` | `/tools/decomposition/<plan_id>/download/<fmt>` | 下载 TaskPlan JSON / Markdown |
 | `GET` | `/testing` | 测试与质量面板 / 一键测试说明 |
@@ -769,7 +771,7 @@ se-workflow/
 python -m unittest discover -s tests -v
 ```
 
-测试覆盖 258 个用例（其中外部 `agent-orchestrator` 包 191 个），另有 4 个序图后端测试：
+测试覆盖 264 个用例（其中外部 `agent-orchestrator` 包 196 个），另有 4 个序图后端测试：
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
@@ -815,7 +817,7 @@ python -m unittest discover -s tests -v
 ## 常见问题
 
 **Q：没有 API Key，能跑吗？**
-可以。未配置 Key 时自动进入 Mock 模式；也可以显式点击「Mock 演示」或设置 `LLM_MOCK_MODE=true`。
+可以。从需求工作页启动 Mock 流程，或打开 `/tools/planner?task_plan=course-demo` 体验预置任务、排期和模拟执行。使用兼容分解接口时，也可以设置 `LLM_MOCK_MODE=true`。
 
 **Q：401 / 403 怎么办？**
 检查 `.env` 中 `LLM_API_KEY` 是否正确、是否多了空格、是否已过期，或账号是否有该模型权限。设置页的「测试连接」可以快速验证。
@@ -858,7 +860,7 @@ python -m unittest discover -s tests -v
 ## 设计取舍与限制
 
 - **同步两阶段调用**：阶段一 LLM + 阶段二外部 HEFT，没有做流式输出与后台任务队列，生成期间页面显示阶段提示；对普通需求（8–24 个任务）足够。
-- **外部编排的边界**：LLM 只给依赖/Agent 提示，最终方案由 HEFT 决定；后端报告的工期包含交接成本，和流程图的 CPM 口径不完全一致。
+- **外部编排的边界**：LLM 只给依赖/Agent 提示，最终方案由 HEFT 决定；报告与节点排期使用同一份 HEFT 快照，CPM 仅作为无资源估算单独标注，不能混读成实际排期。
 - **任务执行默认是模拟器**：默认用于验证可视化联动、结果折叠、3 次自调整与人工干预流程；配置 `EXECUTION_BACKEND=http` 后才会调用真实 Agent 执行服务，真实执行能力取决于该服务。
 - **TaskPlan 与 Studio plan 的映射**：序图 P3 优先级归并为 P2，工时按 8 人时/人天换算；TaskPlan 原始快照保存在 `plan.task_decomposition`，可回溯，不丢失来源信息。
 - **序图后端是独立进程**：默认 SQLite `storage/workspace.db`，主项目自动启动 8010；生产环境建议独立部署、加认证/HTTPS，并备份 `storage/`。

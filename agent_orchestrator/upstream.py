@@ -174,6 +174,7 @@ class UpstreamTask:
     acceptance_criteria: list[str] = field(default_factory=list)
     risks: list[str] = field(default_factory=list)
     status: str = "todo"
+    resources: dict[str, float] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, raw: Any) -> "UpstreamTask":
@@ -200,6 +201,14 @@ class UpstreamTask:
             acceptance_criteria=_as_str_list(raw.get("acceptance_criteria")),
             risks=_as_str_list(raw.get("risks")),
             status=str(raw.get("status") or "todo"),
+            resources={
+                str(name): _as_float(value)
+                for name, value in (
+                    raw.get("resources") or raw.get("resource_requirements") or {}
+                ).items()
+            } if isinstance(
+                raw.get("resources") or raw.get("resource_requirements") or {}, dict
+            ) else {},
         )
 
     def to_dict(self) -> dict:
@@ -426,8 +435,11 @@ def parse_taskplan(
             errors.append(f"{prefix} 优先级非法：{task.priority}")
         if task.status not in TASK_STATUSES:
             errors.append(f"{prefix} 状态非法：{task.status}")
-        if task.estimated_effort < 0:
-            errors.append(f"{prefix} 人时估算不能为负：{task.estimated_effort}")
+        if task.estimated_effort <= 0:
+            errors.append(f"{prefix} 人时估算不能为负且必须大于 0：{task.estimated_effort}")
+        for name, value in (task.resources or {}).items():
+            if value < 0:
+                errors.append(f"{prefix} 资源 {name} 需求不能为负：{value}")
         if task.module_id not in module_ids:
             errors.append(f"{prefix} 引用了不存在的模块 {task.module_id}")
         if task.work_package_id not in package_ids:
@@ -456,6 +468,40 @@ def parse_taskplan(
             elif dep == task.task_id:
                 errors.append(f"{prefix} 不能依赖自身")
 
+    # --- 全局依赖图校验
+    # 模块2 可以在 dependencies.edges / predecessors 中只给全局图，任务自身
+    # dependencies 为空。这里必须校验全局边，否则独立版会把它们当无依赖。
+    graph = UpstreamGraph.from_dict(raw.get("dependencies"))
+    if graph is not None:
+        seen_graph_edges: set[tuple[str, str]] = set()
+        for index, edge in enumerate(graph.edges, start=1):
+            if isinstance(edge, dict):
+                source = str(edge.get("source") or edge.get("from") or "")
+                target = str(edge.get("target") or edge.get("to") or "")
+            elif isinstance(edge, (list, tuple)) and len(edge) == 2:
+                source, target = str(edge[0]), str(edge[1])
+            else:
+                errors.append(f"全局依赖第 {index} 条格式非法")
+                continue
+            if source not in task_ids:
+                errors.append(f"全局依赖 {source}→{target} 引用了不存在的任务 {source}")
+            if target not in task_ids:
+                errors.append(f"全局依赖 {source}→{target} 引用了不存在的任务 {target}")
+            if source == target and source:
+                errors.append(f"全局依赖 {source} 不能依赖自身")
+            pair = (source, target)
+            if pair in seen_graph_edges:
+                errors.append(f"全局依赖 {source}→{target} 重复")
+            seen_graph_edges.add(pair)
+        for target, predecessors in (graph.predecessors or {}).items():
+            if target not in task_ids:
+                errors.append(f"全局 predecessors 引用了不存在的任务 {target}")
+            for source in predecessors or []:
+                if str(source) not in task_ids:
+                    errors.append(
+                        f"全局 predecessors 中 {target} 的前置 {source} 不存在"
+                    )
+
     top_known = frozenset({
         "summary", "modules", "work_packages", "tasks", "assumptions", "risks",
         "dependencies", "traceability_matrix", "validation_result", "source",
@@ -474,7 +520,7 @@ def parse_taskplan(
         tasks=tasks,
         assumptions=_as_str_list(raw.get("assumptions")),
         risks=_as_str_list(raw.get("risks")),
-        dependencies=UpstreamGraph.from_dict(raw.get("dependencies")),
+        dependencies=graph,
         traceability_matrix=list(raw.get("traceability_matrix") or []),
         validation_result=UpstreamValidation.from_dict(
             raw.get("validation_result")
@@ -512,12 +558,37 @@ def parse_taskplan(
 # ----------------------------------------------------------------------
 # 转换：TaskPlan → 内部 TaskSpec / AgentProfile
 # ----------------------------------------------------------------------
+def _graph_predecessors(graph: UpstreamGraph | None) -> dict[str, list[str]]:
+    """把全局 edges / predecessors 统一成 target → [source] 映射。"""
+    result: dict[str, list[str]] = {}
+    if graph is None:
+        return result
+    for target, predecessors in (graph.predecessors or {}).items():
+        for source in predecessors or []:
+            result.setdefault(str(target), []).append(str(source))
+    for edge in graph.edges or []:
+        if isinstance(edge, dict):
+            source = str(edge.get("source") or edge.get("from") or "")
+            target = str(edge.get("target") or edge.get("to") or "")
+        elif isinstance(edge, (list, tuple)) and len(edge) == 2:
+            source, target = str(edge[0]), str(edge[1])
+        else:
+            continue
+        if source and target:
+            result.setdefault(target, []).append(source)
+    return {
+        target: list(dict.fromkeys(source for source in sources if source))
+        for target, sources in result.items()
+    }
+
+
 def tasks_from_taskplan(
     plan: TaskPlan,
     upstream_config: UpstreamConfig | None = None,
 ) -> list[TaskSpec]:
     """把模块2 TaskPlan 的任务转换为内部 TaskSpec（人时→人天）。"""
     cfg = upstream_config or UpstreamConfig()
+    graph_predecessors = _graph_predecessors(plan.dependencies)
     specs: list[TaskSpec] = []
     for task in plan.tasks:
         effort_days = (
@@ -527,6 +598,10 @@ def tasks_from_taskplan(
         acceptance_text = "\n".join(
             task.acceptance_criteria or task.completion_criteria
         )
+        dependencies = list(task.dependencies)
+        for source in graph_predecessors.get(task.task_id, []):
+            if source not in dependencies:
+                dependencies.append(source)
         # 未显式建模的来源信息全部进 extra，保证无损
         extra = {
             "objective": task.objective,
@@ -542,6 +617,11 @@ def tasks_from_taskplan(
             "internal_unit": "person-day"
             if cfg.convert_hours_to_days else "person-hour",
             "hours_per_person_day": cfg.hours_per_person_day,
+            "dependency_source": (
+                "taskplan_global_graph"
+                if task.task_id in graph_predecessors and not task.dependencies
+                else "taskplan"
+            ),
         }
         specs.append(
             TaskSpec(
@@ -555,11 +635,12 @@ def tasks_from_taskplan(
                 effort=effort_days,
                 suggested_agent=ROLE_TO_KEY.get(task.owner_role, ""),
                 acceptance=acceptance_text,
-                depends_on=list(dict.fromkeys(task.dependencies)),
+                depends_on=list(dict.fromkeys(dependencies)),
                 requirement_ids=list(task.requirement_ids),
                 acceptance_ids=list(task.acceptance_ids),
                 upstream_status=task.status,
                 risks="\n".join(task.risks),
+                resources=dict(task.resources),
                 extra=extra,
             )
         )
@@ -577,6 +658,19 @@ def agents_from_taskplan(plan: TaskPlan) -> list[AgentProfile]:
         for t in plan.tasks
         if t.owner_role in ROLE_TO_KEY
     ]
+    # TaskPlan 只描述任务需求，没有 Agent 资源容量。若不补容量，
+    # 带 resources 的任务会在 Filter/Timeline 被“未声明容量”全部挡住。
+    # 以该 Agent 自己任务的最大单项需求作为容量，至少保证每项任务可排，
+    # 同时让同一 Agent 的并发任务按资源峰值串行。
+    resource_requirements: dict[str, dict[str, float]] = {}
+    for task in plan.tasks:
+        key = ROLE_TO_KEY.get(task.owner_role)
+        if not key:
+            continue
+        bucket = resource_requirements.setdefault(key, {})
+        for name, value in (task.resources or {}).items():
+            bucket[name] = max(bucket.get(name, 0.0), float(value))
+
     profiles: list[AgentProfile] = []
     for key in dict.fromkeys(keys):
         profiles.append(
@@ -588,6 +682,7 @@ def agents_from_taskplan(plan: TaskPlan) -> list[AgentProfile]:
                 capacity=4,
                 efficiency=1.0,
                 cost_weight=1.0,
+                resource_capacity=dict(resource_requirements.get(key, {})),
             )
         )
     return profiles
@@ -609,6 +704,8 @@ class OrchestrationCoverage:
     unresolved_roles: list[str] = field(default_factory=list)
     requirement_refs_carried: int = 0
     acceptance_refs_carried: int = 0
+    missing_requirement_refs: list[str] = field(default_factory=list)
+    missing_acceptance_refs: list[str] = field(default_factory=list)
     passed: bool = False
     issues: list[str] = field(default_factory=list)
 
@@ -637,12 +734,21 @@ def verify_orchestration_coverage(
         {t.owner_role for t in plan.tasks if t.owner_role not in ROLE_TO_KEY}
     )
 
-    carried_requirements: set[str] = set()
-    carried_acceptance: set[str] = set()
+    expected_requirements: set[str] = set()
+    expected_acceptance: set[str] = set()
     for task in plan.tasks:
-        if task.task_id in assigned_ids:
-            carried_requirements.update(task.requirement_ids)
-            carried_acceptance.update(task.acceptance_ids)
+        expected_requirements.update(task.requirement_ids)
+        expected_acceptance.update(task.acceptance_ids)
+
+    actual_requirements: set[str] = set()
+    actual_acceptance: set[str] = set()
+    for task_id in assigned_ids & upstream_ids:
+        assignment = assigned_map[task_id]
+        actual_requirements.update(assignment.requirement_ids)
+        actual_acceptance.update(assignment.acceptance_ids)
+
+    missing_requirements = sorted(expected_requirements - actual_requirements)
+    missing_acceptance = sorted(expected_acceptance - actual_acceptance)
 
     issues: list[str] = []
     if missing_tasks:
@@ -651,17 +757,28 @@ def verify_orchestration_coverage(
         issues.append("编排出现上游不存在的任务：" + "、".join(extra_tasks))
     if unresolved_roles:
         issues.append("存在无法映射的执行角色：" + "、".join(unresolved_roles))
+    if missing_requirements:
+        issues.append(
+            "以下需求编号未随指派保留：" + "、".join(missing_requirements)
+        )
+    if missing_acceptance:
+        issues.append(
+            "以下验收编号未随指派保留：" + "、".join(missing_acceptance)
+        )
 
     return OrchestrationCoverage(
         upstream_task_count=len(upstream_ids),
-        orchestrated_task_count=len(upstream_ids),
+        # 这里是实际被编排的集合，不再无条件等于上游任务总数。
+        orchestrated_task_count=len(assigned_ids & upstream_ids),
         assigned_task_count=len(assigned_ids & upstream_ids),
         missing_tasks=missing_tasks,
         unassigned_tasks=unassigned,
         extra_tasks=extra_tasks,
         unresolved_roles=unresolved_roles,
-        requirement_refs_carried=len(carried_requirements),
-        acceptance_refs_carried=len(carried_acceptance),
+        requirement_refs_carried=len(actual_requirements & expected_requirements),
+        acceptance_refs_carried=len(actual_acceptance & expected_acceptance),
+        missing_requirement_refs=missing_requirements,
+        missing_acceptance_refs=missing_acceptance,
         passed=not issues,
         issues=issues,
     )

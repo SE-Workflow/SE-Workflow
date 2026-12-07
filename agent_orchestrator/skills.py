@@ -103,7 +103,14 @@ def infer_skills(task: TaskSpec) -> list[str]:
 
 
 def _agent_skill_set(agent: AgentProfile) -> set[str]:
-    skills = set(agent.skills)
+    skills = {str(skill).strip() for skill in agent.skills if str(skill).strip()}
+    # 别名是 AgentProfile 的公开配置项，必须参与技能集合；
+    # 只读 skills 会让配置了“front-end / 前端”等别名的 Agent 永远匹配失败。
+    skills.update(
+        str(alias).strip()
+        for alias in agent.skill_aliases
+        if str(alias).strip()
+    )
     # 允许用 Agent 自身 id 对应的默认技能兜底
     skills.update(AGENT_DEFAULT_SKILLS.get(agent.id, ()))
     return skills
