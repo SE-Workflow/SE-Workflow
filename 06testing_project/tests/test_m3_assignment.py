@@ -1,60 +1,109 @@
-"""M6 契约测试：M3 任务分配算法参考实现。"""
+"""M6 契约测试：任务分配与排期（真实实现 agent_orchestrator，经 engine/orchestrator_bridge）。
+
+覆盖 HEFT 排期结果的正确性：指派完整性、依赖时序、关键路径、指标一致性与确定性，
+以及对外编排接口。不再针对占位参考实现建立契约。
+"""
 import pytest
 
+from app import app
 from engine import generate
-import assign
+from engine.orchestrator_bridge import (
+    agent_catalog,
+    ensure_schedule_snapshot,
+    external_snapshot,
+    orchestrate_from_plan,
+)
+
+REQUIREMENT = "校园二手交易平台：发布闲置、按校区搜索、站内私聊、线下自提"
 
 
 @pytest.fixture(scope="module")
 def plan():
-    return generate("课程管理系统：学生选课、成绩录入、教师发布作业", force_mock=True)
+    return ensure_schedule_snapshot(generate(REQUIREMENT, force_mock=True))
 
 
 @pytest.fixture(scope="module")
-def result(plan):
-    return assign.assign(plan)
+def snapshot(plan):
+    return external_snapshot(orchestrate_from_plan(plan))
 
 
-def test_every_task_assigned_exactly_once(plan, result):
-    ids = [a["task_id"] for a in result["assignments"]]
-    assert len(ids) == len(set(ids)) == len(plan["nodes"])
-    assert set(ids) == {n["id"] for n in plan["nodes"]}
+@pytest.fixture(scope="module")
+def assignments(snapshot):
+    return snapshot["plan"]["assignments"]
 
 
-def test_waves_respect_dependencies(plan, result):
-    wave = {a["task_id"]: a["wave"] for a in result["assignments"]}
-    nodes = {n["id"]: n for n in plan["nodes"]}
-    for task_id, level in wave.items():
-        assert level >= 1
-        for dep in nodes[task_id].get("depends_on", []):
-            if dep in wave:
-                assert wave[dep] < level
+class TestAssignmentContract:
+    def test_every_task_assigned_exactly_once(self, plan, assignments):
+        ids = [a["task_id"] for a in assignments]
+        assert len(ids) == len(set(ids)) == len(plan["nodes"])
+        assert set(ids) == {n["id"] for n in plan["nodes"]}
+
+    def test_assigned_agents_exist_in_catalog(self, plan, assignments):
+        catalog = set(agent_catalog(plan["nodes"]))
+        assert {a["agent_id"] for a in assignments} <= catalog
+
+    def test_time_window_is_wellformed(self, assignments):
+        for a in assignments:
+            assert a["finish"] > a["start"] >= 0
+            assert a["duration"] > 0
+
+    def test_dependencies_finish_before_dependents_start(self, plan, assignments):
+        finish = {a["task_id"]: a["finish"] for a in assignments}
+        start = {a["task_id"]: a["start"] for a in assignments}
+        nodes = {n["id"]: n for n in plan["nodes"]}
+        for task_id, at in start.items():
+            for dep in nodes[task_id].get("depends_on", []):
+                if dep in finish:
+                    assert finish[dep] <= at + 1e-6
+
+    def test_scores_are_reported(self, assignments):
+        for a in assignments:
+            assert a["score"]["agent_id"] == a["agent_id"]
+            assert a["score"]["eft"] == a["finish"]
+
+    def test_schedule_is_deterministic(self, plan):
+        first = [(a["task_id"], a["agent_id"]) for a in
+                 external_snapshot(orchestrate_from_plan(plan))["plan"]["assignments"]]
+        second = [(a["task_id"], a["agent_id"]) for a in
+                  external_snapshot(orchestrate_from_plan(plan))["plan"]["assignments"]]
+        assert first == second
 
 
-def test_assigned_agents_belong_to_catalog(result):
-    catalog = {p["agent"] for p in result["per_agent"]}
-    assert all(a["agent"] in catalog for a in result["assignments"])
+class TestOrchestrationResult:
+    def test_critical_path_is_valid(self, plan, snapshot):
+        ids = {n["id"] for n in plan["nodes"]}
+        path = snapshot["critical_path"]
+        assert path and set(path) <= ids
+
+    def test_metrics_are_consistent(self, plan, snapshot):
+        metrics = snapshot["metrics"]
+        assert metrics["makespan"] > 0
+        assert metrics["total_effort"] > 0
+        assert metrics["critical_path_length"] > 0
+        balance = metrics["load_balance"]
+        assert 0 <= balance["cv"] <= 1
+        assert 0 <= balance["gini"] <= 1
+        assert balance["basis"]
+        assert metrics["agent_stats"]
+
+    def test_agent_stats_cover_assigned_agents(self, assignments, snapshot):
+        stats = snapshot["metrics"]["agent_stats"]
+        assert set(stats) >= {a["agent_id"] for a in assignments}
+
+    def test_effort_normalisation_is_reported(self, snapshot):
+        if snapshot["warnings"]:
+            assert any("人天" in w for w in snapshot["warnings"])
 
 
-def test_assignment_is_deterministic(plan):
-    first = assign.assign(plan)
-    second = assign.assign(plan)
-    assert first["assignments"] == second["assignments"]
-    assert first["per_agent"] == second["per_agent"]
+class TestOrchestrationApi:
+    def test_endpoint_returns_snapshot(self):
+        client = app.test_client()
+        plan_id = client.post("/api/analyze",
+                              json={"requirement": REQUIREMENT, "mock": True}).get_json()["plan_id"]
+        response = client.get(f"/api/plan/{plan_id}/orchestration")
+        assert response.status_code == 200, response.get_json()
+        body = response.get_json()
+        assert set(body) >= {"version", "mode", "metrics", "critical_path", "plan"}
 
-
-def test_metrics_within_contract(result):
-    assert 0 < result["balance"] <= 1
-    assert result["role_match_rate"] >= 0.5
-    assert result["makespan"] > 0
-    assert result["waves"] >= 1
-    assert round(sum(p["effort"] for p in result["per_agent"]), 2) == result["total_effort"]
-
-
-def test_cycle_is_rejected():
-    cyclic = {"nodes": [
-        {"id": "A", "depends_on": ["B"], "effort": 1, "priority": "P0", "agent": "pm"},
-        {"id": "B", "depends_on": ["A"], "effort": 1, "priority": "P0", "agent": "qa"},
-    ], "agents": [{"id": "pm"}, {"id": "qa"}]}
-    with pytest.raises(ValueError):
-        assign.assign(cyclic)
+    def test_unknown_plan_is_404(self):
+        assert app.test_client().get("/api/plan/" + "0" * 32 + "/orchestration").status_code == 404
