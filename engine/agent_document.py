@@ -4,7 +4,7 @@
 - 项目与编排概览；
 - 执行阶段；
 - 按 Agent 分组的任务清单（依赖、计划时间、验收标准、下游交接）；
-- 关键路径、并行组、风险提示。
+- 实际关键链、并行组、风险提示。
 
 文档保存在 ``plan["agent_document"]``，前端可编辑后通过 API 保存。
 """
@@ -19,11 +19,17 @@ def _line(value: object) -> str:
 
 
 def _task_window(node: dict) -> str:
-    start = node.get("earliest_start")
-    finish = node.get("earliest_finish")
+    start = node.get("scheduled_start")
+    finish = node.get("scheduled_finish")
+    if start is None or finish is None:
+        start = node.get("earliest_start")
+        finish = node.get("earliest_finish")
+        prefix = "CPM 估算"
+    else:
+        prefix = "HEFT"
     if start is None or finish is None:
         return "未排期"
-    return f"第 {start}–{finish} 天"
+    return f"{prefix} 第 {start}–{finish} 天"
 
 
 def _agent_tasks(plan: dict, agent_id: str) -> list[dict]:
@@ -71,7 +77,9 @@ def generate_agent_document(plan: dict) -> dict:
         f"- 参与 Agent：{stats.get('agents', len(agents))}",
         f"- 执行阶段：{stats.get('stages', len(stages))}",
         f"- 总工作量：{stats.get('total_effort', 0)} 人天",
-        f"- 关键路径：{' → '.join(critical_path) if critical_path else '无'}",
+        f"- HEFT 工期：{stats.get('schedule_makespan') or stats.get('critical_days', 0)} 天",
+        f"- CPM 估算工期：{stats.get('cpm_makespan') or stats.get('critical_days', 0)} 天",
+        f"- 关键链：{' → '.join(critical_path) if critical_path else '无'}",
         "",
         "### 执行阶段",
         "",
@@ -125,11 +133,13 @@ def generate_agent_document(plan: dict) -> dict:
                     f"- 优先级：{node.get('priority', 'P1')}",
                     f"- 工作量：{node.get('effort', 0)} 人天",
                     f"- 计划时间：{_task_window(node)}",
+                    f"- 指派依据：{node.get('assignment_source') or '未记录'} · 评分 {node.get('assignment_score') if node.get('assignment_score') is not None else '—'}",
+                    f"- 等待原因：{node.get('wait_reason') or '无'}",
                     f"- 前置依赖：{'、'.join(node.get('depends_on') or []) or '无'}",
                     f"- 下游交接：{_handoff_text(plan, node)}",
                     f"- 任务说明：{node.get('description', '无')}",
                     f"- 验收标准：{node.get('acceptance', '无')}",
-                    f"- 是否关键路径：{'是' if node.get('critical') else '否'}",
+                    f"- 是否关键链：{'是' if node.get('critical') else '否'}",
                     "",
                 ]
             )

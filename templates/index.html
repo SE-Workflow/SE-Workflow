@@ -82,7 +82,7 @@
     <article class="step-card">
       <span class="step-index">03 · Agent 编排</span>
       <h2>HEFT 计算连线、指派与排期</h2>
-      <p>阶段二由外部 agent-orchestrator 接管：LLM 只给依赖/Agent 提示，HEFT 确定性计算阶段、关键路径与执行甘特；结果直接呈现在流程图上，并生成可编辑的 Agent 文档。</p>
+      <p>阶段二由外部 agent-orchestrator 接管：LLM 只给依赖/Agent 提示，HEFT 在真实 Agent 容量与多维资源约束下计算排期、关键链与资源等待；结果回填到流程图，并在「Agent 排期」Tab 展示完整甘特图。</p>
     </article>
   </section>
 
@@ -95,7 +95,7 @@
     <div class="feature">
       <span class="feature-icon">🔀</span>
       <h3>图即结果，实时同步</h3>
-      <p>vis-network 渲染分层 DAG；编辑后立即重算层级、关键路径与统计，并同步回写底层 JSON。</p>
+      <p>vis-network 渲染分层 DAG；编辑后立即重算层级、CPM 与 HEFT 排期，并同步回写底层 JSON。</p>
     </div>
     <div class="feature">
       <span class="feature-icon">🔐</span>

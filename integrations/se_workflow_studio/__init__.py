@@ -194,6 +194,15 @@ def _demo_available() -> bool:
     return all((DEMO_DIR / f"TaskPlan.{fmt}").is_file() for fmt in ("json", "md"))
 
 
+def load_demo_plan() -> dict:
+    """读取课程管理演示 TaskPlan（fixtures 本地文件，不依赖 backend 服务）。"""
+    path = DEMO_DIR / "TaskPlan.json"
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise TaskServiceError("演示任务计划文件无法读取。", 500) from exc
+
+
 def panel_context(*, selected=None, request_id=None, error=""):
     specs = spec_options()
     if selected is None:

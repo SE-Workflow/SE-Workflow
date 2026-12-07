@@ -82,12 +82,16 @@ class LegacyOutputTest(unittest.TestCase):
             {"id": "T02", "name": "b", "agent": "backend", "effort": 3},
         ])
         legacy = to_legacy_orchestration(plan)
-        self.assertEqual(
-            set(legacy.keys()),
-            {"summary", "edges", "stages", "assignments", "parallel_groups", "warnings"},
+        # 核心契约保持超集：旧字段仍在，新增排期/关键链字段供引擎回填使用
+        self.assertTrue(
+            {"summary", "edges", "stages", "assignments", "parallel_groups", "warnings"}
+            <= set(legacy.keys())
         )
         self.assertEqual(set(legacy["assignments"].keys()), {"T01", "T02"})
         self.assertEqual(legacy["assignments"]["T01"]["agent"], "backend")
+        self.assertIn("nodes", legacy)
+        self.assertIn("critical_path", legacy)
+        self.assertIn("metrics", legacy)
 
     def test_edge_matches_native_contract(self):
         plan = self._build([

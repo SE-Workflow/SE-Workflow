@@ -38,7 +38,8 @@ class RenderTest(unittest.TestCase):
     def test_contains_all_views(self):
         html = render_plan_html(self.plan, self.tasks, self.agents)
         self.assertTrue(html.startswith("<!DOCTYPE html>"))
-        for marker in ("dagSvg", "编排流程图", "执行甘特图", "阶段波次", "质量指标"):
+        for marker in ("dagSvg", "编排流程图", "执行甘特图", "阶段波次", "质量指标",
+                       "必要依赖", "essential-only", "显示未分配角色"):
             self.assertIn(marker, html)
 
     def test_data_injected(self):

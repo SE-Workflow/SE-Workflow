@@ -1786,3 +1786,52 @@ button.dep-chip:hover { border-color: #a5b4fc; background: #eef2ff; }
   .wbs-cards { grid-template-columns: 1fr; }
   .decompose-toolbar .input { width: 100%; min-width: 0; }
 }
+
+/* ===== 模块承接链路横幅（模块2 任务分解 → 模块3 Agent 编排）===== */
+.handoff-banner {
+  margin: 18px 0 6px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, var(--primary-soft), var(--surface));
+  box-shadow: var(--shadow-sm);
+}
+.handoff-banner.is-degraded { background: var(--warn-soft); border-color: #f3e0bd; }
+.handoff-head { display: flex; gap: 12px; align-items: flex-start; }
+.handoff-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; flex: 0 0 auto;
+  border-radius: 10px; background: var(--primary); color: #fff; font-size: 17px;
+}
+.handoff-head h2 { font-size: 16px; font-weight: 700; margin: 2px 0 4px; }
+.handoff-sub { font-size: 13px; color: var(--muted); margin: 0; }
+.handoff-flow { display: flex; align-items: stretch; gap: 12px; margin: 16px 0 10px; }
+.handoff-step {
+  flex: 1; display: flex; flex-direction: column; gap: 5px;
+  padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface);
+}
+.handoff-step.is-active { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.hs-tag {
+  align-self: flex-start; font-size: 11px; font-weight: 700; letter-spacing: .04em;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--surface-soft); color: var(--muted); border: 1px solid var(--line);
+}
+.handoff-step.is-active .hs-tag { background: var(--primary); color: #fff; border-color: var(--primary); }
+.handoff-step b { font-size: 14px; }
+.hs-meta { font-size: 12.5px; color: var(--muted); }
+.handoff-arrow { align-self: center; font-size: 22px; color: var(--primary); font-weight: 700; }
+.handoff-note { font-size: 12.5px; color: var(--ink-soft); margin: 6px 0 0; }
+.inline-link { color: var(--primary); font-weight: 650; text-decoration: none; border-bottom: 1px dashed currentColor; }
+.inline-link:hover { border-bottom-style: solid; }
+.schedule-shell { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; }
+.schedule-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 18px 20px 14px; border-bottom: 1px solid var(--line); }
+.schedule-head h2 { margin: 2px 0 4px; font-size: 18px; }
+.schedule-head .eyebrow { margin: 0; }
+.schedule-frame { display: block; width: 100%; height: min(78vh, 980px); min-height: 620px; border: 0; background: #f1f5f9; }
+@media (max-width: 760px) {
+  .handoff-flow { flex-direction: column; }
+  .handoff-arrow { transform: rotate(90deg); }
+  .schedule-head { flex-direction: column; }
+}

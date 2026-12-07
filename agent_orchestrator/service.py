@@ -33,7 +33,7 @@ from .ports import LLMPort, OrchestrationConfig
 from .ranks import schedule_analysis
 from .reconciliation import reconcile
 from .scheduler import Scheduler
-from .stages import build_parallel_groups, build_stages
+from .stages import annotate_stages, build_parallel_groups, build_stages
 
 LOGGER = logging.getLogger(__name__)
 
@@ -120,6 +120,7 @@ class OrchestrationService:
             dag, task_map,
             name_prefix=self.config.stage_name_prefix,
         )
+        annotate_stages(stages, scheduling.assignments)
         parallel_groups = self._merge_parallel_groups(
             build_parallel_groups(stages),
             reconciled.parallel_groups,
@@ -137,16 +138,70 @@ class OrchestrationService:
         )
 
         # ---- 8. 完整 CPM 进度分析（ES/EF/LS/LF/TF/FF）
+        # CPM 是“无资源、无交接、无效率差异”的理想基准；实际排期以 HEFT 为准。
+        # 两者并列展示，避免把 15 天 CPM 缓冲误读成“这个任务还能拖 15 天”。
+        network = self.config.effective_network()
         cpm_analysis = schedule_analysis(dag, task_map)
-        float_analysis = {
-            task_id: {
+        assignments_by_id = scheduling.scheduled
+        makespan = max(
+            (item.finish for item in scheduling.assignments), default=0.0
+        )
+        float_analysis: dict[str, dict] = {}
+        for task_id, item in cpm_analysis.items():
+            assignment = assignments_by_id[task_id]
+            successors = [
+                assignments_by_id[succ]
+                for succ in dag.successors(task_id)
+                if succ in assignments_by_id
+            ]
+            if successors:
+                schedule_free_float = min(
+                    succ.start - network.latency(
+                        assignment.agent_id, succ.agent_id
+                    ) - assignment.finish
+                    for succ in successors
+                )
+            else:
+                schedule_free_float = makespan - assignment.finish
+            deadline = task_map[task_id].deadline
+            deadline_slack = (
+                None if deadline is None else deadline - assignment.finish
+            )
+            if deadline is not None and assignment.finish > deadline + 1e-9:
+                status = "late"
+            elif assignment.wait_kind in {"capacity", "resource"}:
+                status = "resource_wait"
+            elif assignment.wait_kind == "availability":
+                status = "availability_wait"
+            elif assignment.wait_kind == "release":
+                status = "release_wait"
+            elif assignment.wait_kind == "dependency":
+                status = "dependency_wait"
+            else:
+                status = "on_schedule"
+            float_analysis[task_id] = {
                 "es": item.es, "ef": item.ef,
                 "ls": item.ls, "lf": item.lf,
                 "tf": item.tf, "ff": item.ff,
                 "is_critical": item.is_critical,
+                # 实际 HEFT 排期与偏差
+                "actual_start": round(assignment.start, 2),
+                "actual_finish": round(assignment.finish, 2),
+                "actual_duration": round(assignment.duration, 2),
+                "start_delta": round(assignment.start - item.es, 2),
+                "finish_delta": round(assignment.finish - item.ef, 2),
+                "schedule_free_float": round(schedule_free_float, 2),
+                "deadline": deadline,
+                "deadline_slack": (
+                    None if deadline_slack is None
+                    else round(deadline_slack, 2)
+                ),
+                "is_late": status == "late",
+                "status": status,
+                "wait_kind": assignment.wait_kind,
+                "wait_reason": assignment.wait_reason,
+                "schedule_critical": task_id in scheduling.critical_path,
             }
-            for task_id, item in cpm_analysis.items()
-        }
 
         duration_ms = int((time.perf_counter() - started) * 1000)
         return OrchestrationPlan(
@@ -162,6 +217,7 @@ class OrchestrationService:
             },
             metrics=metrics,
             critical_path=scheduling.critical_path,
+            critical_links=list(scheduling.critical_links),
             warnings=list(dict.fromkeys(warnings)),
             float_analysis=float_analysis,
             meta={
@@ -170,6 +226,10 @@ class OrchestrationService:
                 "duration_ms": duration_ms,
                 "llm_attempts": hints.attempts if hints else 0,
                 "schema_version": "orchestrator/1.0",
+                "config": self.config.to_dict(),
+                "agent_profiles": [agent.to_dict() for agent in agents],
+                "critical_path_basis": "resource_constrained_schedule",
+                "float_basis": "CPM_without_resources",
             },
         )
 

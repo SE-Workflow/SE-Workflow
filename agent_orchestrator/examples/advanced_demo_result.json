@@ -1,0 +1,233 @@
+{
+  "metrics": {
+    "makespan": 41.92,
+    "critical_path_length": 39.0,
+    "total_effort": 62.0,
+    "agent_stats": {
+      "pm": {
+        "tasks": 2,
+        "effort": 7.0,
+        "busy_time": 7.0,
+        "utilization": 0.167
+      },
+      "ux": {
+        "tasks": 1,
+        "effort": 4.0,
+        "busy_time": 4.0,
+        "utilization": 0.095
+      },
+      "architect": {
+        "tasks": 1,
+        "effort": 5.0,
+        "busy_time": 4.17,
+        "utilization": 0.099
+      },
+      "backend": {
+        "tasks": 2,
+        "effort": 14.0,
+        "busy_time": 14.0,
+        "utilization": 0.334
+      },
+      "frontend": {
+        "tasks": 2,
+        "effort": 11.0,
+        "busy_time": 11.0,
+        "utilization": 0.262
+      },
+      "data": {
+        "tasks": 4,
+        "effort": 18.0,
+        "busy_time": 16.25,
+        "utilization": 0.388
+      },
+      "devops": {
+        "tasks": 1,
+        "effort": 3.0,
+        "busy_time": 3.0,
+        "utilization": 0.072
+      }
+    },
+    "utilization": {
+      "mean": 0.202,
+      "min": 0.072,
+      "max": 0.388,
+      "spread": 0.316
+    },
+    "load_balance": {
+      "cv": 0.5779,
+      "gini": 0.3204
+    },
+    "parallelism": {
+      "avg_parallelism": 1.48,
+      "parallel_ratio": 0.615,
+      "parallel_tasks": 8,
+      "critical_tasks": 8
+    },
+    "deadlines": {
+      "total": 2,
+      "late": 1,
+      "details": [
+        {
+          "task_id": "T01",
+          "deadline": 6.0,
+          "finish": 3.0,
+          "on_time": true
+        },
+        {
+          "task_id": "T10",
+          "deadline": 18.0,
+          "finish": 19.42,
+          "on_time": false
+        }
+      ]
+    },
+    "cost": {
+      "total": 60.7,
+      "by_agent": {
+        "pm": 8.4,
+        "architect": 6.25,
+        "data": 15.74,
+        "backend": 14.0,
+        "ux": 4.0,
+        "frontend": 9.9,
+        "devops": 2.4
+      }
+    },
+    "health_score": 0.281
+  },
+  "assignments": [
+    {
+      "task_id": "T01",
+      "agent_id": "pm",
+      "start": 0.0,
+      "finish": 3.0
+    },
+    {
+      "task_id": "T03",
+      "agent_id": "architect",
+      "start": 3.5,
+      "finish": 7.666666666666667
+    },
+    {
+      "task_id": "T04",
+      "agent_id": "data",
+      "start": 8.166666666666668,
+      "finish": 11.916666666666668
+    },
+    {
+      "task_id": "T05",
+      "agent_id": "backend",
+      "start": 12.416666666666668,
+      "finish": 18.416666666666668
+    },
+    {
+      "task_id": "T06",
+      "agent_id": "backend",
+      "start": 18.416666666666668,
+      "finish": 26.416666666666668
+    },
+    {
+      "task_id": "T02",
+      "agent_id": "ux",
+      "start": 3.5,
+      "finish": 7.5
+    },
+    {
+      "task_id": "T08",
+      "agent_id": "frontend",
+      "start": 8.166666666666668,
+      "finish": 12.166666666666668
+    },
+    {
+      "task_id": "T09",
+      "agent_id": "frontend",
+      "start": 26.916666666666668,
+      "finish": 33.91666666666667
+    },
+    {
+      "task_id": "T10",
+      "agent_id": "data",
+      "start": 11.916666666666668,
+      "finish": 19.416666666666668
+    },
+    {
+      "task_id": "T10b",
+      "agent_id": "data",
+      "start": 19.416666666666668,
+      "finish": 24.416666666666668
+    },
+    {
+      "task_id": "T11",
+      "agent_id": "pm",
+      "start": 34.41666666666667,
+      "finish": 38.41666666666667
+    },
+    {
+      "task_id": "T07",
+      "agent_id": "data",
+      "start": 11.916666666666668,
+      "finish": 18.166666666666668
+    },
+    {
+      "task_id": "T12",
+      "agent_id": "devops",
+      "start": 38.91666666666667,
+      "finish": 41.91666666666667
+    }
+  ],
+  "monte_carlo": {
+    "iterations": 2000,
+    "mean": 40.29,
+    "std": 2.19,
+    "percentiles": {
+      "P50": 40.23,
+      "P80": 42.11,
+      "P90": 43.19,
+      "P95": 43.91
+    },
+    "on_time_probability": 0.0,
+    "deadline": 30.0,
+    "histogram": {
+      "bins": 12,
+      "min": 33.71,
+      "max": 48.02,
+      "counts": [
+        12,
+        36,
+        119,
+        256,
+        380,
+        416,
+        364,
+        222,
+        128,
+        52,
+        11,
+        4
+      ]
+    }
+  },
+  "pareto": [
+    {
+      "label": "工期优先",
+      "makespan": 40.67,
+      "cost": 62.95,
+      "is_pareto": true
+    },
+    {
+      "label": "均衡",
+      "makespan": 40.67,
+      "cost": 62.95,
+      "is_pareto": true
+    },
+    {
+      "label": "成本优先",
+      "makespan": 44.92,
+      "cost": 58.95,
+      "is_pareto": true
+    }
+  ],
+  "warnings": [
+    "任务 T10 最早完成 19.4 晚于截止期 18.0，存在逾期风险。"
+  ]
+}

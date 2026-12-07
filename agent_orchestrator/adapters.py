@@ -115,7 +115,18 @@ def to_legacy_orchestration(plan: OrchestrationPlan) -> dict:
     for task_id, assignment in assignment_map.items():
         assignments[task_id] = {
             "agent": assignment.agent_id,
-            "role": f"主责承接，调度区间 {assignment.start:.1f}-{assignment.finish:.1f}",
+            "role": "主责承接",
+            # 以下字段让宿主结果页/甘特图无需重跑 HEFT 就能展示真实排期
+            "start": round(assignment.start, 2),
+            "finish": round(assignment.finish, 2),
+            "duration": round(assignment.duration, 2),
+            "score": round(assignment.score.total_score, 4),
+            "source": assignment.source,
+            "overridden": assignment.overridden,
+            "override_reason": assignment.override_reason,
+            "data_ready": round(assignment.data_ready, 2),
+            "wait_reason": assignment.wait_reason,
+            "wait_kind": assignment.wait_kind,
         }
 
     return {
@@ -136,10 +147,35 @@ def to_legacy_orchestration(plan: OrchestrationPlan) -> dict:
                 "name": stage.name,
                 "parallel": stage.parallel,
                 "nodes": list(stage.node_ids),
+                "start": round(stage.start, 2),
+                "finish": round(stage.finish, 2),
+                "peak": stage.peak,
+                "waiting": stage.waiting,
             }
             for stage in plan.stages
         ],
         "assignments": assignments,
+        # 兼容旧桥接层的 nodes 合并分支：没有它，legacy.get("nodes") 永远是死代码
+        "nodes": [
+            {
+                "id": assignment.task_id,
+                "agent": assignment.agent_id,
+                "role": "主责承接",
+                "scheduled_start": round(assignment.start, 2),
+                "scheduled_finish": round(assignment.finish, 2),
+                "assignment_source": assignment.source,
+                "assignment_score": round(assignment.score.total_score, 4),
+                "assignment_overridden": assignment.overridden,
+                "assignment_reason": assignment.override_reason,
+                "wait_reason": assignment.wait_reason,
+                "wait_kind": assignment.wait_kind,
+                "data_ready": round(assignment.data_ready, 2),
+            }
+            for assignment in plan.assignments
+        ],
+        "critical_path": list(plan.critical_path),
+        "critical_links": list(plan.critical_links),
+        "metrics": dict(plan.metrics or {}),
         # normalize 约定并行组字段为 node_ids
         "parallel_groups": [
             {"name": group.name, "node_ids": list(group.node_ids)}

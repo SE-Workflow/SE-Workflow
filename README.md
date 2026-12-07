@@ -14,7 +14,7 @@
 
 公共模板与主题：`templates/base.html`、`static/css/style.css`、`static/css/workspace.css`。工作台：`templates/workspace.html`、`static/js/workspace.js`。需求页面：`templates/requirements.html`、`templates/requirements_panel.html`、`static/js/requirements.js`。连接层：`platform_a.py`；原需求模块代码不做 UI 改动。
 
-验证：`python -m unittest discover -s tests`（258 个，含外部包 191 个）。新增 M6 质量门禁后，完整命令见「测试与质量」；测试使用 Mock 和本地假服务，不消耗真实 API 额度。
+验证：`python -m unittest discover -s tests`（264 个，含外部包 196 个）。新增 M6 质量门禁后，完整命令见「测试与质量」；测试使用 Mock 和本地假服务，不消耗真实 API 额度。
 
 ## 从 GitHub 下载后怎么跑
 
@@ -61,7 +61,7 @@ python app.py
 
 - 已纳入 M6 测试模块：`06testing_project/tests/`（409 个 pytest 用例）。
 - 已纳入 M2/M3/M4 参考实现：`02taskdoc_project/`、`03assignment_project/`、`04execution_project/`，供 M6 契约测试使用，后续可替换为真实实现。
-- 三套门禁合计 **730** 个用例：平台与 V5 **258** + M1 需求分析 **63** + M6 **409**。
+- 三套门禁合计 **736** 个用例：平台与 V5 **264** + M1 需求分析 **63** + M6 **409**。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python 06testing_project/run_all.py`。
 - 完整操作步骤见 [操作流程.md](操作流程.md)；测试页面：`http://127.0.0.1:5000/testing`。
@@ -565,7 +565,7 @@ se-workflow/
 │   ├── js/settings.js         #   测试连接
 │   └── vendor/vis-network.min.js
 │
-├── tests/                     # 项目测试 + tests/orchestrator_suite/（外部 191 个测试）
+├── tests/                     # 项目测试 + tests/orchestrator_suite/（外部 196 个测试）
 └── data/                      # 运行数据（git 忽略）
     └── plans/<plan_id>.json   # 生成 / 保存的方案
 ```
@@ -585,7 +585,7 @@ se-workflow/
 | Agent 编排 | `agent_orchestrator/` + `engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
 | 任务执行 | `engine/execution_runtime.py` + `engine/task_executor.py` | DAG 顺序执行、节点状态、真实/模拟执行器、自调整与人工干预 |
-| 测试与质量 | `06testing_project/` + `run_tests.bat` | 730 个用例的平台/M1/M6 质量门禁 |
+| 测试与质量 | `06testing_project/` + `run_tests.bat` | 736 个用例的平台/M1/M6 质量门禁 |
 | 兼容兜底 | `engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
 | 计划组装 | `engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
@@ -769,7 +769,7 @@ se-workflow/
 python -m unittest discover -s tests -v
 ```
 
-测试覆盖 258 个用例（其中外部 `agent-orchestrator` 包 191 个），另有 4 个序图后端测试：
+测试覆盖 264 个用例（其中外部 `agent-orchestrator` 包 196 个），另有 4 个序图后端测试：
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；

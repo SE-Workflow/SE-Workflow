@@ -60,6 +60,7 @@ from engine.agent_document import generate_agent_document
 from engine.execution_runtime import EXECUTION_MANAGER, ExecutionError, configure_execution_manager
 from engine.orchestrator_bridge import (
     ExternalOrchestrationError,
+    ensure_schedule_snapshot,
     external_snapshot,
     orchestrate_from_plan,
     render_report,
@@ -86,6 +87,7 @@ from integrations.se_workflow_studio import (
     call as task_decomposition_call,
     ensure_backend as ensure_task_decomposition_backend,
     install as install_task_decomposition,
+    load_demo_plan,
     panel_context_for_plan,
 )
 
@@ -126,9 +128,38 @@ def _remember(plan: dict, plan_id: str | None = None) -> str:
 @app.get("/tools/taskplan/<task_plan_id>/import")
 def taskplan_import(task_plan_id: str):
     """把序图 TaskPlan 转为 Studio plan，进入工作流程图/编排。"""
-    if task_plan_id == TASK_DECOMPOSITION_DEMO_ID:
-        return redirect(url_for("index", task_plan=task_plan_id, _anchor="task-decomposition"))
-    if not re.fullmatch(r"[0-9a-f]{32}", task_plan_id):
+    is_demo = task_plan_id == TASK_DECOMPOSITION_DEMO_ID
+    if is_demo:
+        # 课程演示：直接读本地 fixtures，不依赖 backend 服务，随后同样进入 HEFT 编排。
+        try:
+            task_plan = load_demo_plan()
+        except TaskServiceError as exc:
+            return (
+                render_template(
+                    "message.html",
+                    title="无法读取任务计划",
+                    message=str(exc),
+                    settings=load_settings().public(),
+                ),
+                exc.status,
+            )
+    elif re.fullmatch(r"[0-9a-f]{32}", task_plan_id):
+        try:
+            ensure_task_decomposition_backend()
+            task_plan = task_decomposition_call(
+                TASK_DECOMPOSITION_PLANS_API + f"/{task_plan_id}"
+            )
+        except TaskServiceError as exc:
+            return (
+                render_template(
+                    "message.html",
+                    title="无法读取任务计划",
+                    message=str(exc),
+                    settings=load_settings().public(),
+                ),
+                exc.status,
+            )
+    else:
         return (
             render_template(
                 "message.html",
@@ -137,21 +168,6 @@ def taskplan_import(task_plan_id: str):
                 settings=load_settings().public(),
             ),
             404,
-        )
-    try:
-        ensure_task_decomposition_backend()
-        task_plan = task_decomposition_call(
-            TASK_DECOMPOSITION_PLANS_API + f"/{task_plan_id}"
-        )
-    except TaskServiceError as exc:
-        return (
-            render_template(
-                "message.html",
-                title="无法读取任务计划",
-                message=str(exc),
-                settings=load_settings().public(),
-            ),
-            exc.status,
         )
     try:
         plan = plan_from_taskplan(task_plan)
@@ -241,7 +257,15 @@ def result(plan_id: str):
             404,
         )
     settings = load_settings()
-    if not plan.get("agent_document"):
+    snapshot = plan.get("orchestration")
+    needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
+    plan = ensure_schedule_snapshot(plan)
+    if needs_snapshot and plan.get("orchestration"):
+        store.save(plan_id, plan)
+    document = plan.get("agent_document")
+    if not isinstance(document, dict) or (
+        document.get("stale") and not document.get("edited")
+    ):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
     return render_template(
@@ -261,7 +285,7 @@ def result(plan_id: str):
 
 @app.get("/result/<plan_id>/orchestration-report")
 def orchestration_report(plan_id: str):
-    """外部 Agent 编排引擎生成的完整可视化报告（供结果页 iframe 使用）。"""
+    """完整 HEFT 可视化报告：可独立打开，也嵌入结果页「Agent 排期」Tab。"""
     plan = store.get(plan_id)
     if plan is None:
         return Response(
@@ -270,6 +294,11 @@ def orchestration_report(plan_id: str):
             mimetype="text/html; charset=utf-8",
         )
     try:
+        snapshot = plan.get("orchestration")
+        needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
+        plan = ensure_schedule_snapshot(plan)
+        if needs_snapshot and plan.get("orchestration"):
+            store.save(plan_id, plan)
         result = orchestrate_from_plan(plan)
         html = render_report(result)
     except ExternalOrchestrationError as exc:
@@ -302,6 +331,11 @@ def api_plan_orchestration(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
+    snapshot = plan.get("orchestration")
+    needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
+    plan = ensure_schedule_snapshot(plan)
+    if needs_snapshot and plan.get("orchestration"):
+        store.save(plan_id, plan)
     try:
         result = orchestrate_from_plan(plan)
     except ExternalOrchestrationError as exc:
@@ -362,7 +396,15 @@ def api_get_plan(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
-    if not plan.get("agent_document"):
+    snapshot = plan.get("orchestration")
+    needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
+    plan = ensure_schedule_snapshot(plan)
+    if needs_snapshot and plan.get("orchestration"):
+        store.save(plan_id, plan)
+    document = plan.get("agent_document")
+    if not isinstance(document, dict) or (
+        document.get("stale") and not document.get("edited")
+    ):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
     return jsonify({"plan_id": plan_id, "plan": plan})

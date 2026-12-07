@@ -81,8 +81,10 @@ class OrchestrationConfig:
     fail_open: bool = True
     # 截止期处理：True 为硬约束（优先排除超期候选），False 为软约束（选最优并告警）
     enforce_deadline: bool = False
-    # 是否对依赖边做传递规约（让图更清爽，不改变可达性）
-    reduce_edges: bool = True
+    # 是否对依赖边做传递规约（让图更清爽，不改变可达性）。
+    # 默认关闭：任务分解/LLM 给出的显式依赖是审计依据，真实路径也都传 False；
+    # 旧默认 True 与所有实际调用不一致，会让“同一个计划两种边集”。
+    reduce_edges: bool = False
     # 阶段命名模板（可被宿主覆盖）
     stage_name_prefix: str = "阶段"
 
@@ -103,6 +105,7 @@ class OrchestrationConfig:
             "fail_open": self.fail_open,
             "enforce_deadline": self.enforce_deadline,
             "reduce_edges": self.reduce_edges,
+            "stage_name_prefix": self.stage_name_prefix,
         }
 
 

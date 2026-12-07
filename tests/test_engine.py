@@ -709,6 +709,24 @@ class OrchestratorBridgeTests(unittest.TestCase):
         self.assertIn("metrics", snapshot)
         self.assertIn("plan", snapshot)
 
+    def test_critical_edges_follow_actual_chain_not_zero_gap(self) -> None:
+        """交接延迟会让相邻关键任务 finish != start，边仍必须算关键链。"""
+        result = orchestrate_from_plan(self.plan)
+        linked = {
+            (str(link["from"]), str(link["to"]))
+            for link in result.plan.critical_links
+        }
+        critical_edges = {
+            (str(edge["from"]), str(edge["to"]))
+            for edge in self.plan["edges"] if edge.get("critical")
+        }
+        self.assertTrue(critical_edges)
+        self.assertTrue(critical_edges <= linked)
+        self.assertEqual(
+            self.plan["stats"]["avg_parallelism"],
+            result.metrics["parallelism"]["avg_concurrency"],
+        )
+
 
 # ======================================================================
 # 密钥安全

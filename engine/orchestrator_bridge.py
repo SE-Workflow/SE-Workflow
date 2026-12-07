@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_orchestrator import (
+    AgentProfile,
     LLMClientAdapter,
     OrchestrationConfig,
     OrchestrationMode,
@@ -30,7 +31,7 @@ from agent_orchestrator import (
     to_legacy_orchestration,
 )
 
-from config import AGENTS, Settings
+from config import AGENTS, MAX_EFFORT, MIN_EFFORT, Settings
 from .llm_client import LLMClient
 
 LOGGER = logging.getLogger(__name__)
@@ -72,18 +73,40 @@ class ExternalOrchestrationResult:
 # ----------------------------------------------------------------------
 # 当前项目 → 外部引擎
 # ----------------------------------------------------------------------
+# 主项目 Agent 目录默认资源画像：至少声明 CPU，避免 resource_capacity 为空
+# 导致多维资源约束在主流程中永远不生效。宿主可在 config/agents.py 覆盖。
+DEFAULT_AGENT_CAPACITY = 4
+DEFAULT_AGENT_RESOURCE_CAPACITY = {"cpu": 4.0}
+
+
 def agent_catalog() -> dict[str, dict]:
-    """把主项目 AGENTS 配置转成外部引擎可识别的目录。"""
-    return {
-        agent_id: {
+    """把主项目 AGENTS 配置转成外部引擎可识别的目录。
+
+    不能只转 id/name/role/color/icon：容量、效率、技能、多维资源、成本权重、
+    可用时间都是 Filter/Score 的输入，丢掉它们会让 HEFT 退化成“只按建议分”。
+    """
+    catalog: dict[str, dict] = {}
+    for agent_id, meta in AGENTS.items():
+        item = {
             "id": agent_id,
             "name": meta.get("name", agent_id),
             "role": meta.get("role", ""),
             "color": meta.get("color", "#64748b"),
             "icon": meta.get("icon", "•"),
+            "capacity": int(meta.get("capacity", DEFAULT_AGENT_CAPACITY) or DEFAULT_AGENT_CAPACITY),
+            "efficiency": float(meta.get("efficiency", 1.0) or 1.0),
+            "cost_weight": float(meta.get("cost_weight", 1.0) or 1.0),
+            "available_from": float(meta.get("available_from", 0.0) or 0.0),
+            "resource_capacity": dict(
+                meta.get("resource_capacity") or DEFAULT_AGENT_RESOURCE_CAPACITY
+            ),
         }
-        for agent_id, meta in AGENTS.items()
-    }
+        if meta.get("skills"):
+            item["skills"] = list(meta["skills"])
+        if meta.get("skill_aliases"):
+            item["skill_aliases"] = list(meta["skill_aliases"])
+        catalog[agent_id] = item
+    return catalog
 
 
 def _dependency_map(edges: list[dict] | None) -> dict[str, list[str]]:
@@ -100,12 +123,20 @@ def _dependency_map(edges: list[dict] | None) -> dict[str, list[str]]:
     return result
 
 
+def _as_dict(value: Any) -> dict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def task_payload_from_tasks(
     tasks: list[dict],
     *,
     edges: list[dict] | None = None,
 ) -> list[dict]:
-    """把当前任务列表转成外部 ``tasks_from_decomposition`` 的输入。"""
+    """把当前任务列表转成外部 ``tasks_from_decomposition`` 的输入。
+
+    不能只转 id/name/effort/agent：资源、截止期、到达时间、技能、PERT、
+    成本与 WBS 追溯字段都是模块3 的调度/审计输入，必须在接缝处保真。
+    """
     dependencies = _dependency_map(edges)
     payload: list[dict] = []
     for task in tasks or []:
@@ -116,19 +147,36 @@ def task_payload_from_tasks(
         for parent in dependencies.get(task_id, []):
             if parent not in depends_on:
                 depends_on.append(parent)
-        payload.append(
-            {
-                "id": task_id,
-                "name": str(task.get("name") or task_id),
-                "description": str(task.get("description") or ""),
-                "module": str(task.get("module") or "通用"),
-                "priority": str(task.get("priority") or "P1"),
-                "effort": float(task.get("effort") or 1.0),
-                "suggested_agent": str(task.get("agent") or task.get("suggested_agent") or ""),
-                "acceptance": str(task.get("acceptance") or ""),
-                "depends_on": depends_on,
-            }
-        )
+        item = {
+            "id": task_id,
+            "name": str(task.get("name") or task_id),
+            "description": str(task.get("description") or ""),
+            "module": str(task.get("module") or "通用"),
+            "priority": str(task.get("priority") or "P1"),
+            # 编排前就统一到产品允许的工作量边界：
+            # 之前是 HEFT 用 16.5 排完、schema 再静默改成 15，报告与甘特对不上。
+            "effort": min(
+                MAX_EFFORT,
+                max(MIN_EFFORT, float(task.get("effort") or 1.0)),
+            ),
+            "effort_original": float(task.get("effort") or 1.0),
+            "suggested_agent": str(
+                task.get("agent") or task.get("suggested_agent") or ""
+            ),
+            "acceptance": str(task.get("acceptance") or ""),
+            "depends_on": depends_on,
+            "required_skills": list(task.get("required_skills") or []),
+            "resources": _as_dict(task.get("resources")),
+            "release_time": float(task.get("release_time") or 0.0),
+            "deadline": task.get("deadline"),
+            "optimistic": task.get("optimistic"),
+            "pessimistic": task.get("pessimistic"),
+            "cost": task.get("cost"),
+            "wbs_code": str(task.get("wbs_code") or ""),
+            "module_id": str(task.get("module_id") or ""),
+            "work_package_id": str(task.get("work_package_id") or ""),
+        }
+        payload.append(item)
     return payload
 
 
@@ -208,6 +256,25 @@ def orchestrate(
     legacy = to_legacy_orchestration(plan)
     _enrich_assignments(legacy)
     warnings = list(plan.warnings or [])
+    # 把工作量钳制从“静默”变成“显式告警”：HEFT 用的就是钳制后的值，
+    # 这样报告、甘特图与落库 plan 的工期一致。
+    clamped = [
+        item for item in payload
+        if abs(float(item.get("effort_original", item["effort"])) - item["effort"]) > 1e-9
+    ]
+    if clamped:
+        detail = "、".join(
+            f"{item['id']} {item['effort_original']:g}→{item['effort']:g}"
+            for item in clamped[:8]
+        )
+        suffix = f" 等 {len(clamped)} 个" if len(clamped) > 8 else ""
+        message = (
+            f"有 {len(clamped)} 个任务工作量超出 {MIN_EFFORT:g}–{MAX_EFFORT:g} 人天，"
+            f"已在编排前统一到边界（{detail}{suffix}），工期按调整后的值计算。"
+        )
+        if message not in warnings:
+            warnings.insert(0, message)
+            plan.warnings.insert(0, message)
     return ExternalOrchestrationResult(
         plan=plan,
         legacy=legacy,
@@ -218,22 +285,201 @@ def orchestrate(
     )
 
 
+def _peak_concurrency(intervals: list[tuple[float, float]]) -> int:
+    events: list[tuple[float, int]] = []
+    for start, finish in intervals:
+        if finish <= start:
+            continue
+        events.append((start, 1))
+        events.append((finish, -1))
+    events.sort(key=lambda item: (item[0], item[1]))
+    peak = current = 0
+    for _, delta in events:
+        current += delta
+        peak = max(peak, current)
+    return peak
+
+
+def apply_schedule_to_plan(plan: dict, result: ExternalOrchestrationResult) -> dict:
+    """把一次 HEFT 结果回填到统一 plan，避免结果页/甘特图再各算一套。"""
+    assignments = result.plan.assignment_map()
+    cp_set = set(result.plan.critical_path)
+    nodes = plan.get("nodes") or []
+    for node in nodes:
+        assignment = assignments.get(str(node.get("id")))
+        if assignment is None:
+            continue
+        node["scheduled_start"] = round(assignment.start, 2)
+        node["scheduled_finish"] = round(assignment.finish, 2)
+        node["scheduled_duration"] = round(assignment.duration, 2)
+        node["assignment_source"] = assignment.source
+        node["assignment_score"] = round(assignment.score.total_score, 4)
+        node["assignment_overridden"] = assignment.overridden
+        node["assignment_reason"] = assignment.override_reason
+        node["data_ready"] = round(assignment.data_ready, 2)
+        node["wait_reason"] = assignment.wait_reason
+        node["wait_kind"] = assignment.wait_kind
+        node["schedule_critical"] = node.get("id") in cp_set
+        node["critical"] = node.get("id") in cp_set
+        node["role"] = node.get("role") or "主责承接"
+        node["agent"] = assignment.agent_id
+        meta = AGENTS.get(assignment.agent_id) or {}
+        node["agent_name"] = meta.get("name", assignment.agent_id)
+        node["agent_color"] = meta.get("color", "#64748b")
+        node["agent_icon"] = meta.get("icon", "•")
+        node["agent_role"] = meta.get("role", "")
+
+    plan["critical_path"] = list(result.plan.critical_path)
+    plan["cpm_critical_path"] = plan.get("cpm_critical_path") or []
+    plan["orchestration"] = result.plan.to_dict()
+    legend = plan.setdefault("legend", {})
+    legend.setdefault("critical", {})["label"] = "关键链（实际排期）"
+    document = plan.get("agent_document")
+    if isinstance(document, dict) and document.get("markdown"):
+        document["stale"] = True
+
+    node_by_id = {str(node.get("id")): node for node in nodes}
+    critical_pairs = {
+        (str(link.get("from")), str(link.get("to")))
+        for link in (result.plan.critical_links or [])
+    }
+    for edge in plan.get("edges") or []:
+        source = node_by_id.get(str(edge.get("from")))
+        target = node_by_id.get(str(edge.get("to")))
+        edge["critical"] = bool(
+            (str(edge.get("from")), str(edge.get("to"))) in critical_pairs
+            or (
+                source
+                and target
+                and source.get("schedule_critical")
+                and target.get("schedule_critical")
+                and source.get("scheduled_finish") is not None
+                and target.get("scheduled_start") is not None
+                and abs(source["scheduled_finish"] - target["scheduled_start"]) <= 1e-6
+            )
+        )
+
+    # 阶段按真实排期回填；同层不再自动等同“可并行”
+    for stage in plan.get("stages") or []:
+        members = [
+            assignments[node_id]
+            for node_id in stage.get("node_ids") or []
+            if node_id in assignments
+        ]
+        if not members:
+            continue
+        stage["start"] = round(min(item.start for item in members), 2)
+        stage["finish"] = round(max(item.finish for item in members), 2)
+        stage["peak"] = _peak_concurrency(
+            [(item.start, item.finish) for item in members]
+        )
+        stage["waiting"] = sum(
+            1 for item in members
+            if item.wait_kind and item.start > item.data_ready + 1e-6
+        )
+        stage["parallel"] = stage["peak"] > 1
+
+    stats = plan.setdefault("stats", {})
+    stats["schedule_makespan"] = round(
+        max((item.finish for item in result.plan.assignments), default=0.0), 2
+    )
+    stats["critical_nodes"] = sum(
+        1 for node in plan.get("nodes") or [] if node.get("cpm_critical")
+    )
+    stats["schedule_critical_nodes"] = len(result.plan.critical_path)
+    parallel_ids = {
+        node_id
+        for stage in (plan.get("stages") or []) if stage.get("parallel")
+        for node_id in stage.get("node_ids") or []
+    }
+    stats["parallel_nodes"] = len(parallel_ids)
+    stats["parallel_ratio"] = (
+        round(len(parallel_ids) / len(plan.get("nodes") or []), 2)
+        if plan.get("nodes") else 0
+    )
+    stats["avg_parallelism"] = (
+        (result.plan.metrics or {}).get("parallelism", {}).get("avg_concurrency")
+        or stats.get("avg_parallelism")
+    )
+    stats["heft_assigned"] = len(result.plan.assignments)
+    stats["waiting_nodes"] = sum(
+        1 for item in result.plan.assignments
+        if item.wait_kind and item.start > item.data_ready + 1e-6
+    )
+    stats["orchestrator_health"] = (result.plan.metrics or {}).get("health_score")
+    stats["orchestrator_makespan"] = (result.plan.metrics or {}).get("makespan")
+    return plan
+
+
+def ensure_schedule_snapshot(plan: dict) -> dict:
+    """旧方案没有 HEFT 快照时补算一次并回填，避免前端退回 CPM。
+
+    只迁移没有快照 / 快照已标记 stale 的方案；失败时保留原计划并返回，
+    不让一个可视化补算把页面打挂。
+    """
+    snapshot = plan.get("orchestration")
+    if isinstance(snapshot, dict) and snapshot and not snapshot.get("stale"):
+        return plan
+    try:
+        apply_schedule_to_plan(plan, orchestrate_from_plan(plan, prefer_snapshot=False))
+    except Exception as exc:  # noqa: BLE001 - 兼容旧数据，失败只告警
+        LOGGER.warning("补算 HEFT 排期失败（plan=%s）：%s", plan.get("id"), str(exc)[:200])
+    return plan
+
+
+def result_from_snapshot(plan: dict) -> ExternalOrchestrationResult | None:
+    """从 plan 里持久化的 HEFT 快照重建结果，不重新调度。"""
+    snapshot = plan.get("orchestration")
+    if not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale"):
+        return None
+    try:
+        orchestration_plan = OrchestrationPlan.from_dict(snapshot)
+    except Exception:  # noqa: BLE001 - 旧快照损坏时回退重算
+        LOGGER.warning("plan 中的编排快照无法解析，将重新计算", exc_info=True)
+        return None
+    specs = tasks_from_decomposition(
+        {"tasks": task_payload_from_plan(plan)}
+    )
+    raw_profiles = (orchestration_plan.meta or {}).get("agent_profiles") or []
+    agents = [
+        AgentProfile.from_dict(item)
+        for item in raw_profiles
+        if isinstance(item, dict) and item.get("id")
+    ]
+    if not agents:
+        agents = agents_from_catalog(agent_catalog())
+    legacy = to_legacy_orchestration(orchestration_plan)
+    _enrich_assignments(legacy)
+    return ExternalOrchestrationResult(
+        plan=orchestration_plan,
+        legacy=legacy,
+        tasks=specs,
+        agents=agents,
+        warnings=list(orchestration_plan.warnings or []),
+        mode=str((orchestration_plan.meta or {}).get("mode") or "algorithmic"),
+    )
+
+
 def orchestrate_from_plan(
     plan: dict,
     *,
     settings: Settings | None = None,
     use_llm: bool = False,
+    prefer_snapshot: bool = True,
 ) -> ExternalOrchestrationResult:
-    """按当前统一 plan（编辑后的节点/边）重新生成外部编排结果。
+    """按当前统一 plan（编辑后的节点/边）生成外部编排结果。
 
-    看板/报告使用确定性模式，避免刷新页面时再次消耗 LLM；
-    设置 ``suggestion_tolerance=1.0`` 与 ``reduce_edges=False`` 尽量沿用
-    当前节点上的 Agent 与依赖，保证报告与用户看到的图一致。
+    默认优先读取保存时的 HEFT 快照：报告页每次刷新都重跑一遍 HEFT，会让
+    同一项目出现 97.5 / 93.5 / 90.5 三个工期。只有保存/强制重算时才关闭快照。
     """
+    if prefer_snapshot:
+        snapshot_result = result_from_snapshot(plan)
+        if snapshot_result is not None:
+            return snapshot_result
     config = OrchestrationConfig(
         reduce_edges=False,
         honor_suggestion=True,
-        suggestion_tolerance=1.0,
+        suggestion_tolerance=0.15,
     )
     requirement = plan.get("requirement") or ""
     if isinstance(requirement, dict):

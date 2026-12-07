@@ -226,7 +226,10 @@ def generate(
                     orchestration = fallback_orchestration(decomposition["tasks"])
 
     orchestrator_meta = None
-    if external_result is not None and engine != "mock":
+    # Mock 模式下只要外部 HEFT 真实执行成功（orchestration 取自 external_result），
+    # 就应如实记录编排元信息，便于在结果页证明“模块3 编排了模块2 的任务”。
+    # 仅当 HEFT 不可用、external_result 为 None 时才保持为空。
+    if external_result is not None:
         orchestrator_meta = {
             "name": "agent-orchestrator",
             "version": "1.2.0",
@@ -251,6 +254,9 @@ def generate(
             "orchestrator": orchestrator_meta,
         },
         warnings=warnings,
+        orchestration_snapshot=(
+            external_result.plan.to_dict() if external_result is not None else None
+        ),
     )
     plan["agent_document"] = generate_agent_document(plan)
     return plan

@@ -33,7 +33,7 @@
       <div class="stat-card"><span class="stat-value">{{ plan.stats.edges }}</span><span class="stat-label">依赖连线</span></div>
       <div class="stat-card"><span class="stat-value">{{ plan.stats.agents }}</span><span class="stat-label">承接 Agent</span></div>
       <div class="stat-card"><span class="stat-value">{{ plan.stats.stages }}</span><span class="stat-label">执行阶段</span></div>
-      <div class="stat-card"><span class="stat-value">{{ plan.stats.critical_days }}<small>天</small></span><span class="stat-label">关键路径</span></div>
+      <div class="stat-card" title="CPM 无资源估算 {{ plan.stats.cpm_makespan or plan.stats.critical_days }} 天"><span class="stat-value">{{ plan.stats.schedule_makespan if plan.stats.schedule_makespan is not none else plan.stats.critical_days }}<small>天</small></span><span class="stat-label">{{ "HEFT 工期" if plan.stats.schedule_makespan is not none else "CPM 工期（未排期）" }}</span></div>
       <div class="stat-card"><span class="stat-value">{{ plan.stats.total_effort }}<small>人天</small></span><span class="stat-label">总工作量</span></div>
     </div>
   </section>
@@ -51,6 +51,36 @@
   </section>
   {% endif %}
 
+  {% set orch = plan.meta.orchestrator %}
+  <section class="handoff-banner {{ 'is-degraded' if not orch else '' }}">
+    <div class="handoff-head">
+      <span class="handoff-icon" aria-hidden="true">⇄</span>
+      <div>
+        <h2>模块承接链路：模块2 任务分解 → 模块3 Agent 编排</h2>
+        <p class="handoff-sub">是同一批任务：模块2 负责把需求“拆”成任务，模块3 负责把这些任务“派给 Agent、排出先后与时间”。</p>
+      </div>
+    </div>
+    {% if orch %}
+    <div class="handoff-flow">
+      <div class="handoff-step">
+        <span class="hs-tag">模块2</span>
+        <b>任务分解</b>
+        <span class="hs-meta">{{ plan.stats.nodes }} 个可执行任务</span>
+      </div>
+      <span class="handoff-arrow" aria-hidden="true">→</span>
+      <div class="handoff-step is-active">
+        <span class="hs-tag">模块3</span>
+        <b>Agent 编排 · {{ orch.name }}</b>
+        <span class="hs-meta">policy={{ orch.policy }} · HEFT 工期 {{ orch.metrics.makespan|round(1) }} · 指派 {{ plan.stats.heft_assigned or plan.stats.nodes }}/{{ plan.stats.nodes }}</span>
+      </div>
+    </div>
+    <p class="handoff-note">下方「工作流程图」的方框就是模块2 分解出的任务；每个方框的承接 Agent、HEFT 排期与等待原因都已回填到节点。完整甘特图、资源子车道与关键链可在「Agent 排期」Tab 查看。</p>
+    <p class="handoff-note"><a class="inline-link" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">打开完整编排报告 ↗</a></p>
+    {% else %}
+    <p class="handoff-note">模块3 HEFT 暂不可用，当前保留模块2 的 Agent 指派；编排功能恢复后可重新生成。</p>
+    {% endif %}
+  </section>
+
   <div class="view-tabs" role="tablist" aria-label="结果视图切换">
     <button class="view-tab" role="tab" id="tab-decompose" type="button" data-view="decompose" aria-selected="false" aria-controls="pane-decompose">
       <span class="vt-icon" aria-hidden="true">▦</span>任务分解
@@ -63,6 +93,10 @@
     <button class="view-tab" role="tab" id="tab-document" type="button" data-view="document" aria-selected="false" aria-controls="pane-document">
       <span class="vt-icon" aria-hidden="true">▤</span>编排文档
       <small class="vt-count">DOC</small>
+    </button>
+    <button class="view-tab" role="tab" id="tab-schedule" type="button" data-view="schedule" aria-selected="false" aria-controls="pane-schedule">
+      <span class="vt-icon" aria-hidden="true">▥</span>Agent 排期
+      <small class="vt-count">HEFT</small>
     </button>
   </div>
 
@@ -85,7 +119,7 @@
       </select>
     </div>
     <div class="toolbar-group">
-      <label class="switch"><input type="checkbox" id="toggle-critical" checked> 高亮关键路径</label>
+      <label class="switch" title="保留关键链和每个任务的主依赖；选中任务看上下游，取消勾选查看全部依赖"><input type="checkbox" id="toggle-critical" checked> 必要依赖</label>
       <button class="btn-mini" type="button" id="btn-link-mode" title="点击起点方框，再点终点方框，创建依赖连线">连线模式</button>
       <button class="btn-mini" type="button" id="btn-add-node">＋ 新增任务</button>
     </div>
@@ -183,6 +217,21 @@
     </div>
     <p class="doc-hint">提示：保存文档不会改变任务图；如果任务图已修改，建议点「重新生成」再用编辑后的版本覆盖。</p>
   </div><!-- /pane-document -->
+
+  <div class="view-pane" id="pane-schedule" role="tabpanel" aria-labelledby="tab-schedule" hidden>
+    <section class="schedule-shell">
+      <div class="schedule-head">
+        <div>
+          <p class="eyebrow">HEFT SCHEDULE SNAPSHOT</p>
+          <h2>Agent 排期甘特</h2>
+          <p class="doc-sub">数据来自模块3 保存时的 HEFT 快照：同一份 plan、同一组工期，不再由前端重算 CPM。含并发子车道、等待段、截止期与关键链。</p>
+        </div>
+        <a class="btn-ghost" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">新窗口打开 ↗</a>
+      </div>
+      <iframe id="schedule-frame" class="schedule-frame" title="Agent 编排排期甘特图"
+        data-src="/result/{{ plan_id }}/orchestration-report"></iframe>
+    </section>
+  </div><!-- /pane-schedule -->
 </main>
 
 <footer class="result-footer">

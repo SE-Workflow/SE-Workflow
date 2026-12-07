@@ -33,6 +33,11 @@
         <span class="pill">{{ 'Mock 演示结果' if task_decomposition.is_demo else {'draft':'草稿','reviewed':'已审核','changes_requested':'待修改','published':'已发布'}.get(task_plan.status, task_plan.status) }}</span>
       </div>
       <p class="muted">{{ '对应 V1 的 11 项演示需求，已通过序图完整度与追溯校验。' if task_decomposition.is_demo else task_plan.summary }}</p>
+      {% if task_decomposition.is_demo %}
+      <div class="hero-actions demo-orchestrate">
+        <a class="button primary" href="{{ url_for('taskplan_import', task_plan_id='course-demo') }}">用模块3 HEFT 编排此计划 →</a>
+      </div>
+      {% endif %}
       <div class="metric-grid">
         <div><b>{{ task_plan.modules | length }}</b><span>交付模块</span></div>
         <div><b>{{ task_plan.work_packages | length }}</b><span>工作包</span></div>

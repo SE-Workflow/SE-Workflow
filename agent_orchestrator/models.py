@@ -424,6 +424,12 @@ class TaskAssignment:
     source: str = "heft"           # heft / critical_path / round_robin / llm / fallback
     overridden: bool = False       # 是否覆盖了任务分解的建议 Agent
     override_reason: str = ""
+    # 排期审计字段：数据何时就绪、Agent 何时有空、为什么等待
+    data_ready: float = 0.0        # 前置交付 + 交接完成时间（不含资源等待）
+    agent_ready_at: float = 0.0    # 该 Agent 时间线上最早可用时间
+    duration: float = 0.0          # 实际执行时长 = effort / efficiency
+    wait_reason: str = ""
+    wait_kind: str = ""            # dependency / resource / capacity / availability / release / ""
 
     @classmethod
     def from_dict(cls, raw: dict) -> "TaskAssignment":
@@ -436,6 +442,11 @@ class TaskAssignment:
             source=str(raw.get("source", "heft")),
             overridden=bool(raw.get("overridden", False)),
             override_reason=str(raw.get("override_reason", "")),
+            data_ready=float(raw.get("data_ready", 0.0)),
+            agent_ready_at=float(raw.get("agent_ready_at", 0.0)),
+            duration=float(raw.get("duration", 0.0)),
+            wait_reason=str(raw.get("wait_reason", "")),
+            wait_kind=str(raw.get("wait_kind", "")),
         )
 
     def to_dict(self) -> dict:
@@ -448,6 +459,11 @@ class TaskAssignment:
             "source": self.source,
             "overridden": self.overridden,
             "override_reason": self.override_reason,
+            "data_ready": round(self.data_ready, 2),
+            "agent_ready_at": round(self.agent_ready_at, 2),
+            "duration": round(self.duration, 2),
+            "wait_reason": self.wait_reason,
+            "wait_kind": self.wait_kind,
         }
 
 
@@ -458,6 +474,10 @@ class ScheduleEntry:
     task_id: str
     start: float
     finish: float
+    resources: dict[str, float] = field(default_factory=dict)
+    data_ready: float = 0.0
+    wait_reason: str = ""
+    wait_kind: str = ""
 
     @classmethod
     def from_dict(cls, raw: dict) -> "ScheduleEntry":
@@ -465,6 +485,13 @@ class ScheduleEntry:
             task_id=str(raw["task_id"]),
             start=float(raw.get("start", 0.0)),
             finish=float(raw.get("finish", 0.0)),
+            resources={
+                str(key): float(value)
+                for key, value in (raw.get("resources") or {}).items()
+            },
+            data_ready=float(raw.get("data_ready", 0.0)),
+            wait_reason=str(raw.get("wait_reason", "")),
+            wait_kind=str(raw.get("wait_kind", "")),
         )
 
     def to_dict(self) -> dict:
@@ -472,6 +499,13 @@ class ScheduleEntry:
             "task_id": self.task_id,
             "start": round(self.start, 2),
             "finish": round(self.finish, 2),
+            "resources": {
+                str(key): round(float(value), 3)
+                for key, value in self.resources.items()
+            },
+            "data_ready": round(self.data_ready, 2),
+            "wait_reason": self.wait_reason,
+            "wait_kind": self.wait_kind,
         }
 
 
@@ -484,6 +518,11 @@ class Stage:
     node_ids: list[str]
     parallel: bool = False
     effort: float = 0.0
+    # 实际排期统计：阶段起止、阶段内峰值并发（用于区分“同层”与“真并行”）
+    start: float = 0.0
+    finish: float = 0.0
+    peak: int = 0
+    waiting: int = 0
 
     @classmethod
     def from_dict(cls, raw: dict) -> "Stage":
@@ -496,6 +535,10 @@ class Stage:
             node_ids=[str(n) for n in nodes],
             parallel=bool(raw.get("parallel", False)),
             effort=float(raw.get("effort", 0.0)),
+            start=float(raw.get("start", 0.0)),
+            finish=float(raw.get("finish", 0.0)),
+            peak=int(raw.get("peak", 0)),
+            waiting=int(raw.get("waiting", 0)),
         )
 
     def to_dict(self) -> dict:
@@ -505,6 +548,10 @@ class Stage:
             "nodes": list(self.node_ids),
             "parallel": self.parallel,
             "effort": round(self.effort, 1),
+            "start": round(self.start, 2),
+            "finish": round(self.finish, 2),
+            "peak": self.peak,
+            "waiting": self.waiting,
         }
 
 
@@ -548,6 +595,7 @@ class OrchestrationPlan:
     timeline: dict[str, list[ScheduleEntry]]
     metrics: dict[str, Any]
     critical_path: list[str] = field(default_factory=list)
+    critical_links: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     float_analysis: dict[str, Any] = field(default_factory=dict)  # CPM ES/EF/LS/LF/TF/FF
     meta: dict[str, Any] = field(default_factory=dict)
@@ -582,6 +630,7 @@ class OrchestrationPlan:
             },
             metrics=data.get("metrics") or {},
             critical_path=[str(c) for c in data.get("critical_path", [])],
+            critical_links=list(data.get("critical_links") or []),
             warnings=[str(w) for w in data.get("warnings", [])],
             float_analysis=data.get("float_analysis") or {},
             meta=data.get("meta") or {},
@@ -602,6 +651,7 @@ class OrchestrationPlan:
             },
             "metrics": self.metrics,
             "critical_path": list(self.critical_path),
+            "critical_links": list(self.critical_links),
             "warnings": list(self.warnings),
             "float_analysis": self.float_analysis,
             "meta": self.meta,
