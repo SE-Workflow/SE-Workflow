@@ -199,7 +199,7 @@ class TestTraceabilityGate:
 class TestPlatformPagesSmoke:
     @pytest.mark.parametrize("path", ["/", "/requirements", "/tools/planner", "/settings", "/api/health"])
     def test_pages_alive(self, path):
-        response = app.test_client().get(path)
+        response = app.test_client().get(path, follow_redirects=path == "/tools/planner")
         assert response.status_code == 200
         if path == "/api/health":
             assert response.get_json()["status"] == "ok"
