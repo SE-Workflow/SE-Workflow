@@ -21,6 +21,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -32,6 +33,8 @@ from engine.json_utils import JSONParseError, extract_json  # noqa: E402
 from engine.agent_document import generate_agent_document  # noqa: E402
 from engine.execution_runtime import ExecutionManager  # noqa: E402
 from engine.orchestrator_bridge import (  # noqa: E402
+    agent_catalog,
+    apply_schedule_to_plan,
     external_snapshot,
     orchestrate_from_plan,
     render_report,
@@ -39,6 +42,7 @@ from engine.orchestrator_bridge import (  # noqa: E402
 from engine.schema import (  # noqa: E402
     ValidationError,
     build_plan,
+    finalize_plan,
     normalize_decomposition,
     normalize_orchestration,
     rebuild_plan,
@@ -174,7 +178,7 @@ class SchemaTests(unittest.TestCase):
         payload = {
             "tasks": [
                 {"id": "T01", "title": "需求", "priority": "高", "effort": 99, "agent": "产品经理"},
-                {"id": "T01", "name": "设计", "effort": -1, "agent": "unknown-agent"},
+                {"id": "T02", "name": "设计", "effort": -1, "agent": "unknown-agent"},
                 {"name": "开发", "priority": "低", "effort": 2, "agent": "backend"},
             ]
         }
@@ -183,8 +187,95 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(normalized["tasks"][0]["priority"], "P0")
         self.assertEqual(normalized["tasks"][0]["effort"], 15.0)
         self.assertEqual(normalized["tasks"][0]["agent"], "pm")
-        self.assertEqual(normalized["tasks"][1]["id"], "T01-2")
+        self.assertEqual(normalized["tasks"][1]["id"], "T02")
         self.assertEqual(normalized["tasks"][2]["priority"], "P2")
+
+    def test_normalize_decomposition_rejects_duplicate_ids(self) -> None:
+        with self.assertRaises(ValidationError):
+            normalize_decomposition(
+                {
+                    "tasks": [
+                        {"id": "T01", "name": "需求"},
+                        {"id": "T01", "name": "设计"},
+                        {"id": "T02", "name": "开发"},
+                    ]
+                }
+            )
+
+    def test_normalize_decomposition_keeps_top_level_edges(self) -> None:
+        normalized = normalize_decomposition(
+            {
+                "tasks": [
+                    {"id": "T01", "name": "需求"},
+                    {"id": "T02", "name": "设计"},
+                    {"id": "T03", "name": "开发"},
+                ],
+                "edges": [{"from": "T01", "to": "T02"}],
+            }
+        )
+        self.assertEqual(
+            {(edge["from"], edge["to"]) for edge in normalized["edges"]},
+            {("T01", "T02")},
+        )
+
+    def test_finalize_without_schedule_clears_old_heft(self) -> None:
+        decomposition = normalize_decomposition(DECOMPOSITION, "测试需求")
+        orchestration = normalize_orchestration(ORCHESTRATION, decomposition["tasks"])
+        plan = build_plan(
+            requirement="测试需求",
+            decomposition=decomposition,
+            orchestration=orchestration,
+            meta={"engine": "llm"},
+        )
+        plan["nodes"][0]["scheduled_start"] = 3.0
+        plan["nodes"][0]["scheduled_finish"] = 5.0
+        plan["nodes"][0]["assignment_source"] = "heft"
+        plan["stats"]["schedule_makespan"] = 5.0
+        finalized = finalize_plan(
+            requirement=plan["requirement"],
+            nodes=plan["nodes"],
+            edges=plan["edges"],
+            stages=plan["stages"],
+            meta=plan["meta"],
+            warnings=plan["warnings"],
+        )
+        self.assertIsNone(finalized["nodes"][0]["scheduled_start"])
+        self.assertIsNone(finalized["nodes"][0]["scheduled_finish"])
+        self.assertEqual(finalized["nodes"][0]["assignment_source"], "")
+        self.assertIsNone(finalized["stats"]["schedule_makespan"])
+        self.assertEqual(finalized["stats"]["heft_assigned"], 0)
+
+    def test_apply_schedule_is_atomic_on_finalize_failure(self) -> None:
+        decomposition = normalize_decomposition(DECOMPOSITION, "测试需求")
+        orchestration = normalize_orchestration(ORCHESTRATION, decomposition["tasks"])
+        plan = build_plan(
+            requirement="测试需求",
+            decomposition=decomposition,
+            orchestration=orchestration,
+            meta={"engine": "llm"},
+        )
+        plan["nodes"][0]["scheduled_start"] = 7.0
+        external = orchestrate_from_plan(plan)
+        before = json.dumps(plan, ensure_ascii=False, sort_keys=True)
+        with patch("engine.schema.finalize_plan", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                apply_schedule_to_plan(plan, external)
+        self.assertEqual(before, json.dumps(plan, ensure_ascii=False, sort_keys=True))
+
+    def test_agent_catalog_expands_capacity_for_task_resources(self) -> None:
+        catalog = agent_catalog(
+            [
+                {
+                    "id": "T01",
+                    "suggested_agent": "pm",
+                    "resources": {"gpu": 2, "cpu": 8},
+                }
+            ]
+        )
+        self.assertGreaterEqual(catalog["pm"]["resource_capacity"]["gpu"], 2)
+        self.assertGreaterEqual(catalog["pm"]["resource_capacity"]["cpu"], 8)
+        # 未指定 Agent 的资源任务也不能让全体候选因缺容量被过滤。
+        self.assertGreaterEqual(catalog["backend"]["resource_capacity"]["gpu"], 2)
 
     def test_normalize_decomposition_requires_tasks(self) -> None:
         with self.assertRaises(ValidationError):
@@ -708,6 +799,24 @@ class OrchestratorBridgeTests(unittest.TestCase):
         self.assertEqual(snapshot["mode"], "algorithmic")
         self.assertIn("metrics", snapshot)
         self.assertIn("plan", snapshot)
+
+    def test_critical_edges_follow_actual_chain_not_zero_gap(self) -> None:
+        """交接延迟会让相邻关键任务 finish != start，边仍必须算关键链。"""
+        result = orchestrate_from_plan(self.plan)
+        linked = {
+            (str(link["from"]), str(link["to"]))
+            for link in result.plan.critical_links
+        }
+        critical_edges = {
+            (str(edge["from"]), str(edge["to"]))
+            for edge in self.plan["edges"] if edge.get("critical")
+        }
+        self.assertTrue(critical_edges)
+        self.assertTrue(critical_edges <= linked)
+        self.assertEqual(
+            self.plan["stats"]["avg_parallelism"],
+            result.metrics["parallelism"]["avg_concurrency"],
+        )
 
 
 # ======================================================================

@@ -29,8 +29,24 @@ def build_view(plan: dict) -> dict:
                 "count": len(member_ids),
                 "effort": round(sum(node["effort"] for node in members), 1),
                 "agents": sorted({node["agent"] for node in members}),
-                "start": min((node["earliest_start"] for node in members), default=0),
-                "end": max((node["earliest_finish"] for node in members), default=0),
+                "start": (
+                    float(stage["start"])
+                    if stage.get("start") is not None
+                    else min(
+                        (node["earliest_start"] for node in members),
+                        default=0,
+                    )
+                ),
+                "end": (
+                    float(stage["finish"])
+                    if stage.get("finish") is not None
+                    else max(
+                        (node["earliest_finish"] for node in members),
+                        default=0,
+                    )
+                ),
+                "peak": int(stage.get("peak") or 0),
+                "waiting": int(stage.get("waiting") or 0),
             }
         )
 

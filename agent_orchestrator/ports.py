@@ -47,7 +47,10 @@ class WeightProfile:
     cost: float = 0.0          # 成本维度默认 0（向后兼容），多目标时可调高
 
     def normalized(self) -> dict[str, float]:
-        total = self.eft + self.skill + self.locality + self.balance + self.cost
+        values = [self.eft, self.skill, self.locality, self.balance, self.cost]
+        if any(float(value) < 0 for value in values):
+            raise ValueError("评分权重不能为负数")
+        total = sum(values)
         if total <= 0:
             return {
                 "eft": 1.0, "skill": 0.0, "locality": 0.0,
@@ -60,6 +63,18 @@ class WeightProfile:
             "balance": self.balance / total,
             "cost": self.cost / total,
         }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "WeightProfile":
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(
+            eft=float(raw.get("eft", 0.55)),
+            skill=float(raw.get("skill", 0.20)),
+            locality=float(raw.get("locality", 0.15)),
+            balance=float(raw.get("balance", 0.10)),
+            cost=float(raw.get("cost", 0.0)),
+        )
 
 
 @dataclass
@@ -81,8 +96,10 @@ class OrchestrationConfig:
     fail_open: bool = True
     # 截止期处理：True 为硬约束（优先排除超期候选），False 为软约束（选最优并告警）
     enforce_deadline: bool = False
-    # 是否对依赖边做传递规约（让图更清爽，不改变可达性）
-    reduce_edges: bool = True
+    # 是否对依赖边做传递规约（让图更清爽，不改变可达性）。
+    # 默认关闭：任务分解/LLM 给出的显式依赖是审计依据，真实路径也都传 False；
+    # 旧默认 True 与所有实际调用不一致，会让“同一个计划两种边集”。
+    reduce_edges: bool = False
     # 阶段命名模板（可被宿主覆盖）
     stage_name_prefix: str = "阶段"
 
@@ -103,7 +120,28 @@ class OrchestrationConfig:
             "fail_open": self.fail_open,
             "enforce_deadline": self.enforce_deadline,
             "reduce_edges": self.reduce_edges,
+            "stage_name_prefix": self.stage_name_prefix,
         }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "OrchestrationConfig":
+        if not isinstance(raw, dict):
+            return cls()
+        return cls(
+            weights=WeightProfile.from_dict(raw.get("weights")),
+            min_skill_score=float(raw.get("min_skill_score", 0.35)),
+            communication_cost=float(raw.get("communication_cost", 0.5)),
+            network=NetworkModel.from_dict(
+                raw.get("network"),
+                default_latency=float(raw.get("communication_cost", 0.5)),
+            ),
+            suggestion_tolerance=float(raw.get("suggestion_tolerance", 0.15)),
+            honor_suggestion=bool(raw.get("honor_suggestion", True)),
+            fail_open=bool(raw.get("fail_open", True)),
+            enforce_deadline=bool(raw.get("enforce_deadline", False)),
+            reduce_edges=bool(raw.get("reduce_edges", False)),
+            stage_name_prefix=str(raw.get("stage_name_prefix") or "阶段"),
+        )
 
 
 DEFAULT_CONFIG = OrchestrationConfig()

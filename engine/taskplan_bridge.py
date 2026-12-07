@@ -17,7 +17,11 @@ from datetime import datetime
 
 from config import AGENTS
 from .agent_document import generate_agent_document
-from .orchestrator_bridge import ExternalOrchestrationError, orchestrate_from_plan
+from .orchestrator_bridge import (
+    ExternalOrchestrationError,
+    apply_schedule_to_plan,
+    orchestrate_from_plan,
+)
 from .schema import finalize_plan
 
 ROLE_AGENT_KEYWORDS = (
@@ -66,6 +70,18 @@ def _effort_days(hours: object) -> float:
     except (TypeError, ValueError):
         value = 2.0
     return round(min(15.0, max(0.5, value)) * 2) / 2
+
+
+def _resource_dict(value: object) -> dict[str, float]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, float] = {}
+    for name, amount in value.items():
+        try:
+            result[str(name)] = float(amount)
+        except (TypeError, ValueError):
+            continue
+    return result
 
 
 def _module_map(task_plan: dict) -> dict[str, str]:
@@ -167,6 +183,24 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
                 "role": role or agent_meta["role"],
                 "order": index,
                 "is_new": False,
+                # 保留 TaskPlan 的上游追溯字段，后续 HEFT/文档/报告不能只看 agent。
+                "owner_role": role,
+                "requirement_ids": list(task.get("requirement_ids") or []),
+                "acceptance_ids": list(task.get("acceptance_ids") or []),
+                "upstream_status": str(task.get("status") or ""),
+                "deliverables": list(task.get("deliverables") or []),
+                "steps": list(task.get("steps") or []),
+                "inputs": list(task.get("inputs") or []),
+                "outputs": list(task.get("outputs") or []),
+                "resources": _resource_dict(
+                    task.get("resources") or task.get("resource_requirements")
+                ),
+                "required_skills": list(task.get("required_skills") or []),
+                "release_time": task.get("release_time"),
+                "deadline": task.get("deadline"),
+                "optimistic": task.get("optimistic"),
+                "pessimistic": task.get("pessimistic"),
+                "cost": task.get("cost"),
             }
         )
 
@@ -203,30 +237,9 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
     if orchestrate:
         try:
             external = orchestrate_from_plan(plan)
-            legacy = external.legacy
-            node_by_id = {node["id"]: node for node in plan["nodes"]}
-            merged_nodes = []
-            for item in legacy.get("nodes") or []:
-                base = dict(node_by_id.get(item.get("id"), {}))
-                base.update(item)
-                merged_nodes.append(base)
-            plan = finalize_plan(
-                requirement=requirement,
-                nodes=merged_nodes or plan["nodes"],
-                edges=legacy.get("edges") or plan["edges"],
-                stages=legacy.get("stages") or plan["stages"],
-                meta={
-                    **meta,
-                    "orchestrator": {
-                        "name": "agent-orchestrator",
-                        "version": "1.2.0",
-                        "mode": external.mode,
-                        "policy": external.plan.policy.value,
-                        "metrics": external.metrics,
-                    },
-                },
-                warnings=warnings + list(external.warnings),
-            )
+            # 让 finalize_plan 以本次 schedule 为唯一排期事实源，
+            # 同时写回 orchestration 快照、业务角色和上游追溯字段。
+            plan = apply_schedule_to_plan(plan, external)
             plan["task_decomposition"] = task_plan
         except ExternalOrchestrationError as exc:
             plan["warnings"].append(f"HEFT 编排失败，保留 TaskPlan 的 Agent 指派：{exc.message}")

@@ -284,6 +284,15 @@ class RoleMappingTest(unittest.TestCase):
         self.assertTrue(agent.skills)
         self.assertEqual(agent.capacity, 4)
 
+    def test_agents_from_taskplan_carries_resource_capacity(self):
+        payload = _valid_plan()
+        payload["tasks"][0]["resources"] = {"cpu": 2.0, "gpu": 1.0}
+        payload["tasks"][1]["resources"] = {"cpu": 3.0}
+        agents = agents_from_taskplan(parse_taskplan(payload))
+        agent = next(item for item in agents if item.id == "backend")
+        self.assertEqual(agent.resource_capacity["cpu"], 3.0)
+        self.assertEqual(agent.resource_capacity["gpu"], 1.0)
+
 
 class TaskConversionTest(unittest.TestCase):
     def test_fields_mapped(self):

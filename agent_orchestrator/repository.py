@@ -12,6 +12,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 from abc import ABC, abstractmethod
 from typing import Optional
 
@@ -90,6 +91,8 @@ class FilePlanRepository(PlanRepository):
 
     def __init__(self, base_dir: str) -> None:
         self.base_dir = os.path.abspath(base_dir)
+        # 串行化同一仓储内的写操作，避免多线程并发保存/删除时互相覆盖。
+        self._lock = threading.Lock()
         os.makedirs(self.base_dir, exist_ok=True)
 
     def _path_for(self, plan_id: str) -> str:
@@ -97,22 +100,23 @@ class FilePlanRepository(PlanRepository):
         return os.path.join(self.base_dir, f"{plan_id}.json")
 
     def save(self, plan: OrchestrationPlan, plan_id: str) -> None:
-        target = self._path_for(plan_id)
-        directory = os.path.dirname(target)
-        # 同目录临时文件 + 原子替换，保证不会留下写一半的 JSON。
-        fd, tmp_path = tempfile.mkstemp(
-            prefix=f".{plan_id}.", suffix=".tmp", dir=directory
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(plan.to_dict(), handle, ensure_ascii=False, indent=2)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp_path, target)
-        except OSError as exc:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-            raise RepositoryError(f"写入计划 {plan_id} 失败：{exc}") from exc
+        with self._lock:
+            target = self._path_for(plan_id)
+            directory = os.path.dirname(target)
+            # 同目录临时文件 + 原子替换，保证不会留下写一半的 JSON。
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=f".{plan_id}.", suffix=".tmp", dir=directory
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(plan.to_dict(), handle, ensure_ascii=False, indent=2)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp_path, target)
+            except OSError as exc:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                raise RepositoryError(f"写入计划 {plan_id} 失败：{exc}") from exc
 
     def get(self, plan_id: str) -> OrchestrationPlan:
         path = self._path_for(plan_id)
@@ -126,11 +130,12 @@ class FilePlanRepository(PlanRepository):
         return OrchestrationPlan.from_dict(data)
 
     def delete(self, plan_id: str) -> bool:
-        path = self._path_for(plan_id)
-        if os.path.exists(path):
-            os.remove(path)
-            return True
-        return False
+        with self._lock:
+            path = self._path_for(plan_id)
+            if os.path.exists(path):
+                os.remove(path)
+                return True
+            return False
 
     def list_ids(self) -> list[str]:
         ids: list[str] = []

@@ -11,13 +11,22 @@
 
 仅依赖标准库，可直接 ``python -m agent_orchestrator.server`` 启动，
 也可作为库嵌入：调用 :func:`create_server` 获得 ``ThreadingHTTPServer``。
+
+可选 API Key 鉴权
+-----------------
+设置环境变量 ``AGENT_ORCHESTRATOR_API_KEY`` 后，除 ``GET /health`` 外的
+所有接口都需要携带凭证，请求头支持 ``X-API-Key: <key>`` 或
+``Authorization: Bearer <key>``。未设置该环境变量时保持匿名访问，
+完全向后兼容。
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import logging
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 from urllib.parse import unquote, urlparse
@@ -37,15 +46,24 @@ from .repository import (
 
 LOGGER = logging.getLogger(__name__)
 
+# 防止一个超大 Content-Length 把服务拖进无界读取。
+MAX_REQUEST_BYTES = 5 * 1024 * 1024
+
 
 class _PlanRequestHandler(BaseHTTPRequestHandler):
-    # 由工厂在实例化时注入 repository。
+    # 由工厂在实例化时注入 repository 与可选 API Key。
     repository: PlanRepository
+    api_key: Optional[str]
 
     def __init__(
-        self, repository: PlanRepository, *args: Any, **kwargs: Any
+        self,
+        repository: PlanRepository,
+        api_key: Optional[str] = None,
+        *args: Any,
+        **kwargs: Any,
     ) -> None:
         self.repository = repository
+        self.api_key = api_key or None
         super().__init__(*args, **kwargs)
 
     # 抑制默认的 stderr 访问日志，改走统一 logger（debug 级别）。
@@ -71,9 +89,18 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
         self._send_json(status, {"error": message})
 
     def _read_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length", 0) or 0)
-        if length <= 0:
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("Content-Length 不是合法整数") from exc
+        if length < 0:
+            raise ValidationError("Content-Length 不能为负数")
+        if length == 0:
             return b""
+        if length > MAX_REQUEST_BYTES:
+            raise ValidationError(
+                f"请求体过大（{length} 字节，上限 {MAX_REQUEST_BYTES} 字节）"
+            )
         return self.rfile.read(length)
 
     def _parse_plan(self, raw: bytes) -> OrchestrationPlan:
@@ -92,6 +119,39 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
         return [unquote(segment) for segment in path.split("/") if segment]
 
     # ------------------------------------------------------------------
+    # 鉴权
+    # ------------------------------------------------------------------
+    def _provided_key(self) -> Optional[str]:
+        key = self.headers.get("X-API-Key")
+        if key:
+            return key
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            return auth[len("Bearer "):].strip()
+        return None
+
+    def _is_authorized(self) -> bool:
+        # 未配置密钥：匿名模式，直接放行。
+        if not self.api_key:
+            return True
+        provided = self._provided_key()
+        if not provided:
+            return False
+        # 恒定时间比较，避免计时侧信道。
+        return hmac.compare_digest(provided, self.api_key)
+
+    def _send_unauthorized(self) -> None:
+        body = json.dumps(
+            {"error": "未授权：缺少或无效的 API Key"}, ensure_ascii=False
+        ).encode("utf-8")
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", "ApiKey")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    # ------------------------------------------------------------------
     # 各 HTTP 方法
     # ------------------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802
@@ -100,6 +160,9 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
             from . import __version__  # 延迟导入，避免循环依赖
 
             self._send_json(200, {"status": "ok", "version": __version__})
+            return
+        if not self._is_authorized():
+            self._send_unauthorized()
             return
         if segments == ["plans"]:
             self._send_json(200, {"plans": self.repository.list_ids()})
@@ -111,12 +174,19 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         segments = self._split_path()
+        if not self._is_authorized():
+            self._send_unauthorized()
+            return
         if segments != ["plans"]:
             self._send_error(404, "路径不存在")
             return
-        raw = self._read_body()
         try:
+            raw = self._read_body()
             envelope = json.loads(raw.decode("utf-8"))
+            if not isinstance(envelope, dict):
+                raise ValidationError("请求体必须是 JSON 对象")
+            if not isinstance(envelope.get("plan"), dict):
+                raise ValidationError("plan 必须是 JSON 对象")
             plan_id = str(envelope["plan_id"])
             plan = OrchestrationPlan.from_dict(envelope["plan"])
         except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError,
@@ -127,6 +197,9 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:  # noqa: N802
         segments = self._split_path()
+        if not self._is_authorized():
+            self._send_unauthorized()
+            return
         if len(segments) != 2 or segments[0] != "plans":
             self._send_error(404, "路径不存在")
             return
@@ -135,10 +208,16 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
         except ValidationError as exc:
             self._send_error(400, exc.message)
             return
+        except ValueError as exc:
+            self._send_error(400, f"无效的请求：{exc}")
+            return
         self._save(segments[1], plan)
 
     def do_DELETE(self) -> None:  # noqa: N802
         segments = self._split_path()
+        if not self._is_authorized():
+            self._send_unauthorized()
+            return
         if len(segments) != 2 or segments[0] != "plans":
             self._send_error(404, "路径不存在")
             return
@@ -180,11 +259,15 @@ def create_server(
     host: str,
     port: int,
     repository: PlanRepository,
+    api_key: Optional[str] = None,
 ) -> ThreadingHTTPServer:
-    """构造并绑定一个 HTTP 服务（尚未开始监听）。"""
+    """构造并绑定一个 HTTP 服务（尚未开始监听）。
+
+    传入非空 ``api_key`` 即开启鉴权；为 ``None`` 时匿名访问。
+    """
 
     def handler_factory(*args: Any, **kwargs: Any) -> _PlanRequestHandler:
-        return _PlanRequestHandler(repository, *args, **kwargs)
+        return _PlanRequestHandler(repository, api_key, *args, **kwargs)
 
     return ThreadingHTTPServer((host, port), handler_factory)
 
@@ -214,10 +297,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.in_memory
         else FilePlanRepository(args.data_dir)
     )
-    server = create_server(args.host, args.port, repository)
+    api_key = os.environ.get("AGENT_ORCHESTRATOR_API_KEY") or None
+    server = create_server(args.host, args.port, repository, api_key=api_key)
     kind = "内存" if args.in_memory else f"文件目录 {args.data_dir}"
     print(f"Agent Orchestrator HTTP 服务已启动（{kind}）")
     print(f"监听地址：http://{args.host}:{args.port}")
+    print(
+        "已开启 API Key 鉴权（/health 豁免）"
+        if api_key
+        else "匿名访问（未设置 AGENT_ORCHESTRATOR_API_KEY）"
+    )
     print("健康检查：GET /health；计划列表：GET /plans")
     try:
         server.serve_forever()
