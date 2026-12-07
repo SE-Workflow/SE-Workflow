@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from flask import Blueprint, jsonify, render_template, request, Response
+from flask import Blueprint, jsonify, render_template, request, Response, url_for
 
 ROOT = Path(__file__).resolve().parent
 MODULE_ROOT = ROOT / "01idea2req_project"
@@ -54,9 +54,22 @@ def snapshot(run_id):
     m = modules()
     state = store().load(checked_id(run_id))
     data = state.model_dump(mode="json")
+    from integrations.se_workflow_studio.source import is_approved_spec
+    approved = next((spec for spec in reversed(state.specs) if is_approved_spec(state, spec)), None)
+    handoff = None if approved is None else {
+        "kind": "model",
+        "version": approved.version,
+        "url": url_for("decomposition.page", run=state.run_id, version=approved.version),
+    }
+    if handoff is None and state.mode == "mock" and state.stage == "COMPLETED":
+        frozen = next((spec for spec in reversed(state.specs)
+                       if spec.run_mode == "mock" and spec.status == "frozen" and spec.approval_id), None)
+        if frozen is not None:
+            handoff = {"kind": "demo", "version": frozen.version,
+                       "url": url_for("taskplan_import", task_plan_id="course-demo")}
     # Configuration contains no credentials; API keys never enter workflow state.
     return {"state": data, "actions": list(m["human"].actions(state)),
-            "busy": run_id in _active, "metrics": m["reports"].metrics(state)}
+            "busy": run_id in _active, "metrics": m["reports"].metrics(state), "handoff": handoff}
 
 
 def background(run_id):

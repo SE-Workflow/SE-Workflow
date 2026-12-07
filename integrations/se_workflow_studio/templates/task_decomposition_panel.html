@@ -6,7 +6,7 @@
     {% if task_decomposition.error %}
     <div class="notice" role="alert" tabindex="-1" {% if focus_decomposition %}data-decomposition-focus{% endif %}>{{ task_decomposition.error }}</div>
     {% endif %}
-    {% if task_decomposition.specs %}
+    {% if task_decomposition.specs and decomposition_origin != 'result' %}
     <form class="decomposition-form" id="decomposition-form" method="post" action="{{ url_for('decomposition.generate', _anchor='task-decomposition') }}">
       <label for="decomposition-source">已审批的需求规格</label>
       <select class="input" id="decomposition-source" name="source" required>
@@ -34,9 +34,12 @@
       </div>
       <p class="muted">{{ '对应 V1 的 11 项演示需求，已通过序图完整度与追溯校验。' if task_decomposition.is_demo else task_plan.summary }}</p>
       {% if task_decomposition.is_demo %}
+      <div class="notice">这是预置的课程管理任务计划，用于体验后续步骤，不是根据本次需求规格实时生成的结果。继续编排不调用大模型。</div>
+      {% if decomposition_origin != 'result' %}
       <div class="hero-actions demo-orchestrate">
         <a class="button primary" href="{{ url_for('taskplan_import', task_plan_id='course-demo') }}">用模块3 HEFT 编排此计划 →</a>
       </div>
+      {% endif %}
       {% endif %}
       <div class="metric-grid">
         <div><b>{{ task_plan.modules | length }}</b><span>交付模块</span></div>

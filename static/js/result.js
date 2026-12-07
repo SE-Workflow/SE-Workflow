@@ -1683,7 +1683,7 @@
     </article>`;
   }
 
-  const VIEWS = ["decompose", "graph", "document", "schedule"];
+  const VIEWS = ["decompose", "graph", "document", "schedule", "execution"];
 
   function reloadScheduleFrame(force) {
     const frame = $("schedule-frame");
@@ -2574,9 +2574,11 @@
     const stop = $("btn-execute-stop");
     const indicator = $("exec-indicator");
     if (!start || !stop || !indicator) return;
+    $("execution-empty").hidden = !!state.execution;
+    $("execution-download").hidden = !state.execution;
     if (!state.execution) {
       start.hidden = false;
-      start.textContent = "▶ 任务执行";
+      start.textContent = "▶ 开始执行";
       stop.hidden = true;
       indicator.hidden = true;
       return;
@@ -2940,6 +2942,7 @@
       tab.addEventListener("click", () => switchView(tab.dataset.view));
     });
 
+    $("btn-open-execution").addEventListener("click", () => switchView("execution"));
     const docEditor = $("doc-editor");
     if (docEditor) {
       docEditor.addEventListener("input", () => {
@@ -3084,6 +3087,7 @@
       updateSaveState();
       updateExecutionToolbar();
       restoreExecution();
+      if (["#decompose", "#execution"].includes(location.hash)) switchView(location.hash.slice(1));
       // 调试 / 自动化入口：方便在浏览器控制台检查图数据与编辑动作
       window.__SE_WORKFLOW__ = {
         state,

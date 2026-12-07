@@ -16,6 +16,12 @@
   {% set schedule_stale = plan.orchestration and plan.orchestration.stale %}
   {% set has_schedule = plan.stats.schedule_makespan is not none
     and plan.orchestration and not schedule_stale %}
+  <form class="task-project-switch" action="{{ url_for('planner_page') }}" method="get">
+    <label for="task-project">当前项目</label><select name="plan_id" id="task-project">
+      {% for project in task_projects %}<option value="{{ project.id }}" {% if project.id == plan_id %}selected{% endif %}>{{ project.title }}{{ ' · Mock' if project.demo else '' }} · {{ project.id[:6] }}</option>{% endfor %}
+    </select><button class="button" type="submit">切换项目</button><a class="button" href="/requirements">新建或继续需求</a>
+  </form>
+  {% if plan.meta.mock_demo %}<div class="notice"><b>课程任务编排演示</b>：当前使用预置任务计划，不是本次需求实时分解的结果。可查看编排图、Agent 排期和文档，并在“执行任务”体验模拟运行。</div>{% endif %}
   <section class="result-head">
     <div class="req-block">
       <p class="eyebrow">WORKFLOW GRAPH · 任务分解 + Agent 编排</p>
@@ -106,6 +112,7 @@
       <span class="vt-icon" aria-hidden="true">▥</span>Agent 排期
       <small class="vt-count">{{ "HEFT" if has_schedule else "CPM" }}</small>
     </button>
+    <button class="view-tab" role="tab" id="tab-execution" type="button" data-view="execution" aria-selected="false" aria-controls="pane-execution"><span class="vt-icon" aria-hidden="true">▶</span>执行任务</button>
   </div>
 
   <div class="view-pane" id="pane-graph" role="tabpanel" aria-labelledby="tab-graph">
@@ -131,14 +138,7 @@
       <button class="btn-mini" type="button" id="btn-link-mode" title="点击起点方框，再点终点方框，创建依赖连线">连线模式</button>
       <button class="btn-mini" type="button" id="btn-add-node">＋ 新增任务</button>
     </div>
-    <div class="toolbar-group exec-toolbar-group">
-      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序模拟执行任务">▶ 任务执行</button>
-      <button class="btn-mini" type="button" id="btn-execute-stop" hidden>■ 停止</button>
-      <label class="switch exec-demo-switch" title="演示连续自我调整与人工干预">
-        <input type="checkbox" id="exec-inject-conflict"> 模拟冲突
-      </label>
-      <span class="exec-indicator" id="exec-indicator" hidden></span>
-    </div>
+    <div class="toolbar-group"><button class="btn-mini" id="btn-open-execution" type="button">下一步：执行任务 →</button></div>
     <div class="toolbar-group toolbar-right">
       <button class="btn-mini" type="button" id="btn-relayout" title="清除手动拖拽位置，恢复自动分层排版">重排</button>
       <button class="btn-mini" type="button" id="btn-reset" title="放弃本次编辑，恢复生成时的方案">还原</button>
@@ -170,7 +170,7 @@
 
     <aside class="inspector-column">
       <div class="side-card inspector-card" id="inspector"></div>
-      <div class="side-card" id="execution-card"></div>
+
       <div class="side-card" id="stage-card"></div>
       <div class="side-card" id="agent-card"></div>
       <div class="side-card" id="parallel-card"></div>
@@ -240,6 +240,34 @@
         data-src="/result/{{ plan_id }}/orchestration-report"></iframe>
     </section>
   </div><!-- /pane-schedule -->
+
+  <div class="view-pane" id="pane-execution" role="tabpanel" aria-labelledby="tab-execution" hidden>
+    <section class="panel"><div class="box-body">
+      <h2>执行任务</h2>
+      {% set demo_blocked = settings.execution_backend == 'http' and plan.meta.mock_demo %}
+      {% if demo_blocked %}
+      <p class="notice"><b>此任务是课程演示。</b> 当前配置为外部 Agent 执行。请在配置中将执行方式改为模拟，重启后即可运行课程演示。</p>
+      {% elif settings.execution_backend == 'http' %}
+      <p class="notice"><b>当前选择：外部 Agent 执行</b>。每项任务会发送给你配置的执行服务，实际开发能力和交付物由该服务提供。接入接口不代表真实开发已经验收通过。</p>
+      {% else %}
+      <p class="notice"><b>当前选择：模拟执行</b>。按任务依赖演示推进、冲突和人工处理，不会编写软件或生成真实代码；完成状态不代表产品已经开发完成。</p>
+      {% endif %}
+      <ol class="execution-guide"><li>先在“工作流程图”中检查任务依赖和负责人。</li><li>点击下方“开始执行”，查看进度；需要你决定时会暂停提示。</li><li>完成后展开任务查看结果，也可下载本次执行记录。</li></ol>
+    <div class="toolbar-group exec-toolbar-group">
+      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if demo_blocked %}disabled{% endif %}>▶ 开始执行</button>
+      <button class="btn-mini" type="button" id="btn-execute-stop" hidden>■ 停止</button>
+      <label class="switch exec-demo-switch" title="演示连续自我调整与人工干预" {% if settings.execution_backend == 'http' %}hidden{% endif %}>
+        <input type="checkbox" id="exec-inject-conflict"> 模拟冲突
+      </label>
+      <span class="exec-indicator" id="exec-indicator" role="status" hidden></span>
+    </div>
+
+      <p id="execution-empty" class="muted">尚未开始执行。点击“开始执行”后，这里会显示任务进度和结果。</p>
+      <a class="button" id="execution-download" href="/api/plan/{{ plan_id }}/execution" download="execution.json" hidden>下载本次执行记录</a>
+    </div></section>
+    <div class="side-card execution-results" id="execution-card"></div>
+    <section class="panel"><div class="box-body"><h3>执行之后：测试交付物</h3><p>项目产物的自动验收待接入。现有“测试与质量”用于检查平台接口和流程。</p><a class="button" href="/testing">查看平台自检说明</a></div></section>
+  </div><!-- /pane-execution -->
 </main>
 
 <footer class="result-footer">

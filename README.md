@@ -2,7 +2,7 @@
 
 ## 统一紫色工作台
 
-全站复用原 Studio 紫色主题、顶部导航与公共模板。首页 `/` 提供阶段说明和服务端需求记录；`/requirements` 是同一网站的需求分析工作页；`/tools/planner` 保留任务分解与可编辑编排图；`/settings` 为原工具配置页。编排结果直接呈现在工作流程图上，没有单独的编排报告页面，也没有第二套平台或绿色导航。
+全站复用 Studio 紫色主题、顶部导航与公共模板。首页 `/` 提供阶段说明和服务端需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 用于继续已有项目，`/settings` 用于配置。结果页提供任务分解、工作流程图、编排文档、Agent 排期和执行任务。排期甘特图支持在结果页查看或单独打开。
 
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
@@ -41,7 +41,7 @@ python app.py
 ## 任务分解（序图 TaskPlan）
 
 - 来源：`C:\Users\Nelson\Desktop\tem-main` 的 `integrations/se_workflow_studio` + `backend`，已复制到 `integrations/se_workflow_studio/` 与 `backend/`。
-- 工作台「02 任务分解」和结果页「任务分解」Tab 都使用新面板：从已审批冻结的需求规格生成三级 WBS（交付模块 / 工作包 / 可执行任务）、依赖图、追溯矩阵和 TaskPlan.md。
+- 在需求工作页确认规格后，点击「继续任务分解」进入生成页。完成后，结果页「任务分解」展示三级 WBS（交付模块 / 工作包 / 可执行任务）、依赖图、追溯矩阵和 TaskPlan.md。
 - 生成后走 `engine/taskplan_bridge.py`：
   1. TaskPlan 任务 → Studio `nodes`（人时换算人天，`owner_role` 映射 Agent）；
   2. TaskPlan 依赖 → `edges`；
@@ -269,9 +269,8 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 
 ### 不配置 Key 也能看效果
 
-- 首页点击 **「Mock 演示」**，或直接把 `LLM_MOCK_MODE=true` 写入 `.env`；
-- 系统会使用规则引擎生成演示方案，不发起任何网络请求；
-- 首页与设置页会明确显示当前处于 `Mock 模式（未配置 Key）`。
+- 从需求工作页启动 Mock 流程，完成需求演示后点击「继续任务分解」，进入预置课程计划。
+- 也可直接打开 `/tools/planner?task_plan=course-demo` 体验 HEFT 排期和模拟执行。这个入口不调用大模型。
 
 ---
 
@@ -325,7 +324,7 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 
 ## 工作原理：任务分解 + 外部 HEFT 编排
 
-> 新「任务分解」板块优先走序图 TaskPlan：`approved spec → TaskPlan → engine/taskplan_bridge.py → HEFT`；下图及本节描述的是旧 `/tools/planner` 输入页的 LLM 分解兼容流程，两条路径最终都进入同一套 HEFT、文档和执行。
+> 结果页的任务分解来自已审批的规格：`approved spec → TaskPlan → engine/taskplan_bridge.py → HEFT`。下图及本节描述 `/analyze` 和 `/api/analyze` 保留的 LLM 分解兼容流程，两条路径共用 HEFT、编排文档和执行能力。
 
 ```mermaid
 flowchart LR
@@ -474,7 +473,7 @@ Prompt 位于 `config/prompts.py`，要求模型只输出 JSON：
 
 - 未配置 `LLM_API_KEY`；
 - `LLM_MOCK_MODE=true`；
-- 首页点击「Mock 演示」；
+- 兼容接口显式请求 Mock，如 `POST /api/analyze` 传入 `mock: true`；
 - 真实调用失败且 `LLM_ALLOW_MOCK=true`（结果页会显示降级原因）。
 
 Mock 的数据来自 `engine/legacy/` 中保留的规则引擎：它读取 `config/modules.py` 的领域模块模板，将模块展开为任务、依赖、优先级与工作量；随后同样交给外部 HEFT 引擎计算 Agent 指派、阶段、时间线与报告，因此 Mock 和真实模式共用同一套编排算法与看板。
@@ -553,14 +552,17 @@ se-workflow/
 │
 ├── templates/
 │   ├── base.html              #   全局头部 / 导航 / 模式徽标
-│   ├── index.html             #   输入页（需求 + 示例 + 配置状态）
-│   ├── result.html            #   结果页：工作流程图 + 任务分解 + 编排文档
+│   ├── workspace.html         #   工作台与需求记录
+│   ├── task_generation.html   #   从已审批规格生成任务计划
+│   ├── tasks_empty.html       #   尚无任务计划时的入口
+│   ├── result.html            #   任务、流程图、文档、排期与执行
 │   ├── settings.html          #   LLM 配置 / 测试连接 / Prompt 预览
 │   └── message.html           #   提示页
 │
 ├── static/
 │   ├── css/style.css
-│   ├── js/home.js             #   首页交互 + 两阶段加载提示
+│   ├── js/workspace.js        #   工作台与需求记录
+│   ├── js/task_generation.js  #   生成任务计划与重试提示
 │   ├── js/result.js           #   vis-network 图、编辑、保存、文档、任务执行
 │   ├── js/settings.js         #   测试连接
 │   └── vendor/vis-network.min.js
@@ -602,12 +604,12 @@ se-workflow/
 | --- | --- | --- |
 | `*` | `/api/v1/*` | **对外统一 API**；详见上一节与 `/api/v1/openapi.json` |
 | `GET` | `/api/v1/docs` | 在线接口列表 |
-| `GET` | `/` | 工作台：阶段入口 + 任务分解面板 |
-| `GET` | `/tools/planner` | 旧任务输入页（LLM 分解兼容入口） |
+| `GET` | `/` | 工作台：阶段入口和需求记录 |
+| `GET` | `/tools/planner` | 继续已有项目、导入演示计划或接收审批规格 |
 | `POST` | `/analyze` | 表单提交；`mode=llm` 或 `mode=mock`；成功 302 到结果页 |
-| `GET` | `/result/<plan_id>` | 结果页：工作流程图 / 任务分解 / 编排文档 |
-| `GET` | `/result/<plan_id>/orchestration-report` | 后端调试用 HEFT HTML 报告（前端不单独展示） |
-| `GET` | `/tools/decomposition` | 序图任务分解入口（跳转工作台锚点） |
+| `GET` | `/result/<plan_id>` | 结果页：任务分解 / 工作流程图 / 编排文档 / Agent 排期 / 执行任务 |
+| `GET` | `/result/<plan_id>/orchestration-report` | HEFT HTML 报告，可嵌入排期标签或独立打开 |
+| `GET` | `/tools/decomposition` | 验证指定的已审批规格并打开任务生成页 |
 | `GET` | `/tools/taskplan/<task_plan_id>/import` | TaskPlan → Studio plan，跳转结果页 |
 | `GET` | `/tools/decomposition/<plan_id>/download/<fmt>` | 下载 TaskPlan JSON / Markdown |
 | `GET` | `/testing` | 测试与质量面板 / 一键测试说明 |
@@ -815,7 +817,7 @@ python -m unittest discover -s tests -v
 ## 常见问题
 
 **Q：没有 API Key，能跑吗？**
-可以。未配置 Key 时自动进入 Mock 模式；也可以显式点击「Mock 演示」或设置 `LLM_MOCK_MODE=true`。
+可以。从需求工作页启动 Mock 流程，或打开 `/tools/planner?task_plan=course-demo` 体验预置任务、排期和模拟执行。使用兼容分解接口时，也可以设置 `LLM_MOCK_MODE=true`。
 
 **Q：401 / 403 怎么办？**
 检查 `.env` 中 `LLM_API_KEY` 是否正确、是否多了空格、是否已过期，或账号是否有该模型权限。设置页的「测试连接」可以快速验证。
