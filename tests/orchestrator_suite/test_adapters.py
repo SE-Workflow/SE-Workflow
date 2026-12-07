@@ -33,11 +33,11 @@ class InputAdapterTest(unittest.TestCase):
         tasks = tasks_from_decomposition([{"id": "T01", "priority": "P0"}])
         self.assertEqual(tasks[0].priority, Priority.P0)
 
-    def test_duplicate_id_renamed(self):
-        tasks = tasks_from_decomposition(
-            [{"id": "T01"}, {"id": "T01"}]
-        )
-        self.assertNotEqual(tasks[0].id, tasks[1].id)
+    def test_duplicate_id_rejected(self):
+        with self.assertRaises(ValueError):
+            tasks_from_decomposition(
+                [{"id": "T01"}, {"id": "T01"}]
+            )
 
 
 class AgentCatalogTest(unittest.TestCase):

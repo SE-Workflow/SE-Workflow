@@ -443,8 +443,13 @@ def api_plan_document(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
+    plan = ensure_schedule_snapshot(plan)
     document = plan.get("agent_document")
-    if not isinstance(document, dict) or not document.get("markdown"):
+    if (
+        not isinstance(document, dict)
+        or not document.get("markdown")
+        or (document.get("stale") and not document.get("edited"))
+    ):
         document = generate_agent_document(plan)
         plan["agent_document"] = document
         store.save(plan_id, plan)
@@ -478,6 +483,7 @@ def api_regenerate_plan_document(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
+    plan = ensure_schedule_snapshot(plan)
     plan["agent_document"] = generate_agent_document(plan)
     store.save(plan_id, plan)
     return jsonify({"ok": True, "document": plan["agent_document"]})

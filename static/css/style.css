@@ -1797,6 +1797,7 @@ button.dep-chip:hover { border-color: #a5b4fc; background: #eef2ff; }
   box-shadow: var(--shadow-sm);
 }
 .handoff-banner.is-degraded { background: var(--warn-soft); border-color: #f3e0bd; }
+.handoff-banner.is-stale { background: var(--warn-soft); border-color: #f3e0bd; }
 .handoff-head { display: flex; gap: 12px; align-items: flex-start; }
 .handoff-icon {
   display: inline-flex; align-items: center; justify-content: center;

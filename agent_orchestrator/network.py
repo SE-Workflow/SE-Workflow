@@ -22,6 +22,16 @@ class NetworkModel:
     # 显式链路延迟：(source, target) -> latency
     links: dict[tuple[str, str], float] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if float(self.default_latency) < 0:
+            raise ValueError("网络默认延迟不能为负数")
+        for source, target in self.links:
+            if not str(source).strip() or not str(target).strip():
+                raise ValueError("网络链路的 source/target 不能为空")
+        for value in self.links.values():
+            if float(value) < 0:
+                raise ValueError("网络链路延迟不能为负数")
+
     @classmethod
     def from_dict(
         cls,
@@ -39,11 +49,30 @@ class NetworkModel:
             return cls(default_latency=default_latency)
 
         default = float(raw.get("default", default_latency))
+        if default < 0 or default != default:
+            raise ValueError("网络默认延迟不能为负数")
         matrix = raw.get("matrix")
         if matrix is None:
-            matrix = {key: value for key, value in raw.items() if key != "default"}
+            matrix = {
+                key: value for key, value in raw.items()
+                if key not in {"default", "links", "link_count", "matrix"}
+            }
 
         links: dict[tuple[str, str], float] = {}
+        raw_links = raw.get("links")
+        if isinstance(raw_links, list):
+            for item in raw_links:
+                if not isinstance(item, dict):
+                    continue
+                source = str(item.get("source") or "").strip()
+                target = str(item.get("target") or "").strip()
+                if not source or not target:
+                    continue
+                value = float(item.get("latency", default))
+                if value < 0 or value != value:
+                    raise ValueError("网络链路延迟不能为负数")
+                links[(source, target)] = value
+                links.setdefault((target, source), value)
         if isinstance(matrix, dict):
             for source, row in matrix.items():
                 if not isinstance(row, dict):
@@ -51,6 +80,8 @@ class NetworkModel:
                 for target, latency in row.items():
                     source, target = str(source), str(target)
                     value = float(latency)
+                    if value < 0 or value != value:
+                        raise ValueError("网络链路延迟不能为负数")
                     links[(source, target)] = value
                     # 通信链路默认对称：反向未显式给出时补同值
                     links.setdefault((target, source), value)
@@ -63,17 +94,28 @@ class NetworkModel:
         return float(self.links.get((source, target), self.default_latency))
 
     def average_latency(self, agent_ids: list[str]) -> float:
-        """所有 Agent 对（含自身=0）的平均通信延迟，用于 HEFT 静态 rank。"""
+        """所有不同 Agent 对的平均通信延迟，用于 HEFT 静态 rank。
+
+        自身延迟恒为 0，不能放进分母：否则 n 个 Agent 的平均延迟会被
+        自身对稀释，rank 随 Agent 数量变化而系统性偏小。
+        """
         if not agent_ids:
             return self.default_latency
-        total = sum(
+        pairs = [
             self.latency(source, target)
             for source in agent_ids for target in agent_ids
-        )
-        return total / (len(agent_ids) ** 2)
+            if source != target
+        ]
+        if not pairs:
+            return 0.0
+        return sum(pairs) / len(pairs)
 
     def to_dict(self) -> dict:
         return {
             "default": self.default_latency,
-            "link_count": len(self.links),
+            # 不能再只写 link_count：重新加载时无法恢复显式链路。
+            "links": [
+                {"source": source, "target": target, "latency": latency}
+                for (source, target), latency in sorted(self.links.items())
+            ],
         }

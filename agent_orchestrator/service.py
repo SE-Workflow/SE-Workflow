@@ -74,29 +74,38 @@ class OrchestrationService:
         started = time.perf_counter()
         self._validate(tasks, agents)
 
-        resolved_mode = mode or (
+        requested_mode = mode or (
             OrchestrationMode.LLM_ASSISTED if self.llm_port
             else OrchestrationMode.ALGORITHMIC
         )
+        effective_mode = requested_mode
 
         # ---- 1. LLM 智能层（可选）
         hints: LLMHints | None = None
         llm_degraded = False
-        if resolved_mode == OrchestrationMode.LLM_ASSISTED and self.llm_port:
-            hints = LLMOrchestrator(self.llm_port).plan(
-                requirement, tasks, agents
-            )
-            if not hints.preferred_agents and not hints.edges:
+        degraded_reason = ""
+        if requested_mode == OrchestrationMode.LLM_ASSISTED:
+            if not self.llm_port:
+                effective_mode = OrchestrationMode.ALGORITHMIC
                 llm_degraded = True
+                degraded_reason = "请求了 LLM 辅助编排，但未注入 LLM 端口，已降级为确定性 HEFT。"
+            else:
+                hints = LLMOrchestrator(self.llm_port).plan(
+                    requirement, tasks, agents
+                )
+                if not hints.preferred_agents and not hints.edges:
+                    effective_mode = OrchestrationMode.ALGORITHMIC
+                    llm_degraded = True
+                    degraded_reason = (
+                        f"LLM 经过 {hints.attempts} 次尝试仍未返回有效编排，"
+                        "已自动降级为确定性 HEFT 算法编排。"
+                    )
 
         # ---- 2. 对账修复，得到干净输入
         reconciled = reconcile(hints, tasks, agents)
         warnings = list(reconciled.warnings)
-        if llm_degraded:
-            warnings.append(
-                f"LLM 经过 {hints.attempts} 次尝试仍未返回有效编排，"
-                "已自动降级为确定性 HEFT 算法编排。"
-            )
+        if llm_degraded and degraded_reason:
+            warnings.append(degraded_reason)
 
         # ---- 3. 构建 DAG（已无环），可选传递规约
         edges = reconciled.edges
@@ -221,7 +230,10 @@ class OrchestrationService:
             warnings=list(dict.fromkeys(warnings)),
             float_analysis=float_analysis,
             meta={
-                "mode": resolved_mode.value,
+                "mode": effective_mode.value,
+                "requested_mode": requested_mode.value,
+                "llm_degraded": llm_degraded,
+                "degraded_reason": degraded_reason,
                 "summary": hints.summary if hints else "确定性算法编排（HEFT）",
                 "duration_ms": duration_ms,
                 "llm_attempts": hints.attempts if hints else 0,
@@ -240,9 +252,38 @@ class OrchestrationService:
             raise ValueError("任务列表为空，无法编排")
         if not agents:
             raise ValueError("Agent 列表为空，无法编排")
-        ids = [task.id for task in tasks]
-        if len(set(ids)) != len(ids):
+
+        task_ids = [str(task.id).strip() for task in tasks]
+        if any(not task_id for task_id in task_ids):
+            raise ValueError("任务 ID 不能为空")
+        if len(set(task_ids)) != len(task_ids):
             raise ValueError("任务 ID 存在重复")
+        for task in tasks:
+            if float(task.effort) <= 0:
+                raise ValueError(f"任务 {task.id} 的 effort 必须大于 0")
+            if float(task.release_time) < 0:
+                raise ValueError(f"任务 {task.id} 的 release_time 不能为负数")
+            if task.deadline is not None and float(task.deadline) < 0:
+                raise ValueError(f"任务 {task.id} 的 deadline 不能为负数")
+            if any(float(value) < 0 for value in (task.resources or {}).values()):
+                raise ValueError(f"任务 {task.id} 的资源需求量不能为负数")
+
+        agent_ids = [str(agent.id).strip() for agent in agents]
+        if any(not agent_id for agent_id in agent_ids):
+            raise ValueError("Agent ID 不能为空")
+        if len(set(agent_ids)) != len(agent_ids):
+            raise ValueError("Agent ID 存在重复")
+        for agent in agents:
+            if int(agent.capacity) <= 0:
+                raise ValueError(f"Agent {agent.id} 的 capacity 必须大于 0")
+            if float(agent.efficiency) <= 0:
+                raise ValueError(f"Agent {agent.id} 的 efficiency 必须大于 0")
+            if float(agent.cost_weight) < 0:
+                raise ValueError(f"Agent {agent.id} 的 cost_weight 不能为负数")
+            if float(agent.available_from) < 0:
+                raise ValueError(f"Agent {agent.id} 的 available_from 不能为负数")
+            if any(float(value) < 0 for value in (agent.resource_capacity or {}).values()):
+                raise ValueError(f"Agent {agent.id} 的资源容量不能为负数")
 
     @staticmethod
     def _build_edges(

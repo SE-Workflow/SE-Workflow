@@ -13,6 +13,9 @@
 <script id="bootstrap-data" type="application/json">{{ {"plan": plan, "view": view, "plan_id": plan_id, "settings": settings, "agents_catalog": agents_catalog, "prompt_version": prompt_version} | tojson }}</script>
 
 <main class="result-page">
+  {% set schedule_stale = plan.orchestration and plan.orchestration.stale %}
+  {% set has_schedule = plan.stats.schedule_makespan is not none
+    and plan.orchestration and not schedule_stale %}
   <section class="result-head">
     <div class="req-block">
       <p class="eyebrow">WORKFLOW GRAPH · 任务分解 + Agent 编排</p>
@@ -26,6 +29,7 @@
         {% if plan.meta.model %}<span class="chip muted-chip">{{ plan.meta.model }}</span>{% endif %}
         <span class="chip muted-chip">生成于 {{ plan.meta.generated_at }}</span>
         {% if plan.meta.edited %}<span class="chip edited-chip">已编辑</span>{% endif %}
+        {% if schedule_stale %}<span class="chip edited-chip">HEFT 待重算</span>{% endif %}
       </div>
     </div>
     <div class="stat-strip" id="stat-strip">
@@ -52,7 +56,7 @@
   {% endif %}
 
   {% set orch = plan.meta.orchestrator %}
-  <section class="handoff-banner {{ 'is-degraded' if not orch else '' }}">
+  <section class="handoff-banner {{ 'is-degraded' if not orch else '' }} {{ 'is-stale' if schedule_stale else '' }}">
     <div class="handoff-head">
       <span class="handoff-icon" aria-hidden="true">⇄</span>
       <div>
@@ -71,10 +75,14 @@
       <div class="handoff-step is-active">
         <span class="hs-tag">模块3</span>
         <b>Agent 编排 · {{ orch.name }}</b>
-        <span class="hs-meta">policy={{ orch.policy }} · HEFT 工期 {{ orch.metrics.makespan|round(1) }} · 指派 {{ plan.stats.heft_assigned or plan.stats.nodes }}/{{ plan.stats.nodes }}</span>
+        <span class="hs-meta">policy={{ orch.policy }} · {% if has_schedule %}HEFT 工期 {{ (orch.metrics.makespan if orch.metrics else plan.stats.schedule_makespan)|round(1) }} · 指派 {{ plan.stats.heft_assigned }}/{{ plan.stats.nodes }}{% else %}排期待重算（当前显示 CPM 估算）{% endif %}</span>
       </div>
     </div>
+    {% if has_schedule %}
     <p class="handoff-note">下方「工作流程图」的方框就是模块2 分解出的任务；每个方框的承接 Agent、HEFT 排期与等待原因都已回填到节点。完整甘特图、资源子车道与关键链可在「Agent 排期」Tab 查看。</p>
+    {% else %}
+    <p class="handoff-note">当前方案没有可用的 HEFT 快照：下方显示 CPM 估算，保存或重新生成后会重新排期。</p>
+    {% endif %}
     <p class="handoff-note"><a class="inline-link" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">打开完整编排报告 ↗</a></p>
     {% else %}
     <p class="handoff-note">模块3 HEFT 暂不可用，当前保留模块2 的 Agent 指派；编排功能恢复后可重新生成。</p>
@@ -96,7 +104,7 @@
     </button>
     <button class="view-tab" role="tab" id="tab-schedule" type="button" data-view="schedule" aria-selected="false" aria-controls="pane-schedule">
       <span class="vt-icon" aria-hidden="true">▥</span>Agent 排期
-      <small class="vt-count">HEFT</small>
+      <small class="vt-count">{{ "HEFT" if has_schedule else "CPM" }}</small>
     </button>
   </div>
 
@@ -222,9 +230,9 @@
     <section class="schedule-shell">
       <div class="schedule-head">
         <div>
-          <p class="eyebrow">HEFT SCHEDULE SNAPSHOT</p>
+          <p class="eyebrow">{{ "HEFT SCHEDULE SNAPSHOT" if has_schedule else "CPM ESTIMATE · 尚无 HEFT 快照" }}</p>
           <h2>Agent 排期甘特</h2>
-          <p class="doc-sub">数据来自模块3 保存时的 HEFT 快照：同一份 plan、同一组工期，不再由前端重算 CPM。含并发子车道、等待段、截止期与关键链。</p>
+          <p class="doc-sub">{% if has_schedule %}数据来自模块3 保存时的 HEFT 快照：同一份 plan、同一组工期，不再由前端重算 CPM。含并发子车道、等待段、截止期与关键链。{% else %}当前方案没有可用的 HEFT 快照，先显示 CPM 估算；保存或重新生成后会按最新依赖重算排期。{% endif %}</p>
         </div>
         <a class="btn-ghost" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">新窗口打开 ↗</a>
       </div>

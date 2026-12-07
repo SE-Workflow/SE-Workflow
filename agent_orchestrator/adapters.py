@@ -43,12 +43,14 @@ def tasks_from_decomposition(payload: Any) -> list[TaskSpec]:
 
     tasks: list[TaskSpec] = []
     seen: set[str] = set()
-    for index, raw in enumerate(raw_tasks):
+    for raw in raw_tasks:
         if not isinstance(raw, dict):
             continue
         task = TaskSpec.from_dict(raw)
         if task.id in seen:
-            task.id = f"{task.id}-{index + 1}"
+            # 与 OrchestrationService._validate 保持同一口径：重复 ID 是
+            # 上游数据错误，不能在适配器里静默改名后继续排程。
+            raise ValueError(f"任务 ID 存在重复：{task.id}")
         seen.add(task.id)
         tasks.append(task)
     return tasks
@@ -111,11 +113,23 @@ def to_legacy_orchestration(plan: OrchestrationPlan) -> dict:
     结构：summary / edges / stages / assignments / parallel_groups / warnings。
     """
     assignment_map = plan.assignment_map()
+    profiles = {
+        str(item.get("id")): item
+        for item in (plan.meta.get("agent_profiles") or [])
+        if isinstance(item, dict) and item.get("id")
+    }
+
+    def responsibility(agent_id: str) -> str:
+        role = str((profiles.get(agent_id) or {}).get("role") or "").strip()
+        if not role:
+            return "主责承接"
+        return role if "主责承接" in role else f"{role}；主责承接"
+
     assignments: dict[str, dict] = {}
     for task_id, assignment in assignment_map.items():
         assignments[task_id] = {
             "agent": assignment.agent_id,
-            "role": "主责承接",
+            "role": responsibility(assignment.agent_id),
             # 以下字段让宿主结果页/甘特图无需重跑 HEFT 就能展示真实排期
             "start": round(assignment.start, 2),
             "finish": round(assignment.finish, 2),
@@ -127,6 +141,9 @@ def to_legacy_orchestration(plan: OrchestrationPlan) -> dict:
             "data_ready": round(assignment.data_ready, 2),
             "wait_reason": assignment.wait_reason,
             "wait_kind": assignment.wait_kind,
+            "owner_role": assignment.owner_role,
+            "requirement_ids": list(assignment.requirement_ids),
+            "acceptance_ids": list(assignment.acceptance_ids),
         }
 
     return {
@@ -160,7 +177,8 @@ def to_legacy_orchestration(plan: OrchestrationPlan) -> dict:
             {
                 "id": assignment.task_id,
                 "agent": assignment.agent_id,
-                "role": "主责承接",
+                "role": assignments.get(assignment.task_id, {}).get("role")
+                or responsibility(assignment.agent_id),
                 "scheduled_start": round(assignment.start, 2),
                 "scheduled_finish": round(assignment.finish, 2),
                 "assignment_source": assignment.source,
@@ -170,6 +188,9 @@ def to_legacy_orchestration(plan: OrchestrationPlan) -> dict:
                 "wait_reason": assignment.wait_reason,
                 "wait_kind": assignment.wait_kind,
                 "data_ready": round(assignment.data_ready, 2),
+                "owner_role": assignment.owner_role,
+                "requirement_ids": list(assignment.requirement_ids),
+                "acceptance_ids": list(assignment.acceptance_ids),
             }
             for assignment in plan.assignments
         ],

@@ -46,6 +46,9 @@ from .repository import (
 
 LOGGER = logging.getLogger(__name__)
 
+# 防止一个超大 Content-Length 把服务拖进无界读取。
+MAX_REQUEST_BYTES = 5 * 1024 * 1024
+
 
 class _PlanRequestHandler(BaseHTTPRequestHandler):
     # 由工厂在实例化时注入 repository 与可选 API Key。
@@ -86,9 +89,18 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
         self._send_json(status, {"error": message})
 
     def _read_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length", 0) or 0)
-        if length <= 0:
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError("Content-Length 不是合法整数") from exc
+        if length < 0:
+            raise ValidationError("Content-Length 不能为负数")
+        if length == 0:
             return b""
+        if length > MAX_REQUEST_BYTES:
+            raise ValidationError(
+                f"请求体过大（{length} 字节，上限 {MAX_REQUEST_BYTES} 字节）"
+            )
         return self.rfile.read(length)
 
     def _parse_plan(self, raw: bytes) -> OrchestrationPlan:
@@ -168,9 +180,13 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
         if segments != ["plans"]:
             self._send_error(404, "路径不存在")
             return
-        raw = self._read_body()
         try:
+            raw = self._read_body()
             envelope = json.loads(raw.decode("utf-8"))
+            if not isinstance(envelope, dict):
+                raise ValidationError("请求体必须是 JSON 对象")
+            if not isinstance(envelope.get("plan"), dict):
+                raise ValidationError("plan 必须是 JSON 对象")
             plan_id = str(envelope["plan_id"])
             plan = OrchestrationPlan.from_dict(envelope["plan"])
         except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError,
@@ -191,6 +207,9 @@ class _PlanRequestHandler(BaseHTTPRequestHandler):
             plan = self._parse_plan(self._read_body())
         except ValidationError as exc:
             self._send_error(400, exc.message)
+            return
+        except ValueError as exc:
+            self._send_error(400, f"无效的请求：{exc}")
             return
         self._save(segments[1], plan)
 

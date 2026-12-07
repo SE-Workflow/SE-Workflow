@@ -69,6 +69,35 @@ def _agent_view(agents: list[AgentProfile]) -> dict:
     return view
 
 
+def _annotate_essential_edges(plan_dict: dict) -> None:
+    """给报告边写统一的 ``essential`` 标记，和结果页消费同一份事实。"""
+    edges = plan_dict.get("edges") or []
+    assignments = {
+        str(item.get("task_id")): item
+        for item in (plan_dict.get("assignments") or [])
+        if isinstance(item, dict)
+    }
+    incoming: dict[str, list[dict]] = {}
+    for edge in edges:
+        edge["essential"] = bool(edge.get("critical"))
+        incoming.setdefault(str(edge.get("to")), []).append(edge)
+
+    def finish_of(edge: dict) -> float:
+        assignment = assignments.get(str(edge.get("from"))) or {}
+        try:
+            return float(assignment.get("finish"))
+        except (TypeError, ValueError):
+            return 0.0
+
+    for group in incoming.values():
+        primary = sorted(
+            group,
+            key=lambda item: (finish_of(item), 1 if item.get("critical") else 0),
+            reverse=True,
+        )[0]
+        primary["essential"] = True
+
+
 def render_plan_html(
     plan: OrchestrationPlan,
     tasks: Optional[list[TaskSpec]] = None,
@@ -85,8 +114,10 @@ def render_plan_html(
     ``quality_report``（WBS 质量）、``risk_simulation``（蒙特卡洛）、
     ``execution_report``（离散事件模拟）、``tradeoffs``（多目标点列表）。
     """
+    plan_payload = plan.to_dict()
+    _annotate_essential_edges(plan_payload)
     payload = {
-        "plan": plan.to_dict(),
+        "plan": plan_payload,
         "tasks": _task_view(tasks) if tasks else {},
         "agents": _agent_view(agents) if agents else {},
         "extras": {
@@ -811,7 +842,23 @@ let dragging = null;    // 拖拽会话
 
 function dagLayout() {
   const { NW, NH, GX, GY, PAD } = DAG;
-  const rows = plan.stages.map(s => s.nodes);
+  let rows = (plan.stages || [])
+    .map(s => (s && Array.isArray(s.nodes) ? s.nodes : []))
+    .filter(row => row.length);
+  if (!rows.length) {
+    // 旧快照/外部调用可能没有 stages，按节点 level 兜底，避免 SVG 空白。
+    const byLevel = new Map();
+    (plan.nodes || []).forEach(node => {
+      if (!node || !node.id) return;
+      const level = Number.isFinite(Number(node.level)) ? Number(node.level) : 0;
+      if (!byLevel.has(level)) byLevel.set(level, []);
+      byLevel.get(level).push(node.id);
+    });
+    rows = Array.from(byLevel.keys()).sort((a, b) => a - b).map(level => byLevel.get(level));
+  }
+  if (!rows.length) {
+    rows = [(plan.nodes || []).map(node => node && node.id).filter(Boolean)];
+  }
   const rowWidths = rows.map(nodes => nodes.length * NW + (nodes.length - 1) * GX);
   const maxW = Math.max(...rowWidths, 0);
   const pos = {};
@@ -881,6 +928,11 @@ function edgeKey(from, to) {
 }
 
 function essentialEdgeKeys() {
+  // 优先消费后端 finalize_plan 的统一标记；旧 plan 没有标记时才在前端
+  // 按同一规则兜底，避免结果页和报告各选一套“必要依赖”。
+  if (plan.edges.every(e => typeof e.essential === "boolean")) {
+    return new Set(plan.edges.filter(e => e.essential).map(e => edgeKey(e.from, e.to)));
+  }
   // 必要线 = 实际关键链 + 每个任务的主依赖（前驱中完成最晚的那条）。
   // 其余直接依赖仍然保留在数据里，只是在画布上默认收起。
   const keys = new Set();
@@ -918,7 +970,15 @@ function renderDag() {
 
   // 任务层级（波次）映射，用于节点徽章
   const levelOf = {};
-  plan.stages.forEach((s, i) => s.nodes.forEach(n => { levelOf[n] = i + 1; }));
+  (plan.stages || []).forEach((s, i) => {
+    (s && Array.isArray(s.nodes) ? s.nodes : []).forEach(n => { levelOf[n] = i + 1; });
+  });
+  if (!Object.keys(levelOf).length) {
+    (plan.nodes || []).forEach(n => {
+      if (!n || !n.id) return;
+      levelOf[n.id] = Number.isFinite(Number(n.level)) ? Number(n.level) + 1 : 1;
+    });
+  }
 
   // edges：柔和曲线 + 终点圆点（指示流向），普通边淡、关键边强调
   const edgeLayer = document.createElementNS(SVGNS, "g");
@@ -1191,8 +1251,8 @@ document.getElementById("reportPrint")?.addEventListener("click", () => window.p
 
 /* ---------- Waves ---------- */
 function renderWaves() {
-  document.getElementById("waves").innerHTML = plan.stages.map(s => {
-    const tasksHtml = s.nodes.map(id => {
+  document.getElementById("waves").innerHTML = (plan.stages || []).map(s => {
+    const tasksHtml = (s.nodes || []).map(id => {
       const aid = agentOf(id);
       const a = assignByTask[id] || {};
       const wait = a.wait_reason
@@ -1209,7 +1269,7 @@ function renderWaves() {
     return `<div class="wave">
         <div class="w-head"><span class="w-name">${esc(s.name)}</span>
           <span class="pill ${peak > 1 ? "par" : "seq"}">${esc(label)}</span></div>
-        <div class="w-meta">工作量 ${esc(s.effort)} 人天 · 成员 ${s.nodes.length} 个 · ${s.start != null ? "第 " + fmt(s.start) + "–" + fmt(s.finish) + " 天" : "待排期"}${s.waiting ? " · " + s.waiting + " 个等待" : ""}</div>
+        <div class="w-meta">工作量 ${esc(s.effort)} 人天 · 成员 ${(s.nodes || []).length} 个 · ${s.start != null ? "第 " + fmt(s.start) + "–" + fmt(s.finish) + " 天" : "待排期"}${s.waiting ? " · " + s.waiting + " 个等待" : ""}</div>
         ${tasksHtml}
       </div>`;
   }).join("");

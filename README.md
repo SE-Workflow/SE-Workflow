@@ -61,7 +61,7 @@ python app.py
 
 - 已纳入 M6 测试模块：`06testing_project/tests/`（409 个 pytest 用例）。
 - 已纳入 M2/M3/M4 参考实现：`02taskdoc_project/`、`03assignment_project/`、`04execution_project/`，供 M6 契约测试使用，后续可替换为真实实现。
-- 三套门禁合计 **736** 个用例：平台与 V5 **264** + M1 需求分析 **63** + M6 **409**。
+- 三套门禁合计 **744** 个用例：平台与 V5 **272** + M1 需求分析 **63** + M6 **409**。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python 06testing_project/run_all.py`。
 - 完整操作步骤见 [操作流程.md](操作流程.md)；测试页面：`http://127.0.0.1:5000/testing`。
@@ -118,11 +118,11 @@ GET  /api/v1/requirements-source/...
 
 - 外部包已复制到 `agent_orchestrator/`，纯标准库、无第三方运行时依赖；来源与 MIT 许可见 `agent_orchestrator/UPSTREAM.md`。
 - 流水线阶段二默认由外部 `OrchestrationService` 接管：LLM 只提供依赖/Agent 提示，最终指派、阶段、关键路径、时间线与质量指标由 HEFT 确定性计算；失败时回退原 LLM 编排，再失败回退规则串行。
-- **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，不再单独开一个编排报告界面；节点仍然可点击编辑。
+- **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，节点仍然可点击编辑；「Agent 排期」Tab 内嵌完整 HEFT 甘特报告，也可新窗口打开。
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
 - 相关代码：`engine/orchestrator_bridge.py`、`engine/agent_document.py`、`engine/execution_runtime.py`、`engine/pipeline.py`、`app.py`、`templates/result.html`、`static/js/result.js`。
-- API：`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端仍保留 `GET /result/<plan_id>/orchestration-report` 供调试/集成，前端不再单独展示。
+- API：`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
 
 ![Agent 编排文档](docs/document.png)
 
@@ -585,7 +585,7 @@ se-workflow/
 | Agent 编排 | `agent_orchestrator/` + `engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
 | 任务执行 | `engine/execution_runtime.py` + `engine/task_executor.py` | DAG 顺序执行、节点状态、真实/模拟执行器、自调整与人工干预 |
-| 测试与质量 | `06testing_project/` + `run_tests.bat` | 736 个用例的平台/M1/M6 质量门禁 |
+| 测试与质量 | `06testing_project/` + `run_tests.bat` | 744 个用例的平台/M1/M6 质量门禁 |
 | 兼容兜底 | `engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
 | 计划组装 | `engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
@@ -858,7 +858,7 @@ python -m unittest discover -s tests -v
 ## 设计取舍与限制
 
 - **同步两阶段调用**：阶段一 LLM + 阶段二外部 HEFT，没有做流式输出与后台任务队列，生成期间页面显示阶段提示；对普通需求（8–24 个任务）足够。
-- **外部编排的边界**：LLM 只给依赖/Agent 提示，最终方案由 HEFT 决定；后端报告的工期包含交接成本，和流程图的 CPM 口径不完全一致。
+- **外部编排的边界**：LLM 只给依赖/Agent 提示，最终方案由 HEFT 决定；报告与节点排期使用同一份 HEFT 快照，CPM 仅作为无资源估算单独标注，不能混读成实际排期。
 - **任务执行默认是模拟器**：默认用于验证可视化联动、结果折叠、3 次自调整与人工干预流程；配置 `EXECUTION_BACKEND=http` 后才会调用真实 Agent 执行服务，真实执行能力取决于该服务。
 - **TaskPlan 与 Studio plan 的映射**：序图 P3 优先级归并为 P2，工时按 8 人时/人天换算；TaskPlan 原始快照保存在 `plan.task_decomposition`，可回溯，不丢失来源信息。
 - **序图后端是独立进程**：默认 SQLite `storage/workspace.db`，主项目自动启动 8010；生产环境建议独立部署、加认证/HTTPS，并备份 `storage/`。

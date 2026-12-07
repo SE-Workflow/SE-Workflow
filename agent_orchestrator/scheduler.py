@@ -278,15 +278,20 @@ class Scheduler:
         wait_kind: str = "",
     ) -> TaskAssignment:
         chosen_agent = candidate.agent.id
-        overridden = bool(task.suggested_agent) and task.suggested_agent != chosen_agent
+        requested_agent = preferred_agent or task.suggested_agent
+        overridden = bool(requested_agent) and requested_agent != chosen_agent
         reason = ""
         if overridden:
-            reason = (
-                f"建议 Agent {task.suggested_agent} 的最早完成时间更差或不满足准入，"
-                f"改派 {chosen_agent} 以压缩工期 / 保证可执行。"
-            )
-        if source == "fallback":
-            source = "fallback"
+            if preferred_agent and preferred_agent != chosen_agent:
+                reason = (
+                    f"LLM 偏好 Agent {preferred_agent} 的最早完成时间更差或不满足准入，"
+                    f"改派 {chosen_agent} 以压缩工期 / 保证可执行。"
+                )
+            else:
+                reason = (
+                    f"建议 Agent {task.suggested_agent} 的最早完成时间更差或不满足准入，"
+                    f"改派 {chosen_agent} 以压缩工期 / 保证可执行。"
+                )
         return TaskAssignment(
             task_id=task.id,
             agent_id=chosen_agent,
@@ -297,8 +302,11 @@ class Scheduler:
             overridden=overridden,
             override_reason=reason,
             data_ready=candidate.data_ready,
-            agent_ready_at=candidate.agent_ready_at,
+            agent_ready_at=candidate.est,
             duration=candidate.duration,
             wait_reason=wait_reason,
             wait_kind=wait_kind,
+            owner_role=str(task.extra.get("owner_role") or ""),
+            requirement_ids=list(task.requirement_ids),
+            acceptance_ids=list(task.acceptance_ids),
         )

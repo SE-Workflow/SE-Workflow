@@ -162,7 +162,10 @@ def evaluate_candidate(
         eft=eft,
         breakdown=breakdown,
         data_ready=data_ready,
-        agent_ready_at=agent.available_from,
+        # 该字段用于审计“实际开始时间相对就绪时间的空档”；
+        # available_from 只是时间窗起点，不包含已有排期占用，不能冒充
+        # Agent 时间线上真正的最早可用时间。
+        agent_ready_at=est,
         wait_reason=timeline.last_block_reason,
         wait_kind=timeline.last_block_kind,
     )

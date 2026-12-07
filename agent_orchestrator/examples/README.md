@@ -36,5 +36,5 @@ python agent_orchestrator/examples/advanced_demo
 ## 边界说明
 
 本演示只在模块3 内新增 `agent_orchestrator/examples/` 下的文件，**不修改任何
-模块1/2/3 的业务代码**，不影响现有 736 项测试。脚本中的 Agent 目录是为演示
+模块1/2/3 的业务代码**，不影响现有 744 项测试。脚本中的 Agent 目录是为演示
 异构能力而自定义的，与系统默认 `config/agents.py` 相互独立。

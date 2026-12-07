@@ -35,6 +35,11 @@ class Priority(str, Enum):
         text = str(value or "").strip().upper()
         if text in ("P0", "P1", "P2"):
             return cls(text)
+        # 模块2 的 P3 是“最低优先级”。内部枚举没有 P3，按 README 的
+        # 兼容口径归并为 P2；不能再静默落到 P1，否则同一 TaskPlan 会
+        # 在独立版和整合版得到不同的调度顺序。
+        if text == "P3":
+            return cls.P2
         return Priority.P1
 
 
@@ -106,6 +111,39 @@ def migrate_plan_dict(raw: dict) -> dict:
         data = migrator(data)
         version += 1
     return data
+
+
+# ----------------------------------------------------------------------
+# 输入校验辅助
+# ----------------------------------------------------------------------
+def _positive_float(value: Any, label: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label}必须是数字") from exc
+    if number <= 0 or number != number:
+        raise ValueError(f"{label}必须大于 0")
+    return number
+
+
+def _non_negative_float(value: Any, label: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label}必须是数字") from exc
+    if number < 0 or number != number:
+        raise ValueError(f"{label}不能为负数")
+    return number
+
+
+def _positive_int(value: Any, label: str) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label}必须是整数") from exc
+    if number <= 0:
+        raise ValueError(f"{label}必须大于 0")
+    return number
 
 
 # ----------------------------------------------------------------------
@@ -226,24 +264,57 @@ class TaskSpec:
                 break
 
         def first_optional_float(*keys: str) -> Optional[float]:
+            """保留兼容入口；TaskSpec.from_dict 已改为带非负校验的版本。"""
             for key in keys:
                 value = raw.get(key)
                 if value not in (None, ""):
                     return float(value)
             return None
 
-        # 多维资源需求：接受 dict，键为资源名、值为需求量
+        # 多维资源需求：接受 dict，键为资源名、值为需求量。
+        # 负资源会让资源时间线出现“负占用”，必须在入口拒绝。
         resources_raw = raw.get("resources")
         if resources_raw is None:
             resources_raw = (
                 raw.get("resource_request") or raw.get("resource_requirements")
             )
-        resources = (
-            {str(key): float(value) for key, value in resources_raw.items()}
-            if isinstance(resources_raw, dict) else {}
+        resources = {}
+        if isinstance(resources_raw, dict):
+            for key, value in resources_raw.items():
+                resources[str(key)] = _non_negative_float(
+                    value, f"任务 {raw.get('id', '?')} 的资源 {key}"
+                )
+
+        effort_raw = raw.get("effort")
+        effort = (
+            2.0 if effort_raw in (None, "")
+            else _positive_float(effort_raw, f"任务 {raw.get('id', '?')} 的 effort")
+        )
+        release_raw = (
+            raw.get("release_time") if raw.get("release_time") is not None
+            else raw.get("arrival_time") if raw.get("arrival_time") is not None
+            else raw.get("release") if raw.get("release") is not None
+            else 0.0
+        )
+        release_time = _non_negative_float(
+            release_raw, f"任务 {raw.get('id', '?')} 的 release_time"
         )
 
+        def optional_non_negative(*keys: str) -> Optional[float]:
+            for key in keys:
+                value = raw.get(key)
+                if value not in (None, ""):
+                    return _non_negative_float(
+                        value, f"任务 {raw.get('id', '?')} 的 {key}"
+                    )
+            return None
+
         cost_raw = raw.get("cost")
+        cost = (
+            None if cost_raw in (None, "")
+            else _non_negative_float(cost_raw, f"任务 {raw.get('id', '?')} 的 cost")
+        )
+
         # 合并上一轮留存的 extra 与本轮未识别的顶层字段，保证往返稳定不嵌套
         nested_extra = raw.get("extra")
         nested_extra = nested_extra if isinstance(nested_extra, dict) else {}
@@ -258,24 +329,21 @@ class TaskSpec:
             description=first_text("description", "desc"),
             module=first_text("module", "category", default="通用"),
             priority=Priority.coerce(raw.get("priority")),
-            effort=float(raw.get("effort") or 2.0),
+            effort=effort,
             suggested_agent=first_text("agent", "suggested_agent"),
             acceptance=first_text("acceptance"),
             required_skills=cls._coerce_str_list(raw.get("required_skills")),
-            release_time=float(
-                raw.get("release_time") or raw.get("arrival_time")
-                or raw.get("release") or 0.0
-            ),
-            deadline=first_optional_float("deadline", "due", "due_date"),
+            release_time=release_time,
+            deadline=optional_non_negative("deadline", "due", "due_date"),
             resources=resources,
-            optimistic=first_optional_float("optimistic", "opt", "best_case"),
-            pessimistic=first_optional_float("pessimistic", "pess", "worst_case"),
+            optimistic=optional_non_negative("optimistic", "opt", "best_case"),
+            pessimistic=optional_non_negative("pessimistic", "pess", "worst_case"),
             depends_on=cls._coerce_str_list(dependency_value),
             wbs_code=first_text("wbs_code"),
             exclusions=first_text("exclusions"),
             deliverable_format=first_text("deliverable_format"),
             deliverable_recipient=first_text("deliverable_recipient"),
-            cost=None if cost_raw in (None, "") else float(cost_raw),
+            cost=cost,
             charge_code=first_text("charge_code"),
             management_owner=first_text("management_owner"),
             assumptions=first_text("assumptions"),
@@ -317,26 +385,50 @@ class AgentProfile:
 
     @classmethod
     def from_dict(cls, raw: dict) -> "AgentProfile":
+        agent_id = str(raw.get("id") or "").strip()
+        if not agent_id:
+            raise ValueError("Agent ID 不能为空")
+        capacity_value = raw.get("capacity")
+        capacity = (
+            4 if capacity_value in (None, "")
+            else _positive_int(capacity_value, f"Agent {agent_id} 的 capacity")
+        )
+        efficiency_value = raw.get("efficiency")
+        efficiency = (
+            1.0 if efficiency_value in (None, "")
+            else _positive_float(efficiency_value, f"Agent {agent_id} 的 efficiency")
+        )
+        cost_value = raw.get("cost_weight")
+        cost_weight = (
+            1.0 if cost_value in (None, "")
+            else _non_negative_float(cost_value, f"Agent {agent_id} 的 cost_weight")
+        )
+        available_value = raw.get("available_from")
+        available_from = (
+            0.0 if available_value in (None, "")
+            else _non_negative_float(available_value, f"Agent {agent_id} 的 available_from")
+        )
+        resources: dict[str, float] = {}
+        raw_resources = raw.get("resource_capacity") or raw.get("resource_limits") or {}
+        if isinstance(raw_resources, dict):
+            for key, value in raw_resources.items():
+                resources[str(key)] = _non_negative_float(
+                    value, f"Agent {agent_id} 的资源 {key}"
+                )
         return cls(
-            id=str(raw["id"]),
-            name=str(raw.get("name") or raw["id"]),
+            id=agent_id,
+            name=str(raw.get("name") or agent_id),
             role=str(raw.get("role") or ""),
             color=str(raw.get("color") or "#64748b"),
             icon=str(raw.get("icon") or "•"),
             skills=[str(s) for s in (raw.get("skills") or [])],
             skill_aliases=[str(s) for s in (raw.get("skill_aliases") or [])],
-            capacity=int(raw.get("capacity") or 4),
-            efficiency=float(raw.get("efficiency") or 1.0),
-            cost_weight=float(raw.get("cost_weight") or 1.0),
+            capacity=capacity,
+            efficiency=efficiency,
+            cost_weight=cost_weight,
             enabled=bool(raw.get("enabled", True)),
-            available_from=float(raw.get("available_from") or 0.0),
-            resource_capacity={
-                str(key): float(value)
-                for key, value in (
-                    raw.get("resource_capacity")
-                    or raw.get("resource_limits") or {}
-                ).items()
-            },
+            available_from=available_from,
+            resource_capacity=resources,
         )
 
     def to_dict(self) -> dict:
@@ -430,6 +522,10 @@ class TaskAssignment:
     duration: float = 0.0          # 实际执行时长 = effort / efficiency
     wait_reason: str = ""
     wait_kind: str = ""            # dependency / resource / capacity / availability / release / ""
+    # 上游追溯字段：从 TaskSpec 带到输出指派，供覆盖校验与宿主回链。
+    owner_role: str = ""
+    requirement_ids: list[str] = field(default_factory=list)
+    acceptance_ids: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, raw: dict) -> "TaskAssignment":
@@ -447,6 +543,9 @@ class TaskAssignment:
             duration=float(raw.get("duration", 0.0)),
             wait_reason=str(raw.get("wait_reason", "")),
             wait_kind=str(raw.get("wait_kind", "")),
+            owner_role=str(raw.get("owner_role", "")),
+            requirement_ids=[str(item) for item in (raw.get("requirement_ids") or [])],
+            acceptance_ids=[str(item) for item in (raw.get("acceptance_ids") or [])],
         )
 
     def to_dict(self) -> dict:
@@ -464,6 +563,9 @@ class TaskAssignment:
             "duration": round(self.duration, 2),
             "wait_reason": self.wait_reason,
             "wait_kind": self.wait_kind,
+            "owner_role": self.owner_role,
+            "requirement_ids": list(self.requirement_ids),
+            "acceptance_ids": list(self.acceptance_ids),
         }
 
 

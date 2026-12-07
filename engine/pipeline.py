@@ -179,6 +179,7 @@ def generate(
                     decomposition["tasks"],
                     settings=settings,
                     use_llm=True,
+                    edges=decomposition.get("edges") or [],
                 )
                 orchestration = external_result.legacy
                 engine = "external-orchestrator"
@@ -252,6 +253,12 @@ def generate(
             "degraded_reason": degraded_reason,
             "llm_calls": llm_calls,
             "orchestrator": orchestrator_meta,
+            "orchestration_config": (
+                external_result.meta.get("config") if external_result is not None else None
+            ),
+            "orchestration_summary": (
+                external_result.meta.get("summary") if external_result is not None else ""
+            ),
         },
         warnings=warnings,
         orchestration_snapshot=(

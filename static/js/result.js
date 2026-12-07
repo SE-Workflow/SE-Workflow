@@ -369,13 +369,28 @@
       criticalPath.reverse();
     }
 
-    const snapshot = plan.orchestration && !plan.orchestration.stale ? plan.orchestration : null;
-    const snapshotStale = Boolean(plan.orchestration && plan.orchestration.stale);
+    const snapshotCandidate = (!state.dirty && plan.orchestration && !plan.orchestration.stale)
+      ? plan.orchestration
+      : null;
+    const snapshot = (
+      snapshotCandidate
+      && Array.isArray(snapshotCandidate.assignments)
+      && snapshotCandidate.assignments.length
+      && Array.isArray(snapshotCandidate.critical_path)
+      && snapshotCandidate.critical_path.length
+    ) ? snapshotCandidate : null;
+    const snapshotStale = Boolean(
+      !snapshot || (plan.orchestration && plan.orchestration.stale) || state.dirty
+    );
     if (snapshotStale) {
       nodes.forEach((node) => {
         node.scheduled_start = null;
         node.scheduled_finish = null;
         node.scheduled_duration = null;
+        node.assignment_source = "";
+        node.assignment_score = null;
+        node.assignment_overridden = false;
+        node.assignment_reason = "";
         node.data_ready = null;
         node.wait_reason = "";
         node.wait_kind = "";
@@ -550,33 +565,36 @@
           );
     });
 
-    // ---- 必需依赖：关键链 + 每个任务的主依赖（前驱中完成最晚的那条）。
-    // 其余边仍保留在数据里，只在默认画布上收起，避免满屏细线。
-    keptEdges.forEach((edge) => {
-      edge.essential = Boolean(edge.critical);
-    });
-    const finishOfTask = (id) => {
-      const node = nodeMap.get(id);
-      if (!node) return 0;
-      return (
-        numOrNull(node.scheduled_finish) ??
-        numOrNull(node.earliest_finish) ??
-        numOrNull(node.cpm_earliest_finish) ??
-        0
-      );
-    };
-    const incomingEdges = new Map();
-    keptEdges.forEach((edge) => {
-      if (!incomingEdges.has(edge.to)) incomingEdges.set(edge.to, []);
-      incomingEdges.get(edge.to).push(edge);
-    });
-    incomingEdges.forEach((edges) => {
-      const primary = edges.slice().sort((a, b) =>
-        finishOfTask(b.from) - finishOfTask(a.from) ||
-        (b.critical ? 1 : 0) - (a.critical ? 1 : 0)
-      )[0];
-      if (primary) primary.essential = true;
-    });
+    // ---- 必需依赖：优先使用后端 finalize_plan 的统一标记；
+    // 旧 plan 没有 edge.essential 时才在前端按同一规则兜底。
+    const hasCanonicalEssential = keptEdges.every((edge) => typeof edge.essential === "boolean");
+    if (!hasCanonicalEssential) {
+      keptEdges.forEach((edge) => {
+        edge.essential = Boolean(edge.critical);
+      });
+      const finishOfTask = (id) => {
+        const node = nodeMap.get(id);
+        if (!node) return 0;
+        return (
+          numOrNull(node.scheduled_finish) ??
+          numOrNull(node.earliest_finish) ??
+          numOrNull(node.cpm_earliest_finish) ??
+          0
+        );
+      };
+      const incomingEdges = new Map();
+      keptEdges.forEach((edge) => {
+        if (!incomingEdges.has(edge.to)) incomingEdges.set(edge.to, []);
+        incomingEdges.get(edge.to).push(edge);
+      });
+      incomingEdges.forEach((edges) => {
+        const primary = edges.slice().sort((a, b) =>
+          finishOfTask(b.from) - finishOfTask(a.from) ||
+          (b.critical ? 1 : 0) - (a.critical ? 1 : 0)
+        )[0];
+        if (primary) primary.essential = true;
+      });
+    }
 
     // ---- 并行分组：保留 LLM 显式标注，再自动补同层分组
     const namedGroups = (Array.isArray(plan.parallel_groups) ? plan.parallel_groups : [])
@@ -692,7 +710,10 @@
       edge_kinds: Object.entries(EDGE_KINDS)
         .filter(([kind]) => kind === "dependency" || keptEdges.some((edge) => edge.kind === kind))
         .map(([kind, meta]) => ({ kind, ...meta })),
-      critical: { label: "关键链", color: CRITICAL_COLOR },
+      critical: {
+        label: snapshotFresh ? "关键链" : "关键路径（CPM 估算）",
+        color: CRITICAL_COLOR,
+      },
       stages: stages.map((stage) => ({ level: stage.level, name: stage.name })),
       agents_used: agents.map((agent) => agent.id),
     };
@@ -942,9 +963,10 @@
       .join("、");
     const exec = executionTask(node.id);
     const execMeta = exec ? EXECUTION_META[exec.status] : null;
+    const hasHeft = node.scheduled_start != null && state.computed && state.computed.snapshotFresh;
     return [
       `<div class="tt-title">${esc(node.id)} · ${esc(node.name)}</div>`,
-      node.critical ? '<span class="tt-badge">关键链任务</span>' : "",
+      node.critical ? `<span class="tt-badge">${hasHeft ? "关键链任务" : "关键路径任务"}</span>` : "",
       execMeta
         ? `<span class="tt-badge exec-badge">${esc(execMeta.icon)} 执行状态：${esc(execMeta.label)}</span>`
         : "",
@@ -965,10 +987,10 @@
       `<div class="tt-row"><span class="tt-key">阶段</span><span class="tt-val">${esc(
         node.stage
       )} · 第 ${node.level + 1} 层</span></div>`,
-      `<div class="tt-row"><span class="tt-key">HEFT</span><span class="tt-val">第 ${fmt(
+      `<div class="tt-row"><span class="tt-key">${hasHeft ? "HEFT" : "CPM"}</span><span class="tt-val">第 ${fmt(
         node.scheduled_start ?? node.earliest_start
       )}–${fmt(node.scheduled_finish ?? node.earliest_finish)} 天${
-        node.scheduled_start != null ? ` · 时长 ${fmt(node.scheduled_duration)} 天` : ""
+        hasHeft ? ` · 时长 ${fmt(node.scheduled_duration)} 天` : "（估算）"
       }</span></div>`,
       `<div class="tt-row"><span class="tt-key">CPM</span><span class="tt-val">ES ${fmt(
         node.cpm_earliest_start ?? node.earliest_start
@@ -1663,6 +1685,21 @@
 
   const VIEWS = ["decompose", "graph", "document", "schedule"];
 
+  function reloadScheduleFrame(force) {
+    const frame = $("schedule-frame");
+    if (!frame) return;
+    const base = frame.dataset.src || frame.getAttribute("src") || "";
+    if (!base) return;
+    frame.dataset.src = base;
+    if (force) {
+      const url = new URL(base, window.location.href);
+      url.searchParams.set("_ts", String(Date.now()));
+      frame.setAttribute("src", url.toString());
+    } else if (!frame.getAttribute("src")) {
+      frame.setAttribute("src", base);
+    }
+  }
+
   function switchView(view) {
     if (!VIEWS.includes(view)) return;
     if (state.activeView === view) return;
@@ -1695,10 +1732,8 @@
       loadDocument();
     }
     if (view === "schedule") {
-      const frame = $("schedule-frame");
-      if (frame && !frame.getAttribute("src")) {
-        frame.setAttribute("src", frame.dataset.src || "");
-      }
+      // 每次进入都按当前方案重新加载，避免保存/补算后还看旧 iframe。
+      reloadScheduleFrame(true);
     }
   }
 
@@ -2042,7 +2077,7 @@
           <div><span>层级</span><b>第 ${node.level + 1} 层</b></div>
           <div><span>${node.scheduled_start != null ? "HEFT 排期" : "CPM 估算"}</span><b>第 ${fmt(node.scheduled_start ?? node.earliest_start)}–${fmt(node.scheduled_finish ?? node.earliest_finish)} 天</b></div>
           <div><span>CPM 时差</span><b>${fmt(node.slack)} 天 ${node.cpm_critical ? "· CPM 关键" : ""}</b></div>
-          <div><span>关键链</span><b>${node.schedule_critical ? "是" : "否"}</b></div>
+          <div><span>${node.scheduled_start != null ? "关键链" : "关键路径"}</span><b>${node.schedule_critical ? "是" : "否"}</b></div>
           <div><span>等待原因</span><b>${esc(node.wait_reason || "无")}</b></div>
         </div>
 
@@ -2259,11 +2294,71 @@
   // ------------------------------------------------------------------
   // 编辑操作
   // ------------------------------------------------------------------
+  // 编辑任何节点/边后，旧 HEFT 排期不再是当前方案的排期：先在前端
+  // 失效快照并清掉节点上的排期字段，保存后由服务端补算。否则页面会在
+  // 编辑后继续把旧 scheduled_* 画成“Agent 排期”，并可能误标关键链。
+  function invalidateScheduleSnapshot(reason) {
+    const plan = state.plan;
+    if (!plan) return;
+    plan.meta = plan.meta || {};
+    plan.meta.schedule_stale = true;
+    if (plan.orchestration && typeof plan.orchestration === "object") {
+      plan.orchestration.stale = true;
+      plan.orchestration.stale_reason = reason || "方案已编辑，旧 HEFT 排期失效。";
+    }
+    const scheduleFields = [
+      "scheduled_start", "scheduled_finish", "scheduled_duration",
+      "assignment_source", "assignment_score", "assignment_overridden",
+      "assignment_reason", "assignment_score_note", "data_ready",
+      "wait_reason", "wait_kind",
+    ];
+    (plan.nodes || []).forEach((node) => {
+      scheduleFields.forEach((key) => { node[key] = null; });
+      node.schedule_critical = false;
+      node.critical = Boolean(node.cpm_critical);
+    });
+    (plan.edges || []).forEach((edge) => {
+      // 旧 essential 是上一次 HEFT 边集的产物；图编辑后必须让
+      // computePlan 按最新依赖重新选主依赖，不能继续沿用。
+      delete edge.essential;
+      edge.critical = false;
+    });
+    plan.critical_path = Array.isArray(plan.cpm_critical_path)
+      ? plan.cpm_critical_path.slice()
+      : [];
+    (plan.stages || []).forEach((stage) => {
+      stage.start = null;
+      stage.finish = null;
+      stage.peak = 0;
+      stage.parallel = false;
+      stage.waiting = 0;
+    });
+    if (plan.stats) {
+      plan.stats.schedule_makespan = null;
+      plan.stats.schedule_critical_nodes = 0;
+      plan.stats.heft_assigned = 0;
+      plan.stats.waiting_nodes = 0;
+      plan.stats.orchestrator_health = null;
+      plan.stats.orchestrator_makespan = null;
+      plan.stats.avg_parallelism = 0;
+    }
+    if (plan.legend && plan.legend.critical) {
+      plan.legend.critical.label = "关键路径（CPM 估算）";
+    }
+    const handoff = document.querySelector(".handoff-banner");
+    if (handoff) {
+      handoff.classList.add("is-stale");
+      const note = handoff.querySelector(".handoff-note");
+      if (note) note.textContent = "方案已编辑，HEFT 排期待保存后重算。";
+    }
+  }
+
   function markDirty() {
     state.dirty = true;
     state.plan.meta = state.plan.meta || {};
     state.plan.meta.edited = true;
     state.plan.meta.edited_at = new Date().toLocaleString("zh-CN", { hour12: false });
+    invalidateScheduleSnapshot();
     updateSaveState();
     renderMetaChips();
   }
@@ -2433,6 +2528,7 @@
       state.execution = null;
       if (!state.documentDirty) state.documentLoaded = false;
       renderGraph({ preserveView: true });
+      reloadScheduleFrame(true);
       updateExecutionToolbar();
       if (state.activeView === "document" && !state.documentDirty) {
         loadDocument(true);
@@ -2764,6 +2860,9 @@
     if (meta.model) chips.push(`<span class="chip muted-chip">${esc(meta.model)}</span>`);
     if (meta.generated_at) chips.push(`<span class="chip muted-chip">生成于 ${esc(meta.generated_at)}</span>`);
     if (meta.edited) chips.push('<span class="chip edited-chip">已编辑</span>');
+    if ((state.plan.orchestration && state.plan.orchestration.stale) || meta.schedule_stale) {
+      chips.push('<span class="chip edited-chip">HEFT 待重算</span>');
+    }
     container.innerHTML = chips.join("");
   }
 

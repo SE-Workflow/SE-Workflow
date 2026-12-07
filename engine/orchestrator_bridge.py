@@ -79,27 +79,71 @@ DEFAULT_AGENT_CAPACITY = 4
 DEFAULT_AGENT_RESOURCE_CAPACITY = {"cpu": 4.0}
 
 
-def agent_catalog() -> dict[str, dict]:
+def agent_catalog(tasks: list[dict] | None = None) -> dict[str, dict]:
     """把主项目 AGENTS 配置转成外部引擎可识别的目录。
 
     不能只转 id/name/role/color/icon：容量、效率、技能、多维资源、成本权重、
     可用时间都是 Filter/Score 的输入，丢掉它们会让 HEFT 退化成“只按建议分”。
+
+    任务声明了 cpu 之外的资源（如 gpu）时，按任务峰值补足容量，避免 Agent
+    因“未声明该资源”被全部过滤；显式配置的容量不会被调低。
     """
+    per_agent_peaks: dict[str, dict[str, float]] = {}
+    global_peaks: dict[str, float] = {}
+    for task in tasks or []:
+        if not isinstance(task, dict):
+            continue
+        agent_id = str(task.get("suggested_agent") or task.get("agent") or "")
+        for name, value in _as_dict(task.get("resources")).items():
+            try:
+                peak = float(value)
+            except (TypeError, ValueError):
+                continue
+            if peak <= 0:
+                continue
+            key = str(name)
+            global_peaks[key] = max(global_peaks.get(key, 0.0), peak)
+            if agent_id:
+                bucket = per_agent_peaks.setdefault(agent_id, {})
+                bucket[key] = max(bucket.get(key, 0.0), peak)
+
     catalog: dict[str, dict] = {}
     for agent_id, meta in AGENTS.items():
+        resource_capacity = dict(
+            meta.get("resource_capacity") or DEFAULT_AGENT_RESOURCE_CAPACITY
+        )
+        for name, peak in global_peaks.items():
+            resource_capacity[name] = max(
+                float(resource_capacity.get(name, 0.0)), peak
+            )
+        for name, peak in per_agent_peaks.get(agent_id, {}).items():
+            resource_capacity[name] = max(
+                float(resource_capacity.get(name, 0.0)), peak
+            )
         item = {
             "id": agent_id,
             "name": meta.get("name", agent_id),
             "role": meta.get("role", ""),
             "color": meta.get("color", "#64748b"),
             "icon": meta.get("icon", "•"),
-            "capacity": int(meta.get("capacity", DEFAULT_AGENT_CAPACITY) or DEFAULT_AGENT_CAPACITY),
-            "efficiency": float(meta.get("efficiency", 1.0) or 1.0),
-            "cost_weight": float(meta.get("cost_weight", 1.0) or 1.0),
-            "available_from": float(meta.get("available_from", 0.0) or 0.0),
-            "resource_capacity": dict(
-                meta.get("resource_capacity") or DEFAULT_AGENT_RESOURCE_CAPACITY
+            "capacity": (
+                DEFAULT_AGENT_CAPACITY
+                if meta.get("capacity") in (None, "")
+                else int(meta["capacity"])
             ),
+            "efficiency": (
+                1.0 if meta.get("efficiency") in (None, "")
+                else float(meta["efficiency"])
+            ),
+            "cost_weight": (
+                1.0 if meta.get("cost_weight") in (None, "")
+                else float(meta["cost_weight"])
+            ),
+            "available_from": (
+                0.0 if meta.get("available_from") in (None, "")
+                else float(meta["available_from"])
+            ),
+            "resource_capacity": resource_capacity,
         }
         if meta.get("skills"):
             item["skills"] = list(meta["skills"])
@@ -175,6 +219,14 @@ def task_payload_from_tasks(
             "wbs_code": str(task.get("wbs_code") or ""),
             "module_id": str(task.get("module_id") or ""),
             "work_package_id": str(task.get("work_package_id") or ""),
+            "owner_role": str(task.get("owner_role") or ""),
+            "requirement_ids": list(task.get("requirement_ids") or []),
+            "acceptance_ids": list(task.get("acceptance_ids") or []),
+            "upstream_status": str(task.get("upstream_status") or ""),
+            "deliverables": list(task.get("deliverables") or []),
+            "steps": list(task.get("steps") or []),
+            "inputs": list(task.get("inputs") or []),
+            "outputs": list(task.get("outputs") or []),
         }
         payload.append(item)
     return payload
@@ -197,7 +249,7 @@ def _enrich_assignments(legacy: dict) -> None:
         agent = AGENTS.get(item.get("agent", ""), {})
         role = str(item.get("role") or "")
         duty = str(agent.get("role") or "")
-        if duty:
+        if duty and duty not in role:
             item["role"] = f"{duty}；{role}" if role else duty
 
 
@@ -216,7 +268,7 @@ def orchestrate(
         raise ExternalOrchestrationError("没有可编排的任务", hint="请先完成任务分解。")
 
     specs = tasks_from_decomposition({"tasks": payload})
-    agents = agents_from_catalog(agent_catalog())
+    agents = agents_from_catalog(agent_catalog(payload))
     if not agents:
         raise ExternalOrchestrationError("Agent 目录为空", hint="请检查 config/agents.py。")
 
@@ -300,122 +352,101 @@ def _peak_concurrency(intervals: list[tuple[float, float]]) -> int:
     return peak
 
 
-def apply_schedule_to_plan(plan: dict, result: ExternalOrchestrationResult) -> dict:
-    """把一次 HEFT 结果回填到统一 plan，避免结果页/甘特图再各算一套。"""
-    assignments = result.plan.assignment_map()
-    cp_set = set(result.plan.critical_path)
-    nodes = plan.get("nodes") or []
-    for node in nodes:
-        assignment = assignments.get(str(node.get("id")))
-        if assignment is None:
-            continue
-        node["scheduled_start"] = round(assignment.start, 2)
-        node["scheduled_finish"] = round(assignment.finish, 2)
-        node["scheduled_duration"] = round(assignment.duration, 2)
-        node["assignment_source"] = assignment.source
-        node["assignment_score"] = round(assignment.score.total_score, 4)
-        node["assignment_overridden"] = assignment.overridden
-        node["assignment_reason"] = assignment.override_reason
-        node["data_ready"] = round(assignment.data_ready, 2)
-        node["wait_reason"] = assignment.wait_reason
-        node["wait_kind"] = assignment.wait_kind
-        node["schedule_critical"] = node.get("id") in cp_set
-        node["critical"] = node.get("id") in cp_set
-        node["role"] = node.get("role") or "主责承接"
-        node["agent"] = assignment.agent_id
-        meta = AGENTS.get(assignment.agent_id) or {}
-        node["agent_name"] = meta.get("name", assignment.agent_id)
-        node["agent_color"] = meta.get("color", "#64748b")
-        node["agent_icon"] = meta.get("icon", "•")
-        node["agent_role"] = meta.get("role", "")
+def _schedule_payload(result: ExternalOrchestrationResult) -> dict:
+    """把外部结果转成 finalize_plan 需要的 schedule 结构。
 
-    plan["critical_path"] = list(result.plan.critical_path)
-    plan["cpm_critical_path"] = plan.get("cpm_critical_path") or []
-    plan["orchestration"] = result.plan.to_dict()
-    legend = plan.setdefault("legend", {})
-    legend.setdefault("critical", {})["label"] = "关键链（实际排期）"
-    document = plan.get("agent_document")
+    ``OrchestrationPlan.to_dict()`` 的 assignments 是 list；``finalize_plan``
+    需要按 task_id 索引的 dict，并且要带上 legacy 层补全后的业务角色和
+    追溯编号。这里显式转换，避免两个消费方各用一套结构。
+    """
+    snapshot = result.plan.to_dict()
+    assignments = {
+        item.task_id: item.to_dict()
+        for item in result.plan.assignments
+    }
+    legacy_assignments = (result.legacy or {}).get("assignments") or {}
+    for task_id, item in assignments.items():
+        legacy_item = legacy_assignments.get(task_id) or {}
+        for key in ("role", "owner_role", "requirement_ids", "acceptance_ids"):
+            value = legacy_item.get(key)
+            if value not in (None, "", []):
+                item[key] = value
+    return {
+        **snapshot,
+        "assignments": assignments,
+    }
+
+
+def apply_schedule_to_plan(plan: dict, result: ExternalOrchestrationResult) -> dict:
+    """把一次 HEFT 结果回填到统一 plan。
+
+    采用 copy-on-write：所有修改先落在 working 副本上，只有 finalize 成功
+    后才替换原 plan。这样保存/补算中途失败不会留下“节点已改、边还没改”的
+    部分快照，也不会把旧 scheduled_* 与新 assignment 混在一起。
+    """
+    if not isinstance(plan, dict):
+        raise ValueError("plan 必须是 JSON 对象")
+    import copy
+
+    from .schema import finalize_plan
+
+    working = copy.deepcopy(plan)
+    snapshot = result.plan.to_dict()
+    schedule = _schedule_payload(result)
+
+    meta = dict(working.get("meta") or {})
+    orchestrator = dict(meta.get("orchestrator") or {})
+    orchestrator.update(
+        {
+            "name": "agent-orchestrator",
+            "version": "1.2.0",
+            "mode": result.mode,
+            "policy": result.plan.policy.value,
+            "metrics": result.metrics,
+            "warnings": list(result.warnings or []),
+            "llm_degraded": bool(result.meta.get("llm_degraded")),
+            "requested_mode": result.meta.get("requested_mode"),
+            "config": result.meta.get("config"),
+        }
+    )
+    meta["orchestrator"] = orchestrator
+    meta["orchestration_config"] = dict(result.meta.get("config") or {})
+    meta["orchestration_summary"] = (
+        result.meta.get("summary")
+        or meta.get("orchestration_summary")
+        or ""
+    )
+
+    warnings = list(working.get("warnings") or []) + list(result.warnings or [])
+    finalized = finalize_plan(
+        requirement=working.get("requirement") or "",
+        nodes=working.get("nodes") or [],
+        edges=working.get("edges") or [],
+        stages=working.get("stages") or [],
+        meta=meta,
+        warnings=warnings,
+        parallel_groups=working.get("parallel_groups") or [],
+        schedule=schedule,
+    )
+    for key, value in finalized.items():
+        working[key] = value
+
+    working["orchestration"] = snapshot
+    document = working.get("agent_document")
     if isinstance(document, dict) and document.get("markdown"):
         document["stale"] = True
+        document["stale_reason"] = "排期已更新，请重新生成编排文档。"
 
-    node_by_id = {str(node.get("id")): node for node in nodes}
-    critical_pairs = {
-        (str(link.get("from")), str(link.get("to")))
-        for link in (result.plan.critical_links or [])
-    }
-    for edge in plan.get("edges") or []:
-        source = node_by_id.get(str(edge.get("from")))
-        target = node_by_id.get(str(edge.get("to")))
-        edge["critical"] = bool(
-            (str(edge.get("from")), str(edge.get("to"))) in critical_pairs
-            or (
-                source
-                and target
-                and source.get("schedule_critical")
-                and target.get("schedule_critical")
-                and source.get("scheduled_finish") is not None
-                and target.get("scheduled_start") is not None
-                and abs(source["scheduled_finish"] - target["scheduled_start"]) <= 1e-6
-            )
-        )
-
-    # 阶段按真实排期回填；同层不再自动等同“可并行”
-    for stage in plan.get("stages") or []:
-        members = [
-            assignments[node_id]
-            for node_id in stage.get("node_ids") or []
-            if node_id in assignments
-        ]
-        if not members:
-            continue
-        stage["start"] = round(min(item.start for item in members), 2)
-        stage["finish"] = round(max(item.finish for item in members), 2)
-        stage["peak"] = _peak_concurrency(
-            [(item.start, item.finish) for item in members]
-        )
-        stage["waiting"] = sum(
-            1 for item in members
-            if item.wait_kind and item.start > item.data_ready + 1e-6
-        )
-        stage["parallel"] = stage["peak"] > 1
-
-    stats = plan.setdefault("stats", {})
-    stats["schedule_makespan"] = round(
-        max((item.finish for item in result.plan.assignments), default=0.0), 2
-    )
-    stats["critical_nodes"] = sum(
-        1 for node in plan.get("nodes") or [] if node.get("cpm_critical")
-    )
-    stats["schedule_critical_nodes"] = len(result.plan.critical_path)
-    parallel_ids = {
-        node_id
-        for stage in (plan.get("stages") or []) if stage.get("parallel")
-        for node_id in stage.get("node_ids") or []
-    }
-    stats["parallel_nodes"] = len(parallel_ids)
-    stats["parallel_ratio"] = (
-        round(len(parallel_ids) / len(plan.get("nodes") or []), 2)
-        if plan.get("nodes") else 0
-    )
-    stats["avg_parallelism"] = (
-        (result.plan.metrics or {}).get("parallelism", {}).get("avg_concurrency")
-        or stats.get("avg_parallelism")
-    )
-    stats["heft_assigned"] = len(result.plan.assignments)
-    stats["waiting_nodes"] = sum(
-        1 for item in result.plan.assignments
-        if item.wait_kind and item.start > item.data_ready + 1e-6
-    )
-    stats["orchestrator_health"] = (result.plan.metrics or {}).get("health_score")
-    stats["orchestrator_makespan"] = (result.plan.metrics or {}).get("makespan")
+    plan.clear()
+    plan.update(working)
     return plan
 
 
 def ensure_schedule_snapshot(plan: dict) -> dict:
     """旧方案没有 HEFT 快照时补算一次并回填，避免前端退回 CPM。
 
-    只迁移没有快照 / 快照已标记 stale 的方案；失败时保留原计划并返回，
-    不让一个可视化补算把页面打挂。
+    只迁移没有快照 / 快照已标记 stale 的方案；失败时不写半成品，只把
+    现有快照标成 stale，下一次入口会继续尝试补算。
     """
     snapshot = plan.get("orchestration")
     if isinstance(snapshot, dict) and snapshot and not snapshot.get("stale"):
@@ -424,6 +455,15 @@ def ensure_schedule_snapshot(plan: dict) -> dict:
         apply_schedule_to_plan(plan, orchestrate_from_plan(plan, prefer_snapshot=False))
     except Exception as exc:  # noqa: BLE001 - 兼容旧数据，失败只告警
         LOGGER.warning("补算 HEFT 排期失败（plan=%s）：%s", plan.get("id"), str(exc)[:200])
+        current = plan.get("orchestration")
+        if isinstance(current, dict):
+            current["stale"] = True
+            current["stale_reason"] = f"HEFT 补算失败：{str(exc)[:180]}"
+        else:
+            plan["orchestration"] = {
+                "stale": True,
+                "stale_reason": f"HEFT 补算失败：{str(exc)[:180]}",
+            }
     return plan
 
 
@@ -437,9 +477,8 @@ def result_from_snapshot(plan: dict) -> ExternalOrchestrationResult | None:
     except Exception:  # noqa: BLE001 - 旧快照损坏时回退重算
         LOGGER.warning("plan 中的编排快照无法解析，将重新计算", exc_info=True)
         return None
-    specs = tasks_from_decomposition(
-        {"tasks": task_payload_from_plan(plan)}
-    )
+    payload = task_payload_from_plan(plan)
+    specs = tasks_from_decomposition({"tasks": payload})
     raw_profiles = (orchestration_plan.meta or {}).get("agent_profiles") or []
     agents = [
         AgentProfile.from_dict(item)
@@ -447,7 +486,7 @@ def result_from_snapshot(plan: dict) -> ExternalOrchestrationResult | None:
         if isinstance(item, dict) and item.get("id")
     ]
     if not agents:
-        agents = agents_from_catalog(agent_catalog())
+        agents = agents_from_catalog(agent_catalog(payload))
     legacy = to_legacy_orchestration(orchestration_plan)
     _enrich_assignments(legacy)
     return ExternalOrchestrationResult(
@@ -476,10 +515,16 @@ def orchestrate_from_plan(
         snapshot_result = result_from_snapshot(plan)
         if snapshot_result is not None:
             return snapshot_result
-    config = OrchestrationConfig(
-        reduce_edges=False,
-        honor_suggestion=True,
-        suggestion_tolerance=0.15,
+    raw_meta = plan.get("meta") or {}
+    raw_config = raw_meta.get("orchestration_config") or raw_meta.get("config")
+    config = (
+        OrchestrationConfig.from_dict(raw_config)
+        if isinstance(raw_config, dict) and raw_config
+        else OrchestrationConfig(
+            reduce_edges=False,
+            honor_suggestion=True,
+            suggestion_tolerance=0.15,
+        )
     )
     requirement = plan.get("requirement") or ""
     if isinstance(requirement, dict):
