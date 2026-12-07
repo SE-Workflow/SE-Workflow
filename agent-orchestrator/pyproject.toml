@@ -1,0 +1,90 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-orchestrator"
+description = "独立、可移植、零第三方运行时依赖的多 Agent 编排与任务分配引擎"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Agent Orchestrator Authors" }]
+keywords = ["agent", "orchestration", "scheduling", "HEFT", "DAG", "WBS"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Libraries",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dynamic = ["version"]
+
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "coverage>=7.0",
+    "ruff>=0.4",
+    "mypy>=1.8",
+]
+
+[project.urls]
+Homepage = "https://github.com/wwr0327/agent-orchestrator"
+
+[project.scripts]
+agent-orchestrator = "agent_orchestrator.server:main"
+
+[tool.setuptools]
+packages = ["agent_orchestrator", "agent_orchestrator.llm"]
+
+[tool.setuptools.dynamic]
+version = { attr = "agent_orchestrator.__version__" }
+
+# ---------------------------------------------------------------------
+# Ruff：lint + import 排序，规则保持克制，避免与现有代码风格冲突
+# ---------------------------------------------------------------------
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP"]
+ignore = [
+    "E501",  # 行长由人工把控，不强制
+    "E741",  # 允许简短变量名
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+"tests/*" = ["F401", "F811"]
+
+# ---------------------------------------------------------------------
+# Coverage：只统计生产包，测试与示例不计入
+# ---------------------------------------------------------------------
+[tool.coverage.run]
+source = ["agent_orchestrator"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
+
+# ---------------------------------------------------------------------
+# mypy：类型检查（可选，CI 中以非阻断方式运行）
+# ---------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.9"
+warn_unused_ignores = true
+warn_redundant_casts = true
+ignore_missing_imports = true
