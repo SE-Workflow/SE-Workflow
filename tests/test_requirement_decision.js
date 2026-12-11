@@ -32,6 +32,15 @@ test('review escalation shows review remediation instead of discussion', () => {
   assert.doesNotMatch(html,/最新候选方案/);
 });
 
+test('scope arbitration displays original sources, impact and suggested change', () => {
+  const pending = [{issue_id:'REV-001-product-01', originals:{'DEC-001':'保留本地录入'},
+    suggested_fix:'加入同步', reason:'首版范围变更', impact:'新增授权 <check>', affected_sections:['A.scope_in']}];
+  const html = render({...state(),escalation:'review'}, pending);
+  for (const value of ['DEC-001', '保留本地录入', '加入同步', '首版范围变更', 'A.scope_in', '&lt;check&gt;']) {
+    assert.ok(html.includes(value));
+  }
+});
+
 // Check the default reading surface, excluding every collapsed evidence section.
 function visibleText(html) {
   let depth=0,result='';

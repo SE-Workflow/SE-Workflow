@@ -25,8 +25,32 @@ def saved_states():
 
 
 def is_approved_spec(state, spec):
-    return (state.mode == spec.run_mode == "model" and spec.status == "frozen"
-            and bool(spec.approval_id))
+    if state.mode != "model" or spec.status != "frozen":
+        return False
+    approval = modules()["approval"]
+    if approval.frozen_spec_errors(spec, state.run_id):
+        return False
+    if modules()["state_machine"].is_core(state):
+        try:
+            design_bundle(state, str(spec.version))
+        except ValueError:
+            return False
+    record = approval.approval_record(spec)
+    return [entry for entry in state.human_decisions if entry.decision_id == spec.approval_id] == [record]
+
+
+def design_bundle(state, version="latest-approved", design_version=None, *, allow_mock=False):
+    m = modules()
+    if (not m["state_machine"].is_core(state) or state.stage != "COMPLETED"
+            or (state.mode == "mock" and not allow_mock)):
+        raise ValueError("请先确认当前设计规格，再交接任务分解。")
+    m["artifacts"].require_current(state, "handoff")
+    handoff = m["artifacts"].handoff_data(state)
+    if version not in {"latest-approved", str(handoff.requirements_version)}:
+        raise ValueError("交接引用的需求版本已失效，请从需求工作页重新打开。")
+    if design_version is not None and str(design_version) != str(handoff.design_version):
+        raise ValueError("交接引用的设计版本已失效，请从需求工作页重新打开。")
+    return handoff
 
 
 def approved_spec(run_id, version):
@@ -39,7 +63,7 @@ def approved_spec(run_id, version):
     for spec in specs:
         if is_approved_spec(state, spec):
             return spec
-    raise ValueError("规格须来自真实运行，且已冻结并具有审批编号。")
+    raise ValueError("规格须来自真实运行，且冻结内容、版本、审批记录与交接校验一致。")
 
 
 @source_bp.get("/api/integration/projects")
@@ -68,7 +92,12 @@ def integration_versions(run_id):
 @source_bp.get("/api/integration/projects/<run_id>/requirements/<version>")
 def integration_spec(run_id, version):
     spec = approved_spec(run_id, version)
-    raw = (modules()["reports"].json_text(spec) + "\n").encode("utf-8")
+    data = spec.model_dump(mode="json")
+    if spec.workflow_profile == "core":
+        state = store().load(run_id)
+        handoff = design_bundle(state, str(spec.version))
+        data["design_handoff"] = handoff.model_dump(mode="json")
+    raw = (modules()["reports"].json_text(data) + "\n").encode("utf-8")
     return Response(raw, mimetype="application/json", headers={
         "X-Source-Project": run_id,
         "X-Source-File": f"RequirementsSpec-v{spec.version:03}.json",

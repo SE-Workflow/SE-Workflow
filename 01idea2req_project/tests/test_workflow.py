@@ -39,6 +39,7 @@ def store(tmp_path):
 @pytest.fixture
 def settings():
     result = load_settings(ROOT / "config" / "settings.yaml")
+    result.workflow.mode = "legacy"
     result.model.retries = 0
     result.model.retry_delay_seconds = 0
     return result
@@ -130,6 +131,7 @@ def test_clarification_uses_a_new_grounded_value_for_an_existing_field():
     }), [original])
     revised = build_brief(IdeaDraft.model_validate({
         "fields": {"constraints": [{"value": "联网运行", "quote": correction}]},
+        "corrections": [{"field": "constraints", "prior_value": "离线运行", "quote": correction}],
     }), [original, correction], previous=previous)
     assert revised.confirmed_constraints == ["联网运行"]
 
@@ -484,6 +486,7 @@ def test_semantic_revision_reuses_verified_outline(store, settings):
     reviewed = set()
     issue = OpenIssue(issue_id="OI-099", agenda_id="AG-001", summary="试用目标待确认",
                       source_ids=[], decision_owner="试用负责人", status="deferred")
+    state.meeting.open_issues.append(issue)
     error = "FR-001 须把依赖 OI-099 的指标写为待确认"
 
     def revise(task, reply):
@@ -508,7 +511,6 @@ def test_semantic_revision_reuses_verified_outline(store, settings):
                 reviewed.add(state.specs[-1].version)
                 assert all(data["source_sections"][key] for key in checked[0]["details"]["source_ids"])
                 if len(state.specs) == 1:
-                    state.meeting.open_issues.append(issue)
                     return {"errors": [error]}
                 assert any(item["issue_id"] == issue.issue_id for item in data["open_issues"])
         return reply
@@ -641,17 +643,38 @@ def test_truncated_spec_body_keeps_the_saved_outline_and_first_section(store, se
     assert interrupted.requests == [("requirements_chapter", "overview"), ("requirements_chapter", "background")]
     assert "finish_reason=length" in failed.error
 
+    chapter_formats = []
+
     def wrap_detail(task, reply):
+        if task["job"] == "requirements_chapter":
+            part = task["data"]["part"]
+            response_format = task.get("response_format", "json")
+            chapter_formats.append((part, response_format))
+            if part == "background" and response_format == "json":
+                return '{"context":'
+            if response_format == "fields":
+                return "\n".join(
+                    f"{key}：{item}" for key, value in reply.items()
+                    for item in (value if isinstance(value, list) else [value])
+                )
+            return reply
         if task["job"] != "requirements" or task["data"]["item"]["name"] != first.name:
             return reply
         reply.update(kind_note="附加说明", kind="NFR", name="模型改写的名称", source_ids=["DEC-999"])
         return "需求详情如下\n```json\n" + json.dumps(reply, ensure_ascii=False) + "\n```\n生成结束"
 
+    config = Settings.for_run(failed.configuration)
+    config.model.retries = 1
+    failed.configuration = config.model_dump(mode="json")
     retry_failed(store, failed)
     advance(store, failed, EditedMock(wrap_detail))
     resumed = store.load(state.run_id)
     assert len(store.events(state.run_id, "requirements_plan_saved")) == 1
     assert [event["data"]["part"] for event in store.events(state.run_id, "requirements_sections_saved")].count("产品概述") == 1
+    assert chapter_formats == [
+        ("background", "json"), ("background", "fields"), ("constraints", "fields"), ("assumptions", "fields"),
+        ("interaction", "json"), ("technical", "json"),
+    ]
     assert resumed.stage == Stage.HUMAN_APPROVAL
     assert resumed.specs[-1].overview == overview and resumed.specs[-1].traceability.coverage == 1
     assert [item.details.name for item in resumed.specs[-1].requirements] == [item.name for item in outline.items]

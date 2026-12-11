@@ -1,13 +1,14 @@
 import math
 import os
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import yaml
 from dotenv import load_dotenv
 from pydantic import Field, field_validator, model_validator
 
-from .schemas import DISCUSSANTS, DecisionMode, Dimension, Model, Text, Topic
+from .schemas import DISCUSSANTS, DecisionMode, Dimension, IdeaField, Model, Reviewer, Text, Topic
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +35,15 @@ class ModelSettings(Model):
 
 
 class WorkflowSettings(Model):
+    mode: Literal["core", "lightweight", "legacy"] = "lightweight"
     completeness_threshold: float = Field(default=0.8, gt=0, le=1)
+    required_core_fields: list[IdeaField] = Field(
+        default_factory=lambda: [IdeaField.GOALS, IdeaField.TARGET_USERS, IdeaField.SCOPE, IdeaField.SUCCESS_CRITERIA],
+        min_length=1,
+    )
+    target_min_topics: int = Field(default=3, ge=0)
+    target_max_topics: int = Field(default=5, ge=1)
+    allow_topic_expansion: bool = True
     max_discussion_rounds: int = Field(default=3, ge=1)
     max_agenda_messages: int = Field(default=60, ge=1)
     max_agenda_tokens: int = Field(default=200_000, ge=1)
@@ -45,8 +54,30 @@ class WorkflowSettings(Model):
     vote_weights: dict[str, int] = Field(
         default_factory=lambda: dict(zip(DISCUSSANTS, (1, 1, 2, 1), strict=True))
     )
-    max_review_revisions: int = Field(default=3, ge=0)
+    max_review_revisions: int = Field(default=2, ge=0)
     max_validation_revisions: int = Field(default=2, ge=0)
+    max_unchanged_rounds: int = Field(default=2, ge=1)
+    max_stage_calls: int = Field(default=90, ge=1)
+    max_context_chars: int = Field(default=100_000, ge=4000)
+    max_output_tokens: int = Field(default=6144, ge=256, le=32768)
+    recent_discussion_turns: int = Field(default=4, ge=0)
+    full_discussion_context: bool = False
+    requirements_semantic_review: bool = False
+    # Production gates are enabled by default. This switch is useful for internal dry runs.
+    proposal_confirmation: bool = True
+
+    @model_validator(mode="after")
+    def valid_topic_targets(self) -> "WorkflowSettings":
+        if self.target_min_topics > self.target_max_topics:
+            raise ValueError("议题数量的目标下限不能超过目标上限")
+        return self
+
+    @field_validator("required_core_fields")
+    @classmethod
+    def unique_core_fields(cls, fields: list[IdeaField]) -> list[IdeaField]:
+        if len(set(fields)) != len(fields):
+            raise ValueError("核心澄清字段不能重复")
+        return fields
 
     @field_validator("vote_weights")
     @classmethod
@@ -57,11 +88,21 @@ class WorkflowSettings(Model):
 
 
 class ReviewSettings(Model):
+    default_reviewers: list[Reviewer] = Field(default_factory=lambda: ["product", "technical"])
+    partial_revision: bool = True
+    partial_recheck: bool = True
     threshold: float = Field(default=3.8, ge=1, le=5)
     max_spread: int = Field(default=2, ge=0, le=4)
     weights: dict[Dimension, float] = Field(default_factory=lambda: dict(zip(
         Dimension, (0.20, 0.25, 0.20, 0.15, 0.20), strict=True
     )))
+
+    @field_validator("default_reviewers")
+    @classmethod
+    def valid_reviewers(cls, roles: list[Reviewer]) -> list[Reviewer]:
+        if len(set(roles)) != len(roles) or not {"product", "technical"} <= set(roles):
+            raise ValueError("默认评审须包含互相独立的产品与技术角色，且角色不能重复")
+        return roles
 
     @field_validator("weights")
     @classmethod
@@ -73,10 +114,21 @@ class ReviewSettings(Model):
         return weights
 
 
+class ProposalSettings(Model):
+    max_option_count: int = Field(default=2, ge=1, le=2)
+
+
 class Settings(Model):
     model: ModelSettings = Field(default_factory=ModelSettings)
     workflow: WorkflowSettings = Field(default_factory=WorkflowSettings)
+    proposal: ProposalSettings = Field(default_factory=ProposalSettings)
     review: ReviewSettings = Field(default_factory=ReviewSettings)
+
+    @classmethod
+    def for_run(cls, configuration: dict) -> "Settings":
+        # Snapshots created before workflow modes must resume with their original rules.
+        workflow = {"mode": "legacy"} | configuration.get("workflow", {})
+        return cls.model_validate(configuration | {"workflow": workflow})
 
     @model_validator(mode="after")
     def valid_times(self) -> "Settings":

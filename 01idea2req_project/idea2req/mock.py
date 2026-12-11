@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections import defaultdict
 
 from autogen_core.models import CreateResult, RequestUsage
 from autogen_ext.models.replay import ReplayChatCompletionClient
@@ -47,9 +48,12 @@ def idea(data: dict) -> dict:
                        for field, quote in FACTS.items() if quote in source}}
 
 
-def agenda() -> dict:
-    return {"items": [{"topic": topic, "title": content[0], "question": content[1]}
-                      for topic, content in TOPICS.items()]}
+def agenda(data: dict) -> dict:
+    topics = TOPICS if data["mode"] == "legacy" else (
+        Topic.USER_NEEDS, Topic.FEASIBILITY, Topic.RISKS,
+    )
+    return {"items": [{"topic": topic, "title": TOPICS[topic][0], "question": TOPICS[topic][1]}
+                      for topic in topics]}
 
 
 def discussion_turn(role: str, data: dict) -> dict:
@@ -105,11 +109,12 @@ def discussion_turn(role: str, data: dict) -> dict:
 def consensus(data: dict) -> dict:
     turns = data["current_turns"]
     proposal = next(turn for turn in turns if turn["speaker"] == "proposer")
-    synthesis = next(turn for turn in turns if turn["phase"] == "synthesize")
+    synthesis = next((turn for turn in turns if turn["phase"] == "synthesize"), proposal)
     result = {
         "decision": None if any(turn["position"] == "accept_with_change" for turn in turns) else synthesis["claim"],
         "basis": [proposal["utterance_id"], synthesis["utterance_id"]],
         "validated_resolutions": data["resolution_candidates"],
+        "rationale": proposal["rationale"],
     }
     if data["agenda"]["topic"] == Topic.FEASIBILITY:
         expert = next(turn for turn in turns if turn["speaker"] == "domain_expert")
@@ -159,41 +164,61 @@ def option(option_id: str, revised: bool) -> dict:
     }
 
 
-def solution_directions() -> dict:
+def solution_directions(data: dict) -> dict:
+    identifiers = ("A", "B") if data["mode"] == "legacy" else ("A",)
     return {
         "options": [{"option_id": item["option_id"], "name": item["name"], "approach": item["architecture"]}
-                    for item in (option("A", False), option("B", False))],
+                    for item in (option(key, False) for key in identifiers)],
         "comparison": ["A 将首版集中于本地验收，B 在完成首版后增加可选的跨设备同步设计。",
-                       "A 依赖少、交付路径短。B 有后续同步价值，需要验证授权和冲突处理。"],
+                       "A 依赖少、交付路径短。B 有后续同步价值，需要验证授权和冲突处理。"]
+        if len(identifiers) > 1 else [],
         "recommended_option_id": "A",
         "recommendation_reason": "A 可以在没有校方接口的情况下完成明确的四项验收，适用于首版。",
     }
 
 
 def solution_option(data: dict) -> dict:
-    revised = any(item["review_id"].endswith("-security") for item in data["required_remediation"])
+    revised = any(item["review_id"].endswith("-security") or "-technical-" in item["review_id"]
+                  for item in data["required_remediation"])
     details = option(data["direction"]["option_id"], revised)
+    if data["mode"] == "lightweight":
+        details["goals"] = ["为大学生集中管理课程表、作业、考试提醒和可编辑的学习计划。"]
     return {key: value for key, value in details.items() if key not in {"option_id", "name"}}
 
 
 def solution_links(data: dict) -> dict:
-    required = data["required_remediation"]
     sections = {item["agenda_id"]: TOPICS[item["topic"]][3] for item in data["meeting"]["agenda"]}
     remediation_sections = {f"{option['option_id']}.{section}" for option in data["options"]
                             for section in data["available_sections"]}.union(data["document_sections"])
+    prefix = data["recommended_option_id"] + "."
+    responses = [{
+        "review_id": item["review_id"],
+        "section_ids": [section for section in item["section_ids"] if section in remediation_sections]
+                       or [prefix + "risks"],
+        "change": item["action"],
+    } for item in data["required_remediation"]]
+    decisions = data["meeting"]["consensus"]
+    if data["mode"] == "legacy":
+        return {"review_responses": responses, "decision_links": [
+            {"decision_id": decision["decision_id"], "implementation": decision["decision"],
+             "section_id": f"{entry['option_id']}.{sections.get(decision['agenda_id'], 'scope_in')}"}
+            for decision in decisions for entry in data["options"]
+        ]}
+
+    by_section = defaultdict(list)
+    for identifier, evidence in data["section_evidence"].items():
+        by_section[evidence["section_id"]].append(identifier)
+    source_fields = {"goals": ("goals",), "target_users": ("goals",), "scope": ("scope_in", "scope_out"),
+                     "constraints": ("scope_in", "scope_out", "architecture"), "success_criteria": ("acceptance",)}
     return {
-        "decision_links": [
-            {"decision_id": decision["decision_id"],
-             "section_id": f"{identifier}.{sections[decision['agenda_id']]}",
-             "implementation": decision["decision"]}
-            for decision in data["meeting"]["consensus"] for identifier in ("A", "B")
-        ],
-        "review_responses": [{
-            "review_id": item["review_id"],
-            "section_ids": [section for section in item["section_ids"] if section in remediation_sections]
-                           or [f"{data['recommended_option_id']}.risks"],
-            "change": item["action"],
-        } for item in required],
+        "review_responses": responses,
+        "decision_evidence": {decision["decision_id"]: [
+            identifier for entry in data["options"]
+            for identifier in by_section[f"{entry['option_id']}.{sections.get(decision['agenda_id'], 'scope_in')}"]
+        ] for decision in decisions},
+        "source_evidence": {key: [identifier for section in source_fields[key.split("/")[1]]
+                                  for identifier in by_section[prefix + section]]
+                            for key in data["source_facts"] if key.split("/")[1] in source_fields},
     }
 
 
@@ -211,8 +236,12 @@ def solution_issues(data: dict) -> dict:
 def solution_mapping_repair(data: dict) -> dict:
     evidence = {}
     for link in data["decision_links"]:
-        identifier = next(iter(data["sections"][link["section_id"]]))
-        evidence.setdefault(link["decision_id"], []).append(identifier)
+        identifiers = link.get("evidence_ids") or [next(iter(data["sections"][link["section_id"]]))]
+        evidence.setdefault(link["decision_id"], []).extend(identifiers)
+    source_evidence = defaultdict(list)
+    for link in data.get("source_links", []):
+        identifiers = link.get("evidence_ids") or [next(iter(data["sections"][link["section_id"]]))]
+        source_evidence[link["source_id"]].extend(identifiers)
     issue_plans = {
         plan["issue_id"]: {
             "section": plan["section_id"], "impact": plan["impact"], "risk": plan["risk"],
@@ -220,8 +249,11 @@ def solution_mapping_repair(data: dict) -> dict:
         }
         for plan in data.get("current_issue_plans", [])
     }
+    if "repair_targets" in data:
+        return {"repairs": {key: {"evidence_ids": ids} for key, ids in (evidence | source_evidence).items()},
+                "issue_plans": issue_plans}
     return {"evidence": [{"decision_id": key, "evidence_ids": ids} for key, ids in evidence.items()],
-            "issue_plans": issue_plans}
+            "source_evidence": dict(source_evidence), "issue_plans": issue_plans}
 
 
 def review(data: dict) -> dict:
@@ -250,33 +282,100 @@ def review(data: dict) -> dict:
     }
 
 
+def issue_review(data: dict) -> dict:
+    previous = data["open_review_issues"]
+    proposal = data["proposal"]
+    section = proposal["recommended_option_id"] + ".risks"
+    risks = proposal["sections"].get(section)
+    if data["reviewer"] != "technical" or not risks:
+        return {"issues": [], "issue_checks": dict.fromkeys((p["issue_id"] for p in previous), "resolved")}
+    (identifier, quote), = risks[1]["mitigation"].items()
+    fixed = "取消" in quote and "确认" in quote
+    issues = [{
+        "severity": "blocking", "evidence_ids": [identifier],
+        "description": "清空本地数据缺少操作确认及取消已安排通知的处理。",
+        "suggested_fix": "清空前须确认，清除本地记录并取消其计划通知。",
+    }] if not fixed and not previous else []
+    return {"issues": issues, "issue_checks": dict.fromkeys((p["issue_id"] for p in previous), "resolved" if fixed else "open")}
+
+
+def solution_revision(data: dict) -> dict:
+    prefix = data["recommended_option_id"] + "."
+    if data.get("revision_mode") == "text_edits":
+        evidence_id, = data["sections"][prefix + "risks"][1]["mitigation"]
+        mitigation = option(data["recommended_option_id"], True)["risks"][1]["mitigation"]
+        return {"replacements": {evidence_id: mitigation}, "explanation": "清空前增加确认，并取消对应的已安排通知。"}
+    decisions = data["human_decisions"]
+    if not data["required_remediation"] and decisions and decisions[-1]["action"] == "reject-solution":
+        section = prefix + "cost_estimate"
+        estimate = data["sections"][section]
+        basis = "按实施、测试和维护三个工作包记录工时，再提交验收人确认。"
+        return {"sections": {section: estimate | {"basis": basis}}, "explanation": "补充成本估算和确认依据。"}
+    return {"sections": {prefix + "risks": option(data["recommended_option_id"], True)["risks"]},
+            "explanation": "清空前增加确认，并取消对应的已安排通知。"}
+
+
 def requirements_plan(data: dict) -> dict:
     by_agenda = {item["agenda_id"]: item["topic"] for item in data["meeting"]["agenda"]}
-    by_topic = {by_agenda[record["agenda_id"]]: record["decision_id"] for record in data["meeting"]["consensus"]}
-    links = data["source_sections"]
+    by_topic = {by_agenda.get(record["agenda_id"], Topic.SCOPE): record["decision_id"]
+                for record in data["meeting"]["consensus"]}
+    options = data.get("link_options")
+    if options is None:
+        links = data["source_sections"]
+    else:
+        links = defaultdict(list)
+        for item in options.values():
+            links[item["source_id"]].append(item["section_id"])
     for entry in data["human_decisions"]:
         if entry["action"] == "defer" and entry["target"] in by_agenda and entry["decision_id"] in links:
             by_topic.setdefault(by_agenda[entry["target"]], entry["decision_id"])
     responses = {item["review_id"]: item["section_ids"] for item in data["remediation"]}
+    original_fields = {
+        Topic.GOALS: "goals", Topic.USER_NEEDS: "target_users", Topic.SCOPE: "scope",
+        Topic.CONSTRAINTS: "constraints", Topic.FEASIBILITY: "constraints", Topic.COST: "constraints",
+        Topic.ACCEPTANCE: "success_criteria", Topic.RISKS: "success_criteria",
+    }
 
     def references(*topics, security=False) -> dict:
         ids = [by_topic[topic] for topic in topics if topic in by_topic]
-        if not ids and by_topic:
+        fields = {original_fields[topic] for topic in topics}
+        ids.extend(key for key in data["direct_sources"] if key.split("/")[1] in fields)
+        if not ids and by_topic and options is None:
             ids.append(next(iter(by_topic.values())))
         sections = [section for identifier in ids for section in links[identifier]]
         if security:
             prefix = data["proposal"]["recommended_option_id"] + "."
             for review_id, addressed in responses.items():
                 relevant = [section for section in addressed if section.startswith(prefix)]
-                if review_id.endswith("-security") and relevant:
+                if (review_id.endswith("-security") or "-technical-" in review_id) and relevant:
                     ids.append(review_id)
                     sections.extend(relevant)
         return {"source_ids": ids, "solution_sections": list(dict.fromkeys(sections))}
 
-    return {"items": [{
+    items = [{
         "kind": entry["kind"], "name": entry["name"], "intent": entry["description"],
         **references(*topics, security=entry.get("category") == "security"),
-    } for entry, topics in requirement_examples()]}
+    } for entry, topics in requirement_examples()]
+    if options is None:
+        return {"items": items}
+
+    kind = data.get("required_kind")
+    selected = [item for item in items if kind in {None, item["kind"]} and item["source_ids"]]
+    if kind and not selected:
+        sample = next(item for item in items if item["kind"] == kind)
+        selected = [sample | {"source_ids": list(links), "solution_sections": []}]
+    missing = {item["decision_id"] for item in data["meeting"]["consensus"]} - {
+        key for item in selected for key in item["source_ids"]
+    }
+    if missing:
+        if not selected:
+            selected.append(items[0] | {"source_ids": [], "solution_sections": []})
+        selected[0]["source_ids"].extend(sorted(missing))
+    return {"items": [
+        {key: item[key] for key in ("kind", "name", "intent")} | {
+            "link_ids": [key for key, option in options.items() if option["source_id"] in item["source_ids"]]
+        } for item in selected
+    ]}
 
 
 def requirement_examples() -> list[tuple[dict, tuple[Topic, ...]]]:
@@ -376,11 +475,15 @@ def requirements_sections() -> dict:
 
 def reply(task: dict) -> dict:
     data = task["data"]
+    if task["job"].startswith("core_"):
+        from .core_mock import reply as core_reply
+
+        return core_reply(task)
     match task["job"]:
         case "idea":
             return idea(data)
         case "agenda":
-            return agenda()
+            return agenda(data)
         case "discussion_turn":
             return discussion_turn(task["role"], data)
         case "consensus":
@@ -390,17 +493,25 @@ def reply(task: dict) -> dict:
                        else "以四项首版验收冻结范围，校方对接留待决策。")
             return {"findings": [finding]}
         case "solution_directions":
-            return solution_directions()
+            return solution_directions(data)
         case "solution_option":
             return solution_option(data)
         case "solution_links":
             return solution_links(data)
         case "solution_mapping_repair":
             return solution_mapping_repair(data)
+        case "solution_revision":
+            return solution_revision(data)
         case "solution_issues":
             return solution_issues(data)
         case "review":
             return review(data)
+        case "issue_review":
+            return issue_review(data)
+        case "issue_evidence":
+            return {"evidence_ids": []}
+        case "issue_evidence_target":
+            return {"section_id": None}
         case "review_summary":
             if data["scorecard"]["passed"]:
                 return {"summary": "方案达到门禁，保留运维成本和校方接口的待确认项。"}
@@ -412,7 +523,11 @@ def reply(task: dict) -> dict:
             return {"items": value} if isinstance(value, list) else value
         case "requirements":
             return requirement_content(data)
-        case "solution_mapping" | "spec_validation":
+        case "solution_mapping":
+            return {"findings": []} if "section_evidence" in data else {"errors": []}
+        case "solution_mapping_link_relevance":
+            return {"irrelevant_evidence_ids": []}
+        case "spec_validation":
             return {"errors": []}
         case other:
             raise ValueError(f"演示模型没有任务 {other}")

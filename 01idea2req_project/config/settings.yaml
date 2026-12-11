@@ -7,10 +7,14 @@ model:
   retries: 2
   retry_delay_seconds: 0.5
 workflow:
-  completeness_threshold: 0.8
+  mode: core
+  required_core_fields: [goals, target_users, scope, success_criteria]
+  target_min_topics: 3
+  target_max_topics: 5
+  allow_topic_expansion: true
   max_discussion_rounds: 3
   max_agenda_messages: 60
-  max_agenda_tokens: 200000
+  max_agenda_tokens: 2000000
   max_agenda_seconds: 900
   decision_mode: consensus
   expert_veto_topics: [constraints, risks]
@@ -20,14 +24,19 @@ workflow:
     critic: 1
     domain_expert: 2
     user_advocate: 1
-  max_review_revisions: 3
+  max_review_revisions: 2
   max_validation_revisions: 2
+  max_unchanged_rounds: 2
+  max_stage_calls: 300
+  max_context_chars: 500000
+  max_output_tokens: 10000
+  recent_discussion_turns: 4
+  full_discussion_context: false
+  requirements_semantic_review: false
+  proposal_confirmation: true
+proposal:
+  max_option_count: 2
 review:
-  threshold: 3.8
-  max_spread: 2
-  weights:
-    business: 0.20
-    technical: 0.25
-    security: 0.20
-    cost: 0.15
-    user_experience: 0.20
+  default_reviewers: [product, technical]
+  partial_revision: true
+  partial_recheck: true

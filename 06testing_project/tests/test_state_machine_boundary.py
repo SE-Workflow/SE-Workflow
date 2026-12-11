@@ -76,7 +76,8 @@ def test_no_self_loop(stage):
 def test_stage_partition():
     assert not (sm.WAITING & sm.TERMINAL)
     assert sm.WAITING | sm.TERMINAL | set(ACTIVE) == set(ALL)
-    assert set(EDGES) == set(ALL) - sm.TERMINAL
+    assert set(sm.CORE_EDGES) == (set(ALL) - sm.TERMINAL) | {Stage.COMPLETED}
+    assert EDGES[Stage.COMPLETED] == {Stage.REQUIREMENTS_GENERATION}
     for dsts in EDGES.values():
         assert dsts <= set(ALL)
 
@@ -98,7 +99,7 @@ def test_every_stage_reachable_from_initialized():
     queue = deque([Stage.INITIALIZED])
     while queue:
         src = queue.popleft()
-        targets = set(EDGES.get(src, set()))
+        targets = set(sm.CORE_EDGES.get(src, set()))
         if src in ACTIVE:
             targets.add(Stage.FAILED)
         if src not in (Stage.COMPLETED, Stage.CANCELLED):

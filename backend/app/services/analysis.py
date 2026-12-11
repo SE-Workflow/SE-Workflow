@@ -121,4 +121,10 @@ def analyze(content: PlanContent, source: Specification):
     result = dict(passed=not errors, issues=errors, uncovered_requirements=uncovered, uncovered_acceptance=uncovered_cases,
         requirement_coverage=round(100 * (len(requirements) - len(uncovered)) / len(requirements), 1),
         task_completeness=round(100 * complete / len(content.tasks), 1) if content.tasks else 0)
-    return {"dependencies": graph, "traceability_matrix": matrix, "validation_result": result}
+    derived = {"dependencies": graph, "traceability_matrix": matrix, "validation_result": result}
+    if handoff := source.context.get("design_handoff"):
+        mapping = handoff["traceability"]
+        derived["design_traceability"] = {task.task_id: list(dict.fromkeys(
+            design_id for req_id in task.requirement_ids for design_id in mapping.get(req_id, [])
+        )) for task in content.tasks}
+    return derived

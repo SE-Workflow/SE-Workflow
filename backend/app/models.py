@@ -101,6 +101,7 @@ class SourceRequest(Model):
     connection_id: Text
     project_id: Text
     version: str | None = None
+    design_version: int | None = Field(default=None, ge=1, strict=True)
 
 
 class GenerateRequest(Model):

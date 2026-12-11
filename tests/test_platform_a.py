@@ -35,6 +35,15 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.fail("A Mock background workflow did not stop at its human node")
 
     def test_mock_workflow_review_approval_exports(self):
+        config = platform_a.modules()["config"]
+        load = config.load_settings
+
+        def compatibility_settings(path):
+            settings = load(path)
+            settings.workflow.mode = "lightweight"
+            return settings
+
+        self.enterContext(patch.object(config, "load_settings", side_effect=compatibility_settings))
         self.assertEqual(self.client.get('/requirements').status_code, 200)
         home=self.client.get('/').get_data(as_text=True)
         self.assertIn('/static/css/workspace.css',home)
@@ -90,11 +99,25 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertIn('课程任务编排演示',demo_page.get_data(as_text=True))
         self.assertNotIn('继续体验编排与模拟执行',demo_page.get_data(as_text=True))
 
-        # Isolated fixture only: emulate model-origin approval without paying for a model.
-        state = platform_a.store().load(run_id)
-        state.mode = 'model'
-        state.specs[-1].run_mode = 'model'
-        platform_a.store().save(state, 'test_model_origin')
+        # Drive the formal route with an offline client. The mode is bound before validation.
+        modules = platform_a.modules()
+        course = (platform_a.MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8")
+        with patch.object(modules["config"], "api_key", return_value="test-key"), patch.object(
+                modules["model"], "make_openai_client", side_effect=lambda _: modules["mock"].MockModelClient()):
+            formal = self.client.post('/api/requirements/runs', json={"idea": course, "mode": "model"})
+            self.assertEqual(formal.status_code, 202, formal.get_json())
+            run_id = formal.get_json()['run_id']
+            data = self.wait(run_id)
+        endpoint = f'/api/requirements/runs/{run_id}'
+        self.assertEqual(data['state']['stage'], 'HUMAN_APPROVAL', data['state'].get('error'))
+        source = f'/api/integration/projects/{run_id}/requirements'
+        version = data['state']['specs'][-1]['version']
+        self.assertEqual(self.client.get(f'{source}/{version}').status_code, 409)
+        result = self.client.post(endpoint+'/respond', json={"action":"approve","actor":"验收","note":"已读","version":version})
+        self.assertEqual(result.status_code, 200, result.get_json())
+        approved = self.client.get(f'{source}/{version}')
+        self.assertEqual(approved.status_code, 200, approved.get_json())
+        self.assertEqual(approved.get_json()["run_id"], run_id)
         handoff = self.client.get(endpoint).get_json()['handoff']
         self.assertEqual(handoff['version'], version)
         destination = self.client.get(handoff['url'], follow_redirects=True)
@@ -115,11 +138,83 @@ class RequirementsPlatformTests(unittest.TestCase):
             self.assertIn('btn-execute',result_page.get_data(as_text=True))
 
         state = platform_a.store().load(run_id)
-        state.specs[-1].status = 'draft'
-        platform_a.store().save(state,'test_draft_guard')
+        state.specs[-1].overview.core_value += ' approval-time modification'
+        platform_a.store().save(state, 'test_modified_approval_guard')
         self.assertIsNone(self.client.get(endpoint).get_json()['handoff'])
+        self.assertFalse(self.client.get(f'{source}/versions').get_json()[0]["eligible"])
+        self.assertEqual(self.client.get(f'{source}/{version}').status_code, 409)
+        self.assertEqual(self.client.get(f'{source}/latest-approved').status_code, 409)
 
     def test_input_validation(self):
         self.assertEqual(self.client.post('/api/requirements/runs',json={"idea":""}).status_code,409)
         self.assertEqual(self.client.get('/api/requirements/runs/not-a-run').status_code,409)
         self.assertEqual(self.client.get('/tools/planner',follow_redirects=True).status_code,200)
+
+    def test_resume_exhausted_stage_uses_configured_or_explicit_limit(self):
+        modules = platform_a.modules()
+        config, workflow = modules["config"], modules["workflow"]
+        stage = modules["state_machine"].Stage
+        saved = config.Settings()
+        saved.workflow.mode = "core"
+        saved.workflow.max_stage_calls = 90
+        configured = saved.model_copy(deep=True)
+        configured.workflow.max_stage_calls = 100
+        configured.model.timeout_seconds = saved.model.timeout_seconds + 10
+        records = platform_a.store()
+        idea = "名称：场地预约\n目标：核对时段占用\n用户：社团管理员\n范围：登记预约、确认取消\n验收：分日期核对预约和取消结果"
+        with patch.object(config, "load_settings", return_value=saved):
+            created = self.client.post("/api/requirements/runs", json={"idea": idea, "mode": "mock"})
+            self.assertEqual(created.status_code, 202, created.json)
+            run_id = created.json["run_id"]
+            approval = self.wait(run_id)
+        self.assertEqual(approval["state"]["stage"], stage.PROPOSAL_APPROVAL, approval["state"]["error"])
+
+        def exhaust(state, calls):
+            state.stage, state.failed_stage, state.recoverable = stage.FAILED, stage.INDEPENDENT_REVIEW, True
+            state.error = "review 达到阶段模型调用预算，可调整 max_stage_calls 后重试"
+            state.metrics.stage_usage["review"] = workflow.StageUsage(calls=calls)
+            records.save(state, "test_review_budget_exhausted")
+
+        endpoint = f"/api/requirements/runs/{run_id}"
+        self.assertIn('id="retry-max-stage-calls"', self.client.get("/requirements").get_data(as_text=True))
+        with patch.object(config, "load_settings", return_value=configured), patch.object(platform_a, "launch") as launch:
+            approved = self.client.post(endpoint + "/respond", json=approval["gate"] | {
+                "action": "approve-proposal", "actor": "测试者", "note": "确认方案",
+            })
+            self.assertEqual(approved.status_code, 200, approved.json)
+            state = records.load(run_id)
+            self.assertEqual(state.stage, stage.INDEPENDENT_REVIEW)
+            exhaust(state, 90)
+            launch.reset_mock()
+            view = self.client.get(endpoint)
+            self.assertEqual(view.status_code, 200, view.json)
+            self.assertEqual(view.json["retry_budget"],
+                             {"stage": "review", "used": 90, "limit": 90, "configured_limit": 100})
+            invalid = self.client.post(endpoint + "/resume", json={"max_stage_calls": 90})
+            self.assertEqual(invalid.status_code, 409, invalid.json)
+            self.assertIn("max_stage_calls 须大于 90", invalid.json["error"])
+            self.assertEqual(records.load(state.run_id).revision, state.revision)
+            launch.assert_not_called()
+
+            reply = self.client.post(endpoint + "/resume", json={})
+            self.assertEqual(reply.status_code, 202, reply.json)
+            launch.assert_called_once_with(state.run_id)
+            resumed = records.load(state.run_id)
+            self.assertEqual(resumed.stage, stage.INDEPENDENT_REVIEW)
+            self.assertEqual(resumed.metrics.stage_usage["review"].calls, 90)
+            self.assertEqual(resumed.configuration["workflow"]["max_stage_calls"], 100)
+            self.assertEqual(resumed.configuration["model"]["timeout_seconds"], saved.model.timeout_seconds)
+
+            exhaust(resumed, 100)
+            launch.reset_mock()
+            refused = self.client.post(endpoint + "/resume", json={})
+            self.assertEqual(refused.status_code, 409, refused.json)
+            self.assertEqual(records.load(state.run_id).revision, resumed.revision)
+            launch.assert_not_called()
+            manual = self.client.post(endpoint + "/resume", json={"max_stage_calls": 125})
+            self.assertEqual(manual.status_code, 202, manual.json)
+            launch.assert_called_once_with(state.run_id)
+            updated = records.load(state.run_id)
+            self.assertEqual(updated.stage, stage.INDEPENDENT_REVIEW)
+            self.assertEqual(updated.configuration["workflow"]["max_stage_calls"], 125)
+            self.assertEqual(updated.metrics.stage_usage["review"].calls, 100)

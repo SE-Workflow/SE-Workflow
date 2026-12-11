@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import difflib
+import json
 import sys
 from pathlib import Path
 
@@ -8,11 +9,11 @@ import yaml
 from pydantic import ValidationError
 
 from .config import ROOT, Settings, api_key, load_environment, load_settings
-from .human import actions, respond
+from .human import actions, respond, review_change_requests
 from .model import ModelGateway, make_openai_client, validation_message
 from .reports import export, json_text, local_time, metrics, run_summary
 from .schemas import FlowState, Stage
-from .state_machine import TERMINAL, WAITING
+from .state_machine import TERMINAL, WAITING, is_core
 from .store import ConcurrentUpdate, StateStore
 from .traceability import lookup
 from .workflow import Workflow, create_run, retry_failed
@@ -24,6 +25,11 @@ ACTIONS = {
     "clarify": "补充需求", "decide": "裁决当前议题", "defer": "延期并登记未决项",
     "revise-review": "提供整改方向并重审", "approve": "批准并冻结", "reject-spec": "退回需求规格",
     "reject-solution": "退回建设方案", "cancel": "取消流程",
+    "decide-review": "确认已确认事项的变更", "revise-spec": "新建规格修订版",
+    "accept-idea": "裁决关键澄清缺口", "approve-proposal": "确认建设方案", "reject-proposal": "退回建设方案",
+    "approve-review": "确认评审结果", "reject-review": "反馈并重审方案", "return-discussion": "返回多方讨论",
+    "return-idea": "返回想法澄清", "edit-artifact": "编辑并重新校验", "approve-design": "批准并冻结设计",
+    "reject-design": "退回设计", "revise-design": "修订设计规格",
 }
 
 
@@ -46,6 +52,8 @@ def parser() -> argparse.ArgumentParser:
                         help="重试当前议题时设置总时间上限，累计耗时计入预算")
     resume.add_argument("--model-timeout", type=float, metavar="SECONDS",
                         help="重试时设置该流程中每次模型请求的时限")
+    resume.add_argument("--max-stage-calls", type=int, help="六阶段流程的阶段调用预算")
+    resume.add_argument("--max-context-chars", type=int, help="六阶段流程的单次请求字符预算")
     resume.add_argument("--non-interactive", action="store_true")
 
     human = sub.add_parser("respond", help="记录实际操作者的补充、裁决或审批")
@@ -53,11 +61,16 @@ def parser() -> argparse.ArgumentParser:
     human.add_argument("action", choices=ACTIONS)
     human.add_argument("--by", dest="actor", required=True, help="操作者姓名")
     human.add_argument("--note", required=True, help="补充内容、决定或退回理由")
-    human.add_argument("--version", type=int, help="审批或退回时填写所查看的需求规格版本")
+    human.add_argument("--version", type=int, help="已查看的工件版本")
+    human.add_argument("--artifact-id", help="六阶段流程中当前人工门的工件编号")
+    human.add_argument("--revision", type=int, help="已查看的运行快照修订号")
+    human.add_argument("--decision", help="返回讨论时重开的 DEC 编号")
+    human.add_argument("--content-file", type=Path, help="编辑动作提交的内容 JSON 文件")
+    human.add_argument("--issue", help="人工裁决涉及的评审问题编号")
 
     sub.add_parser("runs", help="列出存储中的流程")
     for name, help_text in {
-        "show": "查看流程、方案、评分及审批状态",
+        "show": "查看流程、方案、评审及审批状态",
         "history": "查询持久化日志和状态快照索引",
         "snapshot": "读取指定序号的状态快照",
         "replay": "按历史顺序重放会议发言和人工操作",
@@ -91,11 +104,14 @@ def live(kind: str, data: dict) -> None:
             options = " / ".join(f"{key} {name}" for key, name in data["options"].items())
             print(f"  方案 v{data['version']} · {options} · 推荐 {data['recommendation']}")
         if "repaired_from" in data:
-            repaired = "、".join(data["decision_ids"] + data.get("issue_ids", []))
+            repaired = "、".join(data["decision_ids"] + data.get("source_ids", []) + data.get("issue_ids", []))
             print(f"  方案 v{data['version']} 局部修复 {data['repaired_from']} · {repaired}")
         if "score" in data:
             verdict = "通过" if data["passed"] else "退回"
             print(f"  方案 v{data['version']} · 加权 {data['score']:.2f} · {verdict}")
+        elif "passed" in data:
+            verdict = "通过" if data["passed"] else "待整改"
+            print(f"  方案 v{data['version']} · 问题评审 · {verdict}")
         if "decision" in data:
             print(f"  {data['agenda_id']} · {data['decision_mode']} · {data['decision']}")
         for key in ("reason", "error", "result"):
@@ -109,12 +125,17 @@ def live(kind: str, data: dict) -> None:
     elif kind == "utterance":
         print(f"  [{data['utterance_id']} {data['role']} {data['phase']}/{data['stance']}] {data['claim']}", flush=True)
     elif kind == "independent_review":
-        blocker = " · 阻断" if data["blocker"] else ""
-        print(f"  [{data['review_id']}] {data['reviewer']} {data['score']}/5{blocker} · {data['rationale']}", flush=True)
+        if "issues" in data:
+            print(f"  [{data['review_id']}] {data['reviewer']} · {data['verdict']}", flush=True)
+            for issue in data["issues"]:
+                print(f"    {issue['issue_id']} {issue['severity']} {issue['status']} · {issue['description']}")
+        else:
+            blocker = " · 阻断" if data["blocker"] else ""
+            print(f"  [{data['review_id']}] {data['reviewer']} {data['score']}/5{blocker} · {data['rationale']}", flush=True)
     elif kind == "solution_started":
         print(f"  方案 v{data['version']} 开始生成 · 未决事项 {data['issue_count']} 项", flush=True)
     elif kind == "solution_directions_saved":
-        print(f"  方案 v{data['version']} 已保存两套备选方向", flush=True)
+        print(f"  方案 v{data['version']} 已保存建设方向", flush=True)
     elif kind == "solution_option_saved":
         print(f"  方案 v{data['version']} 已保存备选 {data['option_id']} 的细节", flush=True)
     elif kind == "solution_outline_saved":
@@ -152,6 +173,15 @@ def out_dir(state: FlowState) -> Path:
 
 
 def describe_wait(state: FlowState, directory: Path) -> None:
+    if is_core(state):
+        from .core_human import gate
+
+        if view := gate(state):
+            print(f"当前工件 {view['artifact_id']} · 版本 {view['version']} · 运行修订 {view['revision']}")
+            for finding in view["validation_result"]:
+                print(f"  - {finding}")
+        if state.stage in {Stage.PROPOSAL_APPROVAL, Stage.REVIEW_APPROVAL, Stage.DESIGN_APPROVAL}:
+            print(f"审阅 {directory / (view['kind'] + '.md')}")
     if state.stage == Stage.WAITING_FOR_USER:
         print(f"想法完备度 {state.brief.completeness:.0%}，请补充以下信息。")
         for question in state.brief.questions.values():
@@ -166,9 +196,11 @@ def describe_wait(state: FlowState, directory: Path) -> None:
                 print(f"  - {turn.utterance_id} {turn.claim}")
     elif state.stage == Stage.HUMAN_ESCALATION:
         card = state.scorecards[-1]
-        print(f"方案 SP-{card.proposal_version:03} 已用尽自动整改次数。")
+        print(f"方案 SP-{card.proposal_version:03} 需要人工处理。{card.summary}")
         for item in card.remediation:
             print(f"  - {item.review_id} {item.action}")
+        for request in review_change_requests(state):
+            print(json_text(request))
     elif state.stage == Stage.HUMAN_APPROVAL:
         version = state.specs[-1].version
         print(f"需求规格 SRS-{version:03} 等待人工审批，请先查看 {directory / 'RequirementsSpec.md'}。")
@@ -185,10 +217,21 @@ def human_input(store: StateStore, state: FlowState) -> bool:
             return False
         actor = input("操作者姓名 > ")
         note = input(f"{ACTIONS[action]}说明 > ")
+        if is_core(state):
+            from .core_human import gate
+
+            view = gate(state) or {}
+            content = json.loads(Path(input("编辑 JSON 文件路径 > ")).read_text(encoding="utf-8-sig")) if action == "edit-artifact" else None
+            decision_id = input("重开的 DEC 编号（新增议题时留空）> ").strip() or None if action == "return-discussion" else None
+            decision = respond(store, state, action, actor, note, view.get("version"), artifact_id=view.get("artifact_id"),
+                               revision=view.get("revision"), decision_id=decision_id, content=content)
+            print(f"已记录 {decision.decision_id} · {state.stage}")
+            return True
         version = None
-        if action in {"approve", "reject-spec", "reject-solution"}:
+        if action in {"approve", "reject-spec", "reject-solution", "revise-spec"}:
             version = int(input("已查看的需求规格版本号（例如 1）> "))
-        decision = respond(store, state, action, actor, note, version)
+        issue_id = input("需要裁决的评审问题编号 > ").strip() if action == "decide-review" else None
+        decision = respond(store, state, action, actor, note, version, issue_id=issue_id)
         print(f"已记录 {decision.decision_id} · {state.stage}")
         return True
     except EOFError:
@@ -216,7 +259,7 @@ def drive(store: StateStore, state: FlowState, non_interactive: bool) -> int:
             asyncio.run(run_segment(store, state))
         # 导出时取已提交的状态，避免用中断前尚未落库的内存状态生成报告。
         state = store.load(state.run_id)
-        export(state, directory)
+        export(state, directory, store)
         print(f"当前状态 {state.stage} · 产物 {directory}", flush=True)
         if state.stage == Stage.FAILED:
             print(state.error)
@@ -252,17 +295,24 @@ def _run(args) -> int:
     state = store.load(args.run_id)
     match args.command:
         case "resume":
-            if (args.agenda_time_limit is not None or args.model_timeout is not None) and not args.retry_failed:
-                raise ValueError("--agenda-time-limit 和 --model-timeout 须与 --retry-failed 一起使用")
+            limits = (args.agenda_time_limit, args.model_timeout, args.max_stage_calls, args.max_context_chars)
+            if any(limit is not None for limit in limits) and not args.retry_failed:
+                raise ValueError("重试预算参数须与 --retry-failed 一起使用")
             if args.retry_failed:
-                retry_failed(store, state, agenda_time_limit=args.agenda_time_limit, model_timeout=args.model_timeout)
+                retry_failed(store, state, agenda_time_limit=args.agenda_time_limit, model_timeout=args.model_timeout,
+                             max_stage_calls=args.max_stage_calls, max_context_chars=args.max_context_chars)
             return drive(store, state, args.non_interactive)
         case "respond":
-            decision = respond(store, state, args.action, args.actor, args.note, args.version)
-            export(store.load(state.run_id), out_dir(state))
+            content = json.loads(args.content_file.read_text(encoding="utf-8-sig")) if args.content_file else None
+            decision = respond(store, state, args.action, args.actor, args.note, args.version, issue_id=args.issue,
+                               artifact_id=args.artifact_id, revision=args.revision, decision_id=args.decision, content=content)
+            export(store.load(state.run_id), out_dir(state), store)
             print(f"已记录 {decision.decision_id} · {state.stage}")
         case "show":
-            print(json_text(run_summary(state) | {"actions": actions(state)}))
+            from .core_human import gate
+
+            print(json_text(run_summary(state) | {"actions": actions(state), "change_requests": review_change_requests(state),
+                                                 "gate": gate(state) if is_core(state) else None}))
         case "history":
             for event in store.events(state.run_id):
                 data = event["data"]
@@ -277,7 +327,7 @@ def _run(args) -> int:
                 if kind == "utterance" and (not args.agenda or data["agenda_item"] == args.agenda):
                     print(local_time(data["at"]), end=" ")
                     live(kind, data)
-                if kind == "human_decision" and (not args.agenda or data["target"] == args.agenda):
+                if kind == "human_decision" and (not args.agenda or (data.get("subject_id") or data["target"]) == args.agenda):
                     print(f"{local_time(data['at'])}  [{data['decision_id']}] {data['actor']} "
                           f"{data['action']} · {data['note']}")
         case "compare":
@@ -302,7 +352,7 @@ def _run(args) -> int:
             print(json_text(result))
         case "export":
             directory = args.directory or out_dir(state)
-            export(state, directory)
+            export(state, directory, store)
             print(directory.resolve())
         case "metrics":
             print(json_text(metrics(state)))

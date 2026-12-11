@@ -187,6 +187,7 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
                 "owner_role": role,
                 "requirement_ids": list(task.get("requirement_ids") or []),
                 "acceptance_ids": list(task.get("acceptance_ids") or []),
+                "design_ids": list((task_plan.get("design_traceability") or {}).get(task_id, [])),
                 "upstream_status": str(task.get("status") or ""),
                 "deliverables": list(task.get("deliverables") or []),
                 "steps": list(task.get("steps") or []),

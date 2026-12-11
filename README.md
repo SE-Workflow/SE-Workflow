@@ -6,15 +6,15 @@
 
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
-需求工作页连接 `01idea2req_project` 的真实后端，支持后台讨论、人工补充/裁决、方案与评审、按版本确认和 MD/JSON 下载。真实模型读取 `01idea2req_project/.env` 中的 `MODEL_API_KEY`、`MODEL_NAME`、`MODEL_BASE_URL`，改配置后重启服务；会产生 API 用量。Mock 明确使用固定课程管理案例。
+需求工作页连接 `01idea2req_project`，新运行依次完成**想法、讨论、建设方案、评审、需求规格、设计规格**。阶段产物支持历史版本、原文和决策追踪、人工审批、局部返工及 Markdown／JSON 导出。Mock 可填入课程案例，也可按「名称、目标、用户、范围、验收」分行填写自定义输入。真实模型连接读取根目录 `.env` 的 `LLM_*`，独立需求模块也识别 `MODEL_*`。
 
-需求记录保存于 `data/idea2req_platform/workflows.sqlite3`，页面每 3 秒同步状态。适用于本机单服务进程运行；多进程部署前需引入跨进程任务管理。服务中断后可从历史记录恢复非人工等待节点。
+需求记录保存于 `data/idea2req_platform/workflows.sqlite3`，页面每 3 秒同步状态。单服务进程运行时，工作线程在人工门暂停，重启后可根据已保存快照继续当前节点。旧记录依照创建时的流程配置运行。
 
-已审批需求规格可由序图任务分解直接读取；也可下载规格后在其他入口手动输入。**任务分解已接入序图 TaskPlan 模块**（需要已审批冻结的真实规格，内置课程演示数据可直接查看）；Agent 编排已接入外部 **agent-orchestrator v1.2.0**（HEFT 调度）；任务执行默认是可视化模拟，配置 `EXECUTION_BACKEND=http` 后可把每个任务 POST 给外部 Agent 执行服务。真实代码执行仍取决于该服务本身。
+设计获批后可在 `/tools/planner` 直接加载指定的 SRS 与 SDD，再由用户发起序图 TaskPlan。结果保留需求、设计与任务的关联，来源修订后显示过期提示。手动输入任务需求和离线 Mock 预览也可从编排工作台进入。 [六阶段使用说明](01idea2req_project/WORKFLOW.md) · [重构报告](docs/refactoring/refactoring_report.md)
 
-公共模板与主题：`templates/base.html`、`static/css/style.css`、`static/css/workspace.css`。工作台：`templates/workspace.html`、`static/js/workspace.js`。需求页面：`templates/requirements.html`、`templates/requirements_panel.html`、`static/js/requirements.js`。连接层：`platform_a.py`；原需求模块代码不做 UI 改动。
+公共主题由 `templates/base.html` 与 `static/css/` 提供。`templates/requirements_panel.html` 与 `static/js/requirements.js` 根据 `platform_a.py` 返回的合法动作展示人工操作。
 
-验证：`python -m unittest discover -s tests`（264 个，含外部包 196 个）。新增 M6 质量门禁后，完整命令见「测试与质量」；测试使用 Mock 和本地假服务，不消耗真实 API 额度。
+验证命令见「测试与质量」。集成测试使用 Mock 和本地假模型服务。
 
 ## 从 GitHub 下载后怎么跑
 
@@ -41,7 +41,7 @@ python app.py
 ## 任务分解（序图 TaskPlan）
 
 - 来源：`C:\Users\Nelson\Desktop\tem-main` 的 `integrations/se_workflow_studio` + `backend`，已复制到 `integrations/se_workflow_studio/` 与 `backend/`。
-- 在需求工作页确认规格后，点击「继续任务分解」进入生成页。完成后，结果页「任务分解」展示三级 WBS（交付模块 / 工作包 / 可执行任务）、依赖图、追溯矩阵和 TaskPlan.md。
+- 在需求工作页确认设计后，打开任务编排工作台，核对已加载的 SRS 与 SDD 版本，再点「开始任务分解」。完成后可在结果页查看三级 WBS、依赖图、需求与设计编号以及 TaskPlan.md。
 - 生成后走 `engine/taskplan_bridge.py`：
   1. TaskPlan 任务 → Studio `nodes`（人时换算人天，`owner_role` 映射 Agent）；
   2. TaskPlan 依赖 → `edges`；
@@ -50,7 +50,7 @@ python app.py
   5. TaskPlan 快照随 plan 保存，结果页任务分解 Tab 可继续查看 WBS 和文档。
 - 后端默认自动启动：主项目调用 `ensure_backend()`，用当前 Python 启动 `uvicorn app.main:app --app-dir backend --port 8010`。已有独立后端时设置 `TASK_DECOMPOSITION_API_URL` 复用。
 - 数据：默认 `storage/workspace.db`；连接密钥在 `storage/connection.key`。`storage/` 已被 `.gitignore` 忽略。
-- 内置 `course-demo` 课程案例可直接查看；正式生成需要 `platform_a` 中存在真实运行、已冻结且带审批编号的规格。
+- 正式生成核对来源审批记录、版本、内容指纹和交付完整性。Mock 从本次批准的设计生成离线任务预览，`course-demo` 仍可打开历史课程示例。 [Idea2Req 工作流程](01idea2req_project/WORKFLOW.md)
 - 导入入口：`GET /tools/taskplan/<task_plan_id>/import` 把序图 TaskPlan 转成 Studio plan 并跳转结果页。
 
 ![任务分解面板](docs/task-decomposition.png)
@@ -59,9 +59,9 @@ python app.py
 
 ## 测试与质量
 
-- 已纳入 M6 测试模块：`06testing_project/tests/`（409 个 pytest 用例）。
+- M6 通用契约与集成测试位于 `06testing_project/tests/`。
 - 已纳入 M2/M3/M4 参考实现：`02taskdoc_project/`、`03assignment_project/`、`04execution_project/`，供 M6 契约测试使用，后续可替换为真实实现。
-- 三套门禁合计 **744** 个用例：平台与 V5 **272** + M1 需求分析 **63** + M6 **409**。
+- 平台使用 `python -m unittest discover -s tests`，M1 在 `01idea2req_project` 中使用 `python -m pytest tests -q`。最近验证结果见 [重构报告](docs/refactoring/refactoring_report.md)。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python 06testing_project/run_all.py`。
 - 完整操作步骤见 [操作流程.md](操作流程.md)；测试页面：`http://127.0.0.1:5000/testing`。
@@ -587,7 +587,7 @@ se-workflow/
 | Agent 编排 | `agent_orchestrator/` + `engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
 | 任务执行 | `engine/execution_runtime.py` + `engine/task_executor.py` | DAG 顺序执行、节点状态、真实/模拟执行器、自调整与人工干预 |
-| 测试与质量 | `06testing_project/` + `run_tests.bat` | 744 个用例的平台/M1/M6 质量门禁 |
+| 测试与质量 | `06testing_project/` + `run_tests.bat` | 平台、M1 和 M6 质量门禁 |
 | 兼容兜底 | `engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
 | 计划组装 | `engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |

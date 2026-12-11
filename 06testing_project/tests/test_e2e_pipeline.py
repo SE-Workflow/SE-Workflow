@@ -30,11 +30,13 @@ def pipeline():
         platform_a.DATA_ROOT = Path(directory)
         client = app.test_client()
         run_id = _create(client)
-        _wait(client, run_id)
-        version = client.get(f"/api/requirements/runs/{run_id}").get_json()["state"]["specs"][-1]["version"]
-        approved = client.post(f"/api/requirements/runs/{run_id}/respond",
-                               json={"action": "approve", "actor": "端到端测试", "note": "冻结版本", "version": version})
-        assert approved.status_code == 200, approved.get_json()
+        for action in ("approve-proposal", "approve-proposal", "approve-review", "approve", "approve-design"):
+            data = _wait(client, run_id)
+            assert action in data["actions"], data["state"].get("error")
+            approved = client.post(f"/api/requirements/runs/{run_id}/respond",
+                                   json=data["gate"] | {"action": action, "actor": "端到端测试", "note": "确认版本"})
+            assert approved.status_code == 200, approved.get_json()
+        assert _wait(client, run_id)["handoff"]["design_version"] == 1
         spec = client.get(f"/api/requirements/runs/{run_id}/spec.json").get_json()
         spec_md = client.get(f"/api/requirements/runs/{run_id}/spec.md").get_data(as_text=True)
         yield client, run_id, spec, spec_md
@@ -42,7 +44,8 @@ def pipeline():
 
 
 def _create(client):
-    response = client.post("/api/requirements/runs", json={"idea": "课程管理系统", "mode": "mock"})
+    idea = (platform_a.MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
+    response = client.post("/api/requirements/runs", json={"idea": idea, "mode": "mock"})
     assert response.status_code == 202
     return response.get_json()["run_id"]
 
@@ -52,7 +55,6 @@ def _wait(client, run_id, timeout=90):
     while time.monotonic() < deadline:
         data = client.get(f"/api/requirements/runs/{run_id}").get_json()
         if not data["busy"]:
-            assert data["state"]["stage"] == "HUMAN_APPROVAL", data["state"].get("error")
             return data
         time.sleep(0.1)
     pytest.fail("M1 Mock 流程未在时限内到达人工节点")

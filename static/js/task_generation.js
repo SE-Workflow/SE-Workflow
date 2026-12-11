@@ -5,7 +5,8 @@
   const button = document.getElementById('generation-retry');
   const requestId = form.querySelector('[name="request_id"]');
   const source = form.querySelector('[name="source"]').value;
-  const key = 'task-generation:' + source;
+  const design = form.querySelector('[name="design_version"]')?.value || '';
+  const key = 'task-generation:' + source + ':' + design;
   let saved;
   try { saved = JSON.parse(sessionStorage.getItem(key)); } catch (_) { /* Storage may be disabled. */ }
   if (saved?.requestId) requestId.value = saved.requestId;
@@ -16,7 +17,7 @@
   async function start(event) {
     event?.preventDefault();
     if (busy) return;
-    if (event && !confirm('重新尝试可能再次消耗模型额度。请确认之前的请求已经结束，仍要重新尝试吗？')) return;
+    if (saved && !confirm('确认前一次请求已经结束，再重新尝试生成。')) return;
     busy = true; button.hidden = true;
     remember('running');
     status.textContent = '正在生成任务计划并计算编排。完成后自动展示任务分解结果，请勿重复提交。';
@@ -35,6 +36,8 @@
       document.getElementById('generation-title').textContent = '任务计划尚未生成';
       status.textContent = error.message + ' 网络中断时后台可能仍在处理，请先核对结果，避免重复调用。';
       button.hidden = false;
+      button.textContent = '重新尝试生成';
+      saved = {status: 'uncertain'};
       remember('uncertain');
     } finally { busy = false; }
   }
@@ -43,7 +46,8 @@
     location.replace(saved.url);
   } else if (saved) {
     document.getElementById('generation-title').textContent = '这份规格已发起过任务分解';
-    status.textContent = '为避免刷新造成重复扣费，本页不会自动重新提交。之前的请求可能仍在处理中，请先核对服务端结果；确认结束后再选择重新尝试。';
+    status.textContent = '之前的请求可能仍在处理中。确认结束后，可以重新尝试生成。';
     button.hidden = false;
-  } else start();
+    button.textContent = '重新尝试生成';
+  }
 })();
