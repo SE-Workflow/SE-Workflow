@@ -1,7 +1,78 @@
-<div class="heading"><div><span class="eyebrow">IDEA → REQUIREMENTS</span><h1>把想法，讨论清楚。</h1><p>从需求澄清到评审确认，完整记录每一步决策。</p></div><button class="button" id="show-create">＋ 新建需求流程</button></div>
-<section class="panel" id="create-panel"><form id="create-form" class="box-body"><div class="config-grid"><div><label for="a-idea">产品想法</label><textarea id="a-idea" rows="3" required maxlength="20000" style="width:100%" placeholder="描述目标用户、核心功能、范围和已知约束"></textarea></div><div><label for="a-mode">运行方式</label><select id="a-mode"><option value="mock">Mock · 课程管理演示案例</option><option value="model">真实模型</option></select><p class="muted" style="font-size:11px;margin:12px 0">真实模型会产生 API 用量；配置 01idea2req_project/.env 后重启平台。Mock 使用课程管理样例，与自定义想法无关。</p><button class="button primary" id="start-button">开始分析 →</button></div></div></form></section>
-<div class="studio-status-help"><b>你现在要做什么？</b><p id="next-step-help">新建需求流程，或选择下方已保存的记录继续。系统运行时可以查看讨论，需要你处理时右侧会出现操作表单。</p></div>
-<div class="section-title"><h2>已保存的需求流程</h2><span id="connection" class="muted" role="status"></span></div><select id="run-select" aria-label="选择已有需求流程" style="width:100%;margin-bottom:20px"><option value="">选择已保存流程…</option></select>
-<div id="a-error" class="notice" role="alert" hidden></div><div id="a-workspace" hidden><div class="panel"><div class="box-head"><div><h2 id="a-title"></h2><small id="a-id"></small></div><span id="a-status" class="pill"></span></div><div class="box-body"><div class="a-stages" id="a-stages"></div><div class="a-summary" id="a-summary"></div><section id="a-focus" class="a-focus" aria-live="polite"></section><div id="a-failure" class="notice" hidden></div><button id="resume" class="button" hidden>重试 / 恢复后台流程</button></div></div>
-<div class="stage-tabs" id="a-tabs"><button type="button" class="stage-tab active" data-tab="discussion">澄清与讨论</button><button type="button" class="stage-tab" data-tab="proposal">建设方案</button><button type="button" class="stage-tab" data-tab="review">独立评审</button><button type="button" class="stage-tab" data-tab="spec">需求规格</button><button type="button" class="stage-tab" data-tab="events">事件与用量</button></div>
-<div class="split"><section class="panel"><section id="decision-context" class="decision-context" aria-label="当前待处理事项" hidden></section><div class="box-body" id="a-detail"></div></section><aside><section class="aside-box" id="handoff-panel"><h3>下一步：任务分解与编排</h3><p id="handoff-help">规格审批冻结后，可以直接交给任务分解，无需下载再上传。</p><a class="button primary full" id="handoff-link" hidden>继续任务分解 →</a></section><section class="aside-box"><h3>填写你的决定</h3><p id="action-help">运行期间等待 Agent 完成；人工节点会显示可用操作。</p><p id="decision-action-hint" class="decision-action-hint" role="status" hidden></p><form id="action-form"><label for="human-action">当前可用操作</label><select id="human-action" style="width:100%"></select><label for="human-actor">操作者姓名</label><input id="human-actor" required maxlength="80" style="width:100%"><label for="human-note">你希望怎样处理？</label><textarea id="human-note" required rows="5" style="width:100%"></textarea><label id="version-label" for="human-version">已审阅的规格版本</label><input id="human-version" type="number" min="1" style="width:100%"><button class="button primary full" id="action-submit" style="margin-top:15px">提交并继续</button></form></section><section class="aside-box"><h3>规格文件</h3><p>选择版本后下载；只有“已审批冻结”才是确认产物。Markdown 用于阅读，JSON 用于后续接口接入。</p><label for="download-version">下载的规格版本</label><select id="download-version" style="width:100%"><option>尚无规格</option></select><div class="hero-actions"><a id="a-md" class="button" hidden>Markdown</a><a id="a-json" class="button" hidden>JSON</a></div><a id="a-artifacts" class="button full" style="margin-top:14px" hidden>下载全部阶段产物 ZIP</a><p>打包包含当前已生成的会议记录、历版方案与评分卡、规格、追溯矩阵、人工决策和用量记录。</p></section></aside></div></div>
+<div class="heading">
+  <div><h1>需求与设计规格</h1><p>从项目想法到已确认的设计规格，查看每个阶段的决策与产物。</p></div>
+  <button class="button" id="show-create" type="button">＋ 新建需求流程</button>
+</div>
+<section class="panel" id="create-panel">
+  <form id="create-form" class="box-body">
+    <div class="config-grid">
+      <div><label for="a-idea">产品想法</label><textarea id="a-idea" rows="5" required maxlength="20000" placeholder="描述目标、用户、首版范围、约束和验收条件"></textarea></div>
+      <div>
+        <label for="a-mode">运行方式</label>
+        <select id="a-mode"><option value="mock">Mock · 离线模拟</option><option value="model">真实模型</option></select>
+        <p class="muted" id="mode-help"></p>
+        <div class="hero-actions"><button class="button primary" id="start-button">开始分析 →</button><button class="button" type="button" id="fill-example">填入课程案例</button></div>
+      </div>
+    </div>
+  </form>
+  <script type="application/json" id="mock-example">{{ mock_example|default('')|tojson }}</script>
+</section>
+<div class="studio-status-help"><p id="next-step-help">新建需求流程，或选择已保存的记录继续。</p></div>
+<div class="section-title"><h2>已保存的需求流程</h2><span id="connection" class="muted" role="status"></span></div>
+<select id="run-select" aria-label="选择已有需求流程"><option value="">选择已保存流程…</option></select>
+<div id="a-error" class="notice" role="alert" hidden></div>
+<div id="a-workspace" hidden>
+  <section class="panel">
+    <div class="box-head"><div><h2 id="a-title"></h2><small id="a-id"></small></div><span id="a-status" class="pill"></span></div>
+    <div class="box-body">
+      <nav class="a-stages" id="a-stages" aria-label="六个业务阶段"></nav>
+      <div class="workflow-summary"><div class="a-summary" id="a-summary"></div>
+        <div id="a-tabs"><button class="button" type="button" data-tab="events">事件与用量</button></div>
+      </div>
+      <section id="a-focus" class="a-focus" aria-live="polite"></section>
+      <div id="a-failure" class="notice" hidden></div>
+      <div id="retry-budget" class="studio-status-help" hidden>
+        <label for="retry-max-stage-calls">本流程的阶段调用上限</label>
+        <input id="retry-max-stage-calls" type="number" min="1" step="1" inputmode="numeric" aria-describedby="retry-budget-help">
+        <p id="retry-budget-help"></p>
+      </div>
+      <button id="resume" class="button" type="button" hidden>重试 / 恢复流程</button>
+    </div>
+  </section>
+  <div class="split workflow-artifacts">
+    <section class="panel">
+      <section id="decision-context" class="decision-context" aria-label="当前待处理事项" hidden></section>
+      <div class="box-body">
+        <div id="version-toolbar" class="artifact-toolbar" hidden>
+          <label for="download-version">产物版本</label>
+          <select id="download-version"></select>
+          <a id="a-md" class="button" hidden>Markdown</a><a id="a-json" class="button" hidden>JSON</a>
+          <button id="load-edit" class="button" type="button" hidden>载入为修订草案</button>
+        </div>
+        <div id="a-detail"></div>
+        <section id="artifact-editor" class="artifact-editor" hidden>
+          <h3>编辑工件</h3>
+          <p class="muted">提交后生成新版本并重新校验。系统会重新生成编号映射、校验结果和审批信息。</p>
+          <label for="artifact-content">结构化内容（JSON）</label>
+          <textarea id="artifact-content" rows="16" spellcheck="false"></textarea>
+        </section>
+      </div>
+    </section>
+    <aside>
+      <section class="aside-box" id="handoff-panel"><h3>任务分解与编排</h3><p id="handoff-help"></p><a class="button primary full" id="handoff-link" hidden>打开任务编排工作台 →</a></section>
+      <section class="aside-box">
+        <h3>人工操作</h3><p id="action-help"></p>
+        <p id="decision-action-hint" class="decision-action-hint" role="status" hidden></p>
+        <button class="button" id="open-gate" type="button" hidden>查看待处理版本</button>
+        <form id="action-form" hidden>
+          <label for="human-action">操作</label><select id="human-action"></select>
+          <label id="issue-label" for="human-issue" hidden>待处理编号</label><select id="human-issue" hidden></select>
+          <label for="human-actor">操作者姓名</label><input id="human-actor" required maxlength="80" autocomplete="name">
+          <label for="human-note">补充信息或处理说明</label><textarea id="human-note" required rows="4" maxlength="20000"></textarea>
+          <label id="version-label" for="human-version" hidden>已审阅的规格版本</label><input id="human-version" type="number" min="1" hidden>
+          <button class="button primary full" id="action-submit">提交决定</button>
+        </form>
+      </section>
+      <section class="aside-box"><h3>流程档案</h3><a id="a-artifacts" class="button full">下载阶段产物 ZIP</a></section>
+    </aside>
+  </div>
+</div>

@@ -14,11 +14,12 @@ from threading import Lock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import requests
-from flask import Blueprint, Response, redirect, render_template, request, url_for
+from flask import Blueprint, Response, current_app, redirect, render_template, request, url_for
 
 from config import load_settings
+from platform_a import checked_id, modules, store as requirement_store
 
-from .source import approved_spec, is_approved_spec, saved_states, source_bp
+from .source import approved_spec, design_bundle, is_approved_spec, saved_states, source_bp
 
 ADDON_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = ADDON_DIR.parents[1]
@@ -40,6 +41,7 @@ SOURCE_CONFIG = {
 }
 _connection_lock = Lock()
 _backend_lock = Lock()
+_preview_lock = Lock()
 _backend_process = None
 
 
@@ -234,6 +236,18 @@ def panel_context_for_plan(plan: dict):
     """结果页的任务分解 Tab：读取随 plan 保存的 TaskPlan 快照。"""
     task_plan = plan.get("task_decomposition") if isinstance(plan, dict) else None
     meta = (plan or {}).get("meta") or {}
+    design = ((task_plan or {}).get("source", {}).get("context") or {}).get("design_handoff")
+    design_notice = None
+    if design:
+        try:
+            state = requirement_store().load(checked_id(design["workflow_id"]))
+            handoff = design_bundle(state, str(design["requirements_version"]), design["design_version"], allow_mock=True)
+            if handoff.design_digest != design["design_digest"]:
+                raise ValueError("设计指纹已变更")
+        except LookupError:
+            design_notice = "无法核对来源设计的当前版本。请在来源工作台检查审批状态。"
+        except ValueError:
+            design_notice = "来源需求或设计已修订。此任务计划绑定原审批版本，请核对后再继续使用。"
     return {
         "specs": spec_options(),
         "selected": "",
@@ -243,24 +257,33 @@ def panel_context_for_plan(plan: dict):
         "plan_id": meta.get("task_plan_id") or "",
         "is_demo": bool(meta.get("mock_demo")),
         "demo_available": _demo_available(),
+        "design": design, "design_notice": design_notice,
     }
 
 
-def install(app):
+def install(app, *, save_plan, get_plan):
     app.register_blueprint(bp)
     app.register_blueprint(source_bp)
+    app.extensions["design_taskplan_preview"] = (save_plan, get_plan)
     return local_backend
 
 
 @bp.get("/tools/decomposition")
 def page():
     run_id, version = request.args.get("run", ""), request.args.get("version", "")
+    design_version = request.args.get("design")
     try:
-        spec = approved_spec(run_id, version)
+        state = requirement_store().load(checked_id(run_id))
+        handoff = None
+        if modules()["state_machine"].is_core(state):
+            handoff = design_bundle(state, version, design_version, allow_mock=True)
+            spec = state.specs[handoff.requirements_version - 1]
+        else:
+            spec = approved_spec(run_id, version)
     except (LookupError, ValueError) as exc:
         return render_template("message.html", title="暂时不能继续任务分解", message=str(exc),
                                settings=load_settings().public()), 409
-    return render_template("task_generation.html", spec=spec, run_id=run_id,
+    return render_template("task_generation.html", spec=spec, run_id=run_id, handoff=handoff,
                            request_id=uuid4().hex, settings=load_settings().public())
 
 
@@ -269,6 +292,7 @@ def generate():
     selection = request.form.get("source", "")
     run_id, _, version = selection.partition(":")
     request_id = request.form.get("request_id", "")
+    design_version = request.form.get("design_version") or None
 
     def render_error(message, status):
         return render_template("message.html", settings=load_settings().public(),
@@ -277,17 +301,35 @@ def generate():
     if not (re.fullmatch(r"[1-9][0-9]*", version) and re.fullmatch(r"[0-9a-f]{32}", request_id)):
         return render_error("请选择一个已审批冻结的需求版本。", 400)
 
-    # Reuse the browser's request number for retries, scoped to the chosen version.
-    generation_id = uuid5(NAMESPACE_URL, f"studio/{request_id}/{run_id}/{version}").hex
     try:
-        ensure_backend()
+        state = requirement_store().load(checked_id(run_id))
+        handoff = None
+        if modules()["state_machine"].is_core(state):
+            handoff = design_bundle(state, version, design_version, allow_mock=True)
+        generation_id = uuid5(NAMESPACE_URL, f"studio/{request_id}/{run_id}/{version}/{handoff.design_digest if handoff else ''}").hex
+        if handoff and state.mode == "mock":
+            from engine.taskplan_bridge import plan_from_taskplan
+
+            from .design_preview import mock_taskplan
+
+            save, load = current_app.extensions["design_taskplan_preview"]
+            with _preview_lock:
+                if load(generation_id) is None:
+                    preview = mock_taskplan(state.specs[handoff.requirements_version - 1], handoff, generation_id)
+                    studio = plan_from_taskplan(preview)
+                    studio["meta"]["engine_label"] = "Mock 设计交接 · HEFT 编排"
+                    save(studio, generation_id)
+            return redirect(url_for("result", plan_id=generation_id, _anchor="decompose"), code=303)
         approved_spec(run_id, version)
-        snapshot = call(SOURCE_API + "/sync", body={
-            "connection_id": studio_connection(), "project_id": run_id, "version": version,
-        })
+        ensure_backend()
+        source = {"connection_id": studio_connection(), "project_id": run_id, "version": version}
+        if handoff:
+            source["design_version"] = handoff.design_version
+        snapshot = call(SOURCE_API + "/sync", body=source)
         plan = call(PLANS_API + "/generate", body={
             "snapshot_id": snapshot["id"], "request_id": generation_id,
-            "reason": f"由 SE Workflow Studio 的已审批需求 V{version} 生成",
+            "reason": (f"依据已审批需求 V{version} 与设计 V{handoff.design_version}" if handoff
+                       else f"由 SE Workflow Studio 的已审批需求 V{version} 生成"),
         }, timeout=900)
     except (LookupError, ValueError) as exc:
         return render_error(str(exc), 409)
@@ -307,6 +349,16 @@ def previous_result(plan_id):
 @bp.get("/tools/decomposition/<plan_id>/download/<fmt>")
 @bp.get("/tools/planner/decomposition/<plan_id>/download/<fmt>")
 def download(plan_id, fmt):
+    _, load = current_app.extensions["design_taskplan_preview"]
+    cached = load(plan_id)
+    preview = cached.get("task_decomposition") if cached else None
+    if preview and preview.get("source", {}).get("context", {}).get("design_handoff", {}).get("run_mode") == "mock":
+        from backend.app.documents.markdown import render
+
+        if fmt == "md":
+            return Response(render(preview), mimetype="text/markdown")
+        if fmt == "json":
+            return Response(json.dumps(preview, ensure_ascii=False, indent=2), mimetype="application/json")
     if fmt not in {"json", "md"} or (plan_id != DEMO_ID and not re.fullmatch(r"[0-9a-f]{32}", plan_id)):
         return render_template("message.html", title="没有找到任务计划", message="请检查计划链接。"), 404
     try:

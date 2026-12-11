@@ -1,36 +1,94 @@
-# Idea2Req 完整工作流程
+# Idea2Req 六阶段工作流程
+
+## 当前默认流程
+
+```mermaid
+flowchart LR
+    I[想法] --> D[多方讨论] --> P[建设方案] --> R[多方评审] --> S[需求规格] --> G[设计规格]
+    R -->|内容返工| P
+    R -->|人工裁决后复议| D
+    G -->|确认来源变更| S
+    G -->|人工批准| T[TaskPlan 工作台]
+```
+
+1. 在 `/requirements` 填写原始想法。离线 Mock 可点击「填入课程案例」，或按「名称、目标、用户、范围、验收」每行填写一个字段。需要补充时，页面显示缺失的关键问题和已校验原文。
+2. 讨论按议题保存候选、发言、异议和决策。程序根据同一提案的表态判断是否收敛。达到上限、发现关键信息缺口或多轮无增量时等待裁决。已形成的 `AG`、`DEC` 和 `OI` 编号在历史版可查。
+3. 在人工门审阅建设方案。独立评审用当前方案章节和证据定位问题。重大或阻塞问题须解决。局部整改生成新的方案版本，复审使用修改章节和未结问题。涉及关键决策时，操作者可选择复议对应决定或重新核对想法。
+4. 审批前可在方案、需求或设计页点击「载入为修订草案」，编辑 JSON 后提交校验。载入历史版会基于其内容建立新版本。需求通过结构、追溯和验收校验后可冻结。需求与设计分别确认。
+5. 在设计页核对 `FR/NFR → DES` 和验收依据，批准后打开任务编排工作台。工作台自动加载上游版本，点击「开始任务分解」才生成计划。修订上游会让既有计划显示原版本提示，便于人工核对。
+
+## 配置及恢复
+
+新运行使用 [settings.yaml](config/settings.yaml) 的 `workflow.mode: core`。快照保存有效配置，`lightweight` 与 `legacy` 历史运行按原协议续跑。CLI 与 Flask 共用运行状态和审批规则。
+
+| 配置 | 默认 | 行为 |
+| --- | --- | --- |
+| `required_core_fields` | `goals, target_users, scope, success_criteria` | 需要原文证据或人工明确裁决的澄清字段。 |
+| `target_min_topics` / `target_max_topics` | `3` / `5` | 议程目标范围。涉及关键取舍时由 `allow_topic_expansion` 允许增加。 |
+| `max_discussion_rounds` / `max_unchanged_rounds` | `3` / `2` | 单议题轮次与连续无新增信息的上限。独立角色意见存在分歧时才启动质疑。 |
+| `recent_discussion_turns` / `full_discussion_context` | `4` / `false` | 默认保留当前候选、未结异议和近期相关发言。完整记录在会议档案。 |
+| `max_review_revisions` / `max_validation_revisions` | `2` / `2` | 限制自动方案返工和需求修订。达到上限时保留稿件，交人工处理。 |
+| `max_stage_calls` / `max_context_chars` / `max_output_tokens` | `90` / `100000` / `6144` | 阶段请求次数、单请求字符数与输出上限。字符预算包含任务、提示词和 Schema，Token 来自模型用量回执。 |
+| `proposal_confirmation` / `requirements_semantic_review` | `true` / `false` | 方案人工门与附加的模型语义复核开关。确定性追溯、需求审批和设计审批始终执行。 |
+| `model.timeout_seconds` / `model.retries` | `90` / `2` | 每次请求时限及有限的失败／无效输出修复。 |
+
+在 Web 中用「重试／恢复流程」继续已保存节点。CLI 用 `show RUN_ID` 查 `gate`，然后提交 `respond RUN_ID ACTION --by 操作者 --note 说明 --artifact-id 工件编号 --version 版本 --revision 修订号`。`resume RUN_ID` 从提交点继续。失败时可传 `--retry-failed`，以及 `--model-timeout`、`--max-stage-calls` 或 `--max-context-chars` 以重试预算受限的节点。
+
+## 工件与 HTTP 接口
+
+| 请求 | 返回 |
+| --- | --- |
+| `GET /api/requirements/runs/<id>` | 六阶段状态、`actions`、当前 `gate` 和交接链接。 |
+| `POST /api/requirements/runs/<id>/respond` | 提交 `action`、`actor`、`note` 及 `gate` 中的 `artifact_id`、`version`、`revision`。编辑另提交 `content`。复议可传 `decision_id`。 |
+| `GET /api/requirements/runs/<id>/artifacts` | 工件目录、输入版本、校验和审批状态。 |
+| `GET /api/requirements/runs/<id>/artifacts/<kind>/<version>` | Markdown、结构化内容和可编辑的内容字段。用 `?format=md` 或 `?format=json` 下载。 |
+| `GET /api/requirements/runs/<id>/artifacts.zip` | 历史工件、决策与评审账本、需求及设计追踪、交接文件和运行统计。 |
+
+统一 API 提供对应的 `/api/v1/requirements/…` 路径。每版产物保留上游编号，回退或修改会把受影响的产物标记为 `stale`。连续编辑用新版本重新校验，审批始终针对已查看的工件与运行修订。
+
+## 历史轻量流程参考
 
 Idea2Req 将一段项目想法转化为可验收、可追溯的软件需求规格（SRS）。每次运行保留澄清记录、议题决策、方案版本、评审和验收用例。操作者批准当前规格后，程序冻结该版本。
 
 ## 流程总览
 
-命令从 `main.py` 进入，`Workflow` 根据当前状态推进各阶段，AutoGen 的 `SelectorGroupChat` 调度议题内的发言。模型网关读取角色提示词，提供 JSON Schema 并校验返回内容。程序执行评分、引用和状态迁移规则，使用 SQLite 保存运行进度。 [命令入口](main.py) · [编排](idea2req/workflow.py) · [状态机](idea2req/state_machine.py) · [模型网关](idea2req/model.py)
+命令从 `main.py` 进入，Studio 使用同一个 Python 状态机。AutoGen 调度必要角色，模型网关按 JSON Schema 校验回复。SQLite 保存状态、评审和人工决定。 [编排](idea2req/workflow.py) · [状态机](idea2req/state_machine.py)
 
 ```mermaid
 flowchart TD
-    Input["输入原始想法"] --> Idea["澄清并核验用户原文"]
-    Idea -->|信息不足| Clarify["等待用户补充"]
-    Clarify -->|clarify| Idea
-    Idea -->|达标| Discuss["逐议题讨论和共识复核"]
-    Discuss -->|需修订且预算充足| Discuss
-    Discuss -->|仍未裁决且预算用尽| Decide["等待人工裁决或延期"]
-    Decide -->|decide 或 defer| Discuss
-    Discuss -->|议题全部处理完| Proposal["生成备选方案"]
-    Proposal --> Mapping["方案映射校验"]
-    Mapping -->|修订或重写| Proposal
-    Mapping -->|修订用尽仍失败| Failed["保存失败状态"]
-    Mapping -->|通过| Review["五维独立评审"]
-    Review -->|自动整改| Proposal
-    Review -->|整改次数用尽| Rectify["等待人工整改意见"]
-    Rectify -->|revise-review| Proposal
-    Review -->|通过| Spec["生成需求规格和追溯矩阵"]
-    Spec --> Validate["规则校验和语义复核"]
-    Validate -->|校验未通过且可修订| Spec
-    Validate -->|修订用尽仍失败| Failed
-    Validate -->|通过| Approve["等待人工审批"]
-    Approve -->|reject-spec| Spec
-    Approve -->|reject-solution| Proposal
-    Approve -->|approve| Complete["冻结规格并完成"]
+    Idea["用户想法和补充"] --> Core{"核心信息足够讨论"}
+    Core -->|缺关键条件| Clarify["追问关键缺口"]
+    Clarify --> Idea
+    Core -->|足够| Agenda["提取有实际取舍的议题"]
+    Agenda --> More{"还有议题"}
+    More -->|有| Debate["提案与必要角色表态"]
+    Debate -->|达成共识或可延期| Record["记录 DEC 或待定事项"]
+    Debate -->|仍有异议且有预算| Debate
+    Debate -->|缺关键资料或未达成决定| Decide["人工裁决议题"]
+    Decide --> Record
+    Record --> More
+    More -->|没有| Proposal["生成主方案，有重大取舍时附备选"]
+    Proposal --> Map{"原文和决策映射有效"}
+    Map -->|可修复| Patch["定向修改方案章节和映射"]
+    Map -->|修订预算用尽| Failed["记录失败并保留快照"]
+    Map -->|通过| Review["产品与技术独立评审，按风险增加专项"]
+    Review --> Gate{"必需评审齐全且阻断已关闭"}
+    Gate -->|局部问题| Patch
+    Gate -->|修改确认事项或用尽整改预算| Arbitration["人工裁决或提供整改方向"]
+    Arbitration --> Patch
+    Patch --> Map
+    Patch -->|局部无法维持一致性| Proposal
+    Gate -->|通过| Spec["生成单份 SRS 与追溯矩阵"]
+    Spec --> Validate{"SRS 完整性与语义复核"}
+    Validate -->|可修订| Spec
+    Validate -->|修订预算用尽| Failed
+    Validate -->|通过| Approve["人工审批已查看版本"]
+    Approve -->|退回规格| Spec
+    Approve -->|退回方案| Patch
+    Approve -->|通过| Freeze["记录审批与内容指纹并冻结"]
+    Freeze -->|发起修订| Spec
+    Freeze --> Handoff["校验已冻结版本、审批和阻断项"]
+    Handoff --> TaskPlan["正式 TaskPlan"]
 ```
 
 ## 启动与配置
@@ -43,7 +101,7 @@ $projectPython = '.\.venv\Scripts\python.exe'
 & $projectPython -m pip install -r requirements.txt
 ```
 
-使用模型服务时，在 `.env` 或环境变量中设置 `MODEL_API_KEY`。默认配置的模型是 `gpt-4o-mini`。可用 `MODEL_NAME` 和 `MODEL_BASE_URL` 配置 OpenAI 兼容服务。`start` 支持终端输入、`--idea` 文本和 `--idea-file` UTF-8 文件。`--mock` 使用内置课程管理案例和模拟响应。 [.env 模板](.env.example) · [默认配置](config/settings.yaml)
+使用模型服务时，在 `.env` 或环境变量中设置 `MODEL_API_KEY`。仓库默认 YAML 使用 `deepseek-chat`。可用 `MODEL_NAME` 和 `MODEL_BASE_URL` 配置 OpenAI 兼容服务。`start` 支持终端输入、`--idea` 文本和 `--idea-file` UTF-8 文件。`--mock` 使用内置课程管理案例和模拟响应。 [.env 模板](.env.example) · [默认配置](config/settings.yaml)
 
 ```powershell
 & $projectPython main.py start --idea-file .\examples\course_idea.txt
@@ -51,66 +109,74 @@ $projectPython = '.\.venv\Scripts\python.exe'
 
 启动后生成一个 `run_id`，并保存模型模式、有效配置和依赖库版本。可用 `main.py --config <配置文件> start` 为新运行选择配置。`--non-interactive` 可让 `start` 和 `resume` 在人工节点保存并返回，便于从终端另行提交操作。 [命令定义](idea2req/cli.py)
 
+## 默认设置
+
+```yaml
+workflow:
+  mode: lightweight
+  required_core_fields: [goals, target_users, scope, success_criteria]
+  target_min_topics: 3
+  target_max_topics: 5
+  allow_topic_expansion: true
+  max_discussion_rounds: 3
+  max_review_revisions: 2
+  max_validation_revisions: 2
+proposal:
+  max_option_count: 2
+review:
+  default_reviewers: [product, technical]
+  partial_revision: true
+  partial_recheck: true
+```
+
+`target_min_topics` 和 `target_max_topics` 是议程目标。简单项目可低于目标，超过目标上限须允许扩展并给出原因。`max_option_count: 1` 可以限制生成数量。`default_reviewers` 必须包含产品与技术。可加入常驻专项评审，发现重大风险时还会动态增加安全、成本或合规角色。配置随运行快照保存。 [settings.yaml](config/settings.yaml)
+
+旧快照缺少 `workflow.mode` 时按 `legacy` 续跑。显式设置 `workflow.mode: legacy` 可运行原来的八类议题、双方案和评分流程。完备度门槛、投票和裁决配置，以及 `review.weights`、`review.threshold`、`review.max_spread` 仅在旧模式使用。
+
 ## 各阶段的输入、处理和产物
 
-### 1. 澄清想法并建立议程
+### 1. 澄清与议程
 
-澄清 Agent 从原始描述和用户补充中提取项目名称、背景、目标、目标用户、痛点、场景、范围、约束、相关方和成功标准。每条确认事实都要有用户原文支持。程序把缺乏引用的提取项记为待确认假设，并保留上一轮仍有原文依据的字段。
+核心字段默认为项目目标、目标用户、首版范围和验收口径。仅对影响范围、关键约束、验收或重要技术决策的缺口发问。已确认事实保留用户原文。合理假设和待确认事项分别记录。用户可以补充或更正事实，轻量流程的完备度用于展示。 [澄清规则](idea2req/idea.py)
 
-默认完备度门槛为 80%，即十类信息至少填齐八类。项目名称、目标、目标用户、范围和成功标准必须齐全。信息不足时，程序保存 `IdeaBrief` 和补充问题，进入 `WAITING_FOR_USER`。达标后，主持人建立目标、用户需求、范围、可行性、约束、成本、风险和验收八类议题，为每项分配 `AG-*` 编号。 [澄清与议程规则](idea2req/idea.py)
+### 2. 讨论与决策记录
 
-### 2. 讨论议题并记录决策
+八类主题用于内部检查。默认筛选 3–5 项实质取舍，也允许空议程。轻量流程省去主持人逐项开场和归纳。必要角色均明确接受、共识复核有依据时，当轮结束。续轮只处理实质分歧。缺少关键资料或达到限制时保存依据并请求人工处理。 [讨论规则](idea2req/discussion.py)
 
-主持人开题，提案人提出方案，批评者、领域专家和用户代表质询，主持人最后归纳。续轮质询时，仍有异议的成员优先发言。独立共识检查 Agent 核对候选决策、各方表态和对应的发言编号。异议需由原提出者确认改动，再经共识检查复核，方可关闭。
+`DEC-*` 保留议题、参与者、依据、状态、相关约束、假设和后续影响。人工批准的变更创建新决定，原有记录标为已替代。可延期的待定项以 `OI-*` 保留负责人和建议。 [人工决策](idea2req/human.py)
 
-默认采用一致共识。提案人、批评者、领域专家和用户代表都要对当前版本表态，阻断和待落实的修改需已处理，关键约束需有明确结论。达成共识后生成 `DEC-*` 决策，关联本轮提案、归纳和其他有效发言。也可配置为在最后一轮满足条件时进行加权投票或由主持人裁决。约束与风险议题默认保留领域专家否决权。 [共识实现](idea2req/discussion.py) · [讨论配置](config/settings.yaml)
+### 3. 主方案与映射
 
-每个议题默认限 3 轮、60 条发言、900 秒和 200,000 Token。需要修改且仍有预算时进入下一轮。达到预算仍未裁决时，程序进入 `HUMAN_ESCALATION`。人工裁决会形成决策，延期会留下 `OI-*` 未决事项。发言、决策、保留异议和未决事项汇总到 `MeetingRecord`。 [议题处理](idea2req/workflow.py) · [人工裁决](idea2req/human.py)
+`options` 保持列表结构，默认一套主方案并自动选为评审对象。出现重大取舍或用户要求备选时，可以生成第二套方案，同时记录扩展原因、实际比较和推荐理由。 [方案编排](idea2req/workflow.py)
 
-### 3. 生成备选方案并校验映射
+`decision_links` 与 `source_links` 将有效决定和用户原文分别连接到稳定章节 ID，例如 `A.acceptance`。结构规则验证来源、章节、覆盖和引用原文。语义复核判断实际章节是否落实相关决定和原文。 [映射规则](idea2req/planning.py)
 
-技术和业务顾问并行提供建议。方案架构师据此提出两套备选方向，比较取舍并给出推荐理由，再分别补全功能、流程、架构、实施、成本和风险。每版 `SolutionProposal` 都记录决策与方案章节的映射、未决事项处理建议和对历次必需整改的响应。推荐方案的未决事项处理建议分批编写，每批最多 6 项。
+### 4. 独立评审与定向整改
 
-程序先检查所有已确认决策是否被推荐方案覆盖、所有未决事项是否有处理建议，以及引用的章节和事项状态是否有效。技术专家随后分批复核决策映射、代表性未决事项和本次修订涉及的未决事项，核对处理建议与章节原文。可拆分的复核批次遇到超时会缩小后再检查。语义反馈指明具体的 `DEC-*` 或 `OI-*` 时，可以局部修复。其他校验错误可触发整版重写。默认允许 2 次映射修订，仍未通过时保存为 `FAILED`。 [方案结构校验](idea2req/evaluation.py) · [分批与修复](idea2req/planning.py)
+产品和技术独立审查。重大安全、成本或合规风险会触发专项评审。`blocking` 问题必须关闭，`non_blocking` 和 `suggestion` 保留供后续处理。映射有效、必要角色齐全且阻断关闭时放行。模型调用和解析失败保存为可恢复状态。 [评审门禁](idea2req/evaluation.py)
 
-### 4. 独立评审与整改
+局部整改只提交受影响的章节或映射。复核按实际变更、共用决定和依赖章节确定范围，并验证原意见是否确实关闭。映射验证复用输入相同的成功批次。变更目标、范围、约束、验收或决定时，人工节点显示原文、修改建议、原因、章节和影响。 [整改规则](idea2req/planning.py)
 
-五位评审并行读取同一版本的方案，分别负责业务、技术、安全、成本和用户体验。每位评审给出所负责的维度分、对方案的总体分、证据和整改建议。默认维度权重依次为 **20%、25%、20%、15%、20%**。证据编号由程序还原为对应章节的原文。
+### 5. SRS 校验
 
-程序生成 `Scorecard` 并判定是否通过。评审主持人根据结果写摘要。默认通过条件如下。
+先校验需求提纲，再分节生成规格正文、逐条生成 FR 和 NFR。需求可以引用已确认决定和用户原文，必须连接实际方案章节和可复验的验收用例。程序检查编号、验收、追溯以及阻碍交接的待确认事项。独立校验检查需求、范围、交互设计、数据与接口和已评审方案是否一致。 [规格校验](idea2req/specification.py) · [追溯](idea2req/traceability.py)
 
-- 五项维度的加权分至少为 **3.8/5**。
-- 五位评审给出的总体分中，最高分与最低分相差至多 **2**。
-- 阻断意见为 **0**，且方案映射检查通过。
+### 6. 审批、冻结与 TaskPlan
 
-未通过时，评分卡保留 `RV-*` 评审记录和 `RM-*` 整改项，下一版方案需要回应具体问题并重新接受评审。默认最多自动整改 3 次。达到上限后，程序进入 `HUMAN_ESCALATION`，操作者用 `revise-review` 提交下一轮整改方向。 [评分与整改规则](idea2req/evaluation.py) · [默认权重](config/settings.yaml)
+通过校验的草案保存内容指纹。审批指定操作者实际查看的版本并比对指纹。审批号、同一内容指纹和冻结状态原子保存。正式 TaskPlan 校验冻结、审批记录、版本、指纹、SRS 完整性和交接阻断项。Mock 有单独的演示路径。 [审批校验](idea2req/approval.py) · [Studio 交接](../integrations/se_workflow_studio/source.py)
 
-### 5. 编写和校验需求规格
-
-需求工程师使用当前已通过评审的方案。生成过程分为四步。
-
-1. **校验提纲。** 程序检查提纲同时包含功能需求和非功能需求。每一项都需要关联已映射的共识或人工裁决及对应章节，提纲还要覆盖全部已确认决策。
-2. **逐节生成正文。** 产品概述、需求背景、约束、假设、交互说明和技术方案分别使用相关的方案章节，生成一节就保存一节。
-3. **逐条编写需求。** 每次请求只生成一项功能需求（FR）或非功能需求（NFR）的正文。名称、类别、来源和方案章节由已校验的提纲写入。条目回复截断或校验失败时，程序会尝试逐行字段格式并再次校验必填字段。
-4. **装配规格和追溯矩阵。** 程序分配 `FR-*`、`NFR-*` 和 `AC-*` 编号，将需求连接到议题、决策、人工裁决、方案章节、评分卡、评审及验收用例。矩阵支持从这些来源编号反查需求。
-
-规则校验先检查每条需求的引用和全部决策的覆盖。通过后，独立校验 Agent 会分批复核正文范围、交互和技术方案，以及各条需求的内容与验收条件。校验失败会标记当版规格为 `invalid` 并依据反馈生成新版本。语义校验退回时，若追溯有效且仍使用同一方案，程序可沿用已校验的提纲。默认允许 2 次自动修订，仍未通过则进入 `FAILED`。 [需求提纲与复核分组](idea2req/specification.py) · [追溯矩阵](idea2req/traceability.py)
-
-### 6. 人工审批并冻结
-
-规格校验通过后进入 `HUMAN_APPROVAL`。审批时，程序要求所指定的需求版本是最新草案，追溯覆盖率为 100%，且关联的当前方案已通过评审。批准后，规格状态变为 `frozen`，记录 `HD-*` 审批决定，运行进入 `COMPLETED`。 [审批规则](idea2req/human.py)
-
-| 人工节点 | 操作 | 执行后的状态 |
+| 人工节点 | 操作 | 下一步 |
 | --- | --- | --- |
-| `WAITING_FOR_USER` | `clarify`，补充事实 | 重新澄清想法 |
-| `HUMAN_ESCALATION`，讨论待裁决 | `decide`，给出结论。`defer`，填写延期原因 | 保存决策或未决事项，继续处理议题 |
-| `HUMAN_ESCALATION`，评审待整改 | `revise-review`，提供整改方向 | 生成新的方案版本并重新评审 |
-| `HUMAN_APPROVAL` | `approve`，批准所查看的需求版本 | 冻结规格并完成 |
-| `HUMAN_APPROVAL` | `reject-spec`，填写规格退回意见 | 按意见生成新规格 |
-| `HUMAN_APPROVAL` | `reject-solution`，填写方案退回意见 | 重建方案，重新评审后生成规格 |
-| 任一人工等待节点 | `cancel`，记录取消原因 | 保存已有记录并进入 `CANCELLED` |
+| 澄清 | `clarify` | 补充关键事实 |
+| 讨论裁决 | `decide` 或对非关键事项 `defer` | 保存决定或待办 |
+| 评审裁决 | `decide-review --issue REV-…` | 创建新决定并整改 |
+| 评审待处理 | `revise-review` | 提供整改方向并重审 |
+| SRS 审批 | `approve --version N` | 冻结已查阅的规格 |
+| SRS 审批 | `reject-spec --version N` 或 `reject-solution --version N` | 整改并提交新规格 |
+| 冻结后修订 | `revise-spec --version N` | 创建新版本并重新校验和审批 |
+| 可取消的阶段 | `cancel` | 保留运行记录并结束 |
 
-交互模式会提示输入操作、姓名和说明。通过命令提交时，`respond` 需要 `--by` 和 `--note`。批准或退回时还要用 `--version` 指定已查看的需求版本。需要继续自动阶段时，在提交操作后执行 `resume`。 [人工操作入口](idea2req/cli.py)
+CLI 同时要求 `--by` 与 `--note`，自动阶段使用 `resume` 继续。历史双方案和旧评审可直接读取。缺少内容指纹的旧冻结规格可在原运行发起 `revise-spec`，审批新版本后交接。旧记录继续可读。 [命令说明](README.md)
 
 ## 断点保存与恢复
 
@@ -129,7 +195,7 @@ $projectPython = '.\.venv\Scripts\python.exe'
 | `Run.json`、`Metrics.json` | 当前阶段、配置和版本，以及阶段耗时、发言数、Token 和调用异常等 |
 | `IdeaBrief.json` | 带原文依据的想法摘要、信息缺口和假设 |
 | `MeetingRecord.md`、`MeetingRecord.json`、`OpenIssues.md` | 议程、发言、决策、异议、未决事项及处理建议 |
-| `SolutionProposal-vNNN.md` / `.json`、`Scorecard-vNNN.md` / `.json` | 各版备选方案、评分、证据、整改要求和响应 |
+| `SolutionProposal-vNNN.md` / `.json`、`Scorecard-vNNN.md` / `.json` | 各版建设方案、评审结果、证据、整改要求和响应 |
 | `RequirementsSpec.md` / `.json`、`RequirementsSpec-vNNN.md` / `.json` | 最新规格与各历史版本，包含状态和审批记录 |
 | `TraceabilityMatrix.md` / `.json` | 最新规格的正反向追溯关系和历史评审整改路径 |
 | `HumanDecisions.json` | 操作者、时间、处理对象和理由 |
@@ -157,7 +223,7 @@ $runId = '替换为本次运行编号'
 & $projectPython main.py trace $runId AC-NFR-001-01
 ```
 
-案例中，两版方案的加权分都是 4.25。v1 的安全评审 `RV-001-security` 指出，清空数据缺少操作确认和取消已安排通知的处理，因此阻断通过。v2 在 `A.risks` 补齐两项处理并通过评审。该整改可继续追溯到非功能需求 `NFR-001` 和验收用例 `AC-NFR-001-01`。 [v1 评分卡](examples/demo/Scorecard-v001.md) · [v2 评分卡](examples/demo/Scorecard-v002.md) · [示例追溯矩阵](examples/demo/TraceabilityMatrix.md)
+轻量案例由技术评审发现本地清空缺少确认和取消计划通知的处理。局部整改只修改 `A.risks`，可以追溯到 `NFR-001` 和 `AC-NFR-001-01`。仓库的 [旧版演示](examples/demo/README.md) 保留原有双方案和评分记录。
 
 模拟运行生成 4 条功能需求、7 条非功能需求和 11 个验收用例，停在 `HUMAN_APPROVAL`。查看 `outputs/<运行编号>/RequirementsSpec.md` 后，可对示例的需求 v1 执行审批。`show` 随后会显示 `COMPLETED` 和 `frozen`。 [示例需求规格](examples/demo/RequirementsSpec.md)
 
@@ -165,3 +231,22 @@ $runId = '替换为本次运行编号'
 & $projectPython main.py respond $runId approve --by '审批人姓名' --note '已审阅需求规格 v1' --version 1
 & $projectPython main.py show $runId
 ```
+
+## 课程案例离线对照
+
+基线为重构前的 `1729caf`。两次运行使用同一份课程需求、内置 Mock 响应、等价的人工审批和独立 SQLite 数据库。通过 Studio 来源路由同步 SRS，由 TaskPlan 后端使用本地模拟 HTTP 响应完成任务分解和计划校验。
+
+| 指标 | 基线 | 轻量流程 |
+| --- | ---: | ---: |
+| 澄清问题 | 0 | 0 |
+| 议题／实际轮次 | 8／9 | 3／4 |
+| 每版方案数／每轮评审角色 | 2／5 | 1／2 |
+| Idea2Req 模型调用 | 124 | 58 |
+| Idea2Req 模拟 Token | 114,669 | 43,334 |
+| 人工暂停／自动整改 | 1／1 | 1／1 |
+| 单次端到端耗时 | 7.715 秒 | 3.895 秒 |
+| 有效决定映射 | 8／8 | 3／3 |
+| SRS 需求与验收用例 | 4 FR、7 NFR、11 用例 | 4 FR、7 NFR、11 用例 |
+| TaskPlan 校验通过的任务 | 11 | 11 |
+
+两版规格均通过校验，保留四项核心功能、移动端本地存储、手动录入、校方接入限制和通知授权约束。样例在两次运行时已给齐核心信息。耗时取自两次离线运行，Token 由 Mock 客户端估算。

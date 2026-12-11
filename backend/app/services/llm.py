@@ -71,7 +71,10 @@ class Planner:
         raise RuntimeError("unreachable")
 
     def decompose(self, source: Specification) -> Decomposition:
-        return self.ask(Decomposition, DECOMPOSITION_INSTRUCTION, source.model_dump())
+        instruction = DECOMPOSITION_INSTRUCTION
+        if source.context.get("design_handoff"):
+            instruction += "\n以已审批设计的实现边界、模块接口和约束划分任务，沿用已编号的需求与设计模块。"
+        return self.ask(Decomposition, instruction, source.model_dump())
 
     def generate(self, source: Specification):
         decomposition = self.decompose(source)
@@ -98,7 +101,14 @@ class Planner:
             refs = {ref for task in batch for ref in task.requirement_ids}
             if refs - requirements.keys():
                 raise HTTPException(502, "模型大纲引用了不存在的原始需求，生成未保存。")
-            payload = {"project": source.project_name, "context": source.context, "summary": outline.summary,
+            context = source.context.copy()
+            if handoff := context.get("design_handoff"):
+                context["design_handoff"] = {
+                    "design_version": handoff["design_version"], "constraints": handoff["constraints"],
+                    "design_modules": [entry for entry in handoff["design_modules"]
+                                       if refs.intersection(entry["requirement_ids"])],
+                }
+            payload = {"project": source.project_name, "context": context, "summary": outline.summary,
                 "requirements": [requirements[r].model_dump() for r in sorted(refs)],
                 "modules": [module_map[k].model_dump() for k in dict.fromkeys(t.module_id for t in batch) if k in module_map],
                 "packages": [package_map[k].model_dump() for k in dict.fromkeys(t.work_package_id for t in batch) if k in package_map],

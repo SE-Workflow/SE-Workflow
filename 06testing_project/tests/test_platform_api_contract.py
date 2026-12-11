@@ -10,6 +10,7 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -20,6 +21,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_IDEA = (platform_a.MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
 UNKNOWN_ID = "0" * 32
 APPROVAL_ACTIONS = ["approve", "reject-spec", "reject-solution", "cancel"]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def legacy_contract_settings():
+    config = platform_a.modules()["config"]
+    load = config.load_settings
+
+    def settings(path):
+        value = load(path)
+        value.workflow.mode = "lightweight"
+        return value
+
+    with patch.object(config, "load_settings", side_effect=settings):
+        yield
 
 
 def make_client(directory):
@@ -184,7 +199,7 @@ class TestSnapshotContract:
         assert isinstance(data["metrics"], dict)
         assert data["state"]["run_id"] == run_id
 
-    def test_completed_run_has_no_actions(self, client):
+    def test_completed_run_offers_versioned_revision(self, client):
         run_id = create(client)
         data = wait(client, run_id)
         version = data["state"]["specs"][-1]["version"]
@@ -192,7 +207,7 @@ class TestSnapshotContract:
                     json={"action": "approve", "actor": "测试", "note": "确认", "version": version})
         after = client.get(endpoint(run_id)).get_json()
         assert after["state"]["stage"] == "COMPLETED"
-        assert after["actions"] == []
+        assert after["actions"] == ["revise-spec"]
 
 
 class TestEvents:

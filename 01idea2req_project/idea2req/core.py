@@ -1,0 +1,430 @@
+"""Stage handlers for the six-stage workflow, dispatched by Workflow.run."""
+
+from functools import partial
+
+from . import core_meetings
+from .approval import spec_digest, spec_integrity_errors
+from .artifacts import latest, publish, require_current
+from .design import build_design, design_errors, draft_design
+from .evaluation import (
+    FACT_MAPPING_FIELDS, check_run_solution, index_section_evidence, issue_groups, passed_current_review,
+)
+from .idea import build_brief, complete
+from .model import ModelInvalidOutput, ModelOutputLimit
+from .planning import (
+    SolutionPatchEvidenceError, appendable_sections, apply_solution_patch, finalize_solution_patch,
+    mapping_rows_from_evidence, proposal_sections,
+)
+from .schemas import (
+    SOLUTION_SECTIONS, CoreNonfunctionalRequirement, CoreNonfunctionalRequirementContent, CoreProposalDraft,
+    CoreRequirementPlanBatch, CoreRequirementsDraft, FunctionalRequirement, FunctionalRequirementBatch,
+    FunctionalRequirementContent, GateAssessment, IdeaDraft, IssueReviewResult, NonfunctionalRequirementBatch,
+    RequirementPlan, RequirementsBody, RequirementsWork, SolutionDraft, SolutionEvidenceLinks, SolutionPatch,
+    SolutionProposal, Stage,
+)
+from .specification import RequirementLink, index_requirement_links, resolve_requirement_links
+from .traceability import build_spec, trace_sections
+
+
+async def idea(flow) -> None:
+    state, limits = flow.state, flow.settings.workflow
+    previous = state.brief
+    supplements = [entry.note for entry in state.human_decisions if entry.action == "clarify"]
+    draft = await flow._ask("idea_clarifier", "core_idea", {
+        "raw_idea": state.raw_idea, "supplements": supplements, "required_core_fields": limits.required_core_fields,
+        "previous_fields": previous.model_dump(mode="json")["fields"] if previous else {},
+        "previous_pending": [item.model_dump(mode="json") for item in previous.pending_items] if previous else [],
+    }, IdeaDraft)
+    state.brief = build_brief(draft, [state.raw_idea, *supplements], previous=previous, settings=limits)
+    ready = complete(state.brief, limits)
+    publish(state, "idea", status="approved" if ready else "draft")
+    flow._move(Stage.DISCUSSION if ready else Stage.WAITING_FOR_USER, questions=list(state.brief.questions.values()))
+
+
+def proposal_candidate(state, draft: SolutionDraft) -> SolutionProposal:
+    if len(draft.options) != 1 or draft.options[0].option_id != draft.recommended_option_id:
+        raise ValueError("请提交一份完整方案，取舍写入 comparison")
+    facts = core_meetings.facts(state)
+    context = {field: [fact["value"] for fact in facts.values() if fact["field"] == field]
+               for field in ("title", "background", "target_users", "scenarios")}
+    if state.idea_ruling:
+        context["ruling"] = [state.idea_ruling.note]
+    number = len(state.proposals) + 1
+    proposal = SolutionProposal(proposal_id=f"SP-{number:03}", version=number,
+                                revision_reason=state.solution_reason, project_context=context, **draft.model_dump())
+    if errors := check_run_solution(state, proposal):
+        raise ValueError("。".join(errors))
+    return proposal
+
+
+def save_proposal(state, candidate: SolutionProposal) -> None:
+    state.proposals.append(candidate)
+    publish(state, "proposal")
+
+
+async def proposal(flow) -> None:
+    state = flow.state
+    require_current(state, "discussion")
+    prior = state.proposals[-1] if state.proposals else None
+    pending = [item.model_dump(mode="json") for item in state.meeting.open_issues]
+    remediation = {item.review_id: item.model_dump(mode="json") for card in state.scorecards for item in card.remediation}
+    facts = core_meetings.facts(state)
+    required_fields = FACT_MAPPING_FIELDS.union(flow.settings.workflow.required_core_fields)
+    draft = await flow._ask("solution_architect", "core_proposal", {
+        "facts": facts, "decisions": core_meetings.decisions(state), "open_issues": pending,
+        "required_source_ids": [key for key, fact in facts.items() if fact["field"] in required_fields],
+        "section_fields": SOLUTION_SECTIONS,
+        "assumptions": state.brief.assumptions, "idea_ruling": state.idea_ruling.note if state.idea_ruling else None,
+        "feedback": state.proposal_feedback, "remediation": list(remediation.values()),
+        "prior": prior.model_dump(mode="json", include={"options", "review_responses"}) if prior else None,
+    }, CoreProposalDraft, check=lambda reply: proposal_candidate(state, reply))
+    save_proposal(state, proposal_candidate(state, draft))
+    flow._move(Stage.SOLUTION_VALIDATION, version=state.proposals[-1].version)
+
+
+async def _repair_proposal_evidence(flow, previous: SolutionProposal, pending: SolutionPatchEvidenceError,
+                                    remediation: dict[str, set[str]], explanation: str) -> SolutionProposal:
+    state, proposal = flow.state, pending.candidate
+    affected = {link.section_id for link in (*pending.decision_links, *pending.source_links)}
+    contents = {key: value for key, value in proposal.sections().items() if key in affected}
+    indexed, catalog = index_section_evidence(contents, prefix=f"E-{proposal.proposal_id}-")
+    decision_ids = {link.decision_id for link in pending.decision_links}
+    source_ids = {link.source_id for link in pending.source_links}
+
+    def rebind(current, missing, selected, key_name):
+        targets = {(getattr(link, key_name), link.section_id) for link in missing}
+        rows = mapping_rows_from_evidence(selected or {}, catalog, key_name, {key for key, _ in targets})
+        quotes = {(row[key_name], row["section_id"]): row["implementation"] for row in rows}
+        if quotes.keys() != targets:
+            pairs = "、".join(f"{key} → {section}" for key, section in sorted(targets))
+            raise ValueError(f"{key_name} 须为每条待修复映射选择对应章节的证据。待修复映射 {pairs}")
+        rebound = []
+        for link in current:
+            pair = getattr(link, key_name), link.section_id
+            rebound.append(link.model_copy(update={"implementation": quotes[pair]}) if pair in quotes else link)
+        return rebound
+
+    corrected = proposal
+
+    def check(selection):
+        nonlocal corrected
+        candidate = proposal.model_copy(update={
+            "decision_links": rebind(proposal.decision_links, pending.decision_links,
+                                     selection.decision_evidence, "decision_id"),
+            "source_links": rebind(proposal.source_links, pending.source_links,
+                                   selection.source_evidence, "source_id"),
+        })
+        finalize_solution_patch(previous, candidate, remediation, explanation)
+        if errors := check_run_solution(state, candidate):
+            raise ValueError("。".join(errors))
+        corrected = candidate
+
+    await flow._ask("solution_architect", "core_proposal_evidence", {
+        "section_evidence": indexed,
+        "decision_links": [row.model_dump(mode="json") for row in pending.decision_links],
+        "source_links": [row.model_dump(mode="json") for row in pending.source_links],
+        "decisions": [row for row in core_meetings.decisions(state) if row["decision_id"] in decision_ids],
+        "facts": {key: value for key, value in core_meetings.facts(state).items() if key in source_ids},
+    }, SolutionEvidenceLinks, check=check)
+    return corrected
+
+
+async def revise_proposal(flow) -> None:
+    state = flow.state
+    previous = state.proposals[-1]
+    review = state.scorecards[-1] if state.scorecards else None
+    remediation = {item.review_id: set(item.section_ids) for item in review.remediation} if review else {}
+    local = (review and review.proposal_version == previous.version and remediation and flow.settings.review.partial_revision
+             and not any(issue.change_request for issue in review.open_review_issues))
+    if not local:
+        await proposal(flow)
+        return
+
+    allowed = set().union(*remediation.values())
+    original = proposal_sections(previous)
+    indexed, evidence = index_section_evidence(original)
+    by_issue = [issue.model_dump(mode="json") for issue, _, ids in issue_groups(review.reviews)
+                if set(ids).intersection(remediation)]
+    selected = {key: value for key, value in original.items() if key in allowed}
+    section_evidence = {key: indexed[key] for key in selected}
+    replaceable_evidence = {key: item.section_id for key, item in evidence.items() if item.section_id in selected}
+    single_text_sections = {section: key for key, section in replaceable_evidence.items()
+                            if isinstance(original[section], str)}
+    candidate = None
+    pending_evidence = None
+
+    def check(patch):
+        nonlocal candidate, pending_evidence
+        replacements = {}
+        for key, text in patch.replacements.items():
+            # A string section is indexed as one complete text item.
+            identifier = single_text_sections.get(key, key)
+            if identifier in replacements and replacements[identifier] != text:
+                raise ValueError(f"replacements 为同一条正文 {identifier} 提交了不同的替换内容")
+            replacements[identifier] = text
+        patch = patch.model_copy(update={"replacements": replacements})
+        try:
+            candidate = apply_solution_patch(state, previous, patch, allowed, remediation, accept_indexed_sections=True)
+        except SolutionPatchEvidenceError as error:
+            pending_evidence = error
+            return
+        if candidate is None:
+            raise ValueError("评审局部整改须提交受影响章节的有效补丁")
+
+    try:
+        patch = await flow._ask("solution_architect", "core_proposal_patch", {
+            "sections": selected, "section_evidence": section_evidence,
+            "issues": by_issue, "feedback": state.proposal_feedback,
+            "editable_section_ids": list(selected), "appendable_sections": appendable_sections(selected),
+            "replaceable_evidence": replaceable_evidence,
+            "facts": core_meetings.facts(state), "decisions": core_meetings.decisions(state),
+            "decision_links": [row.model_dump(mode="json") for row in previous.decision_links
+                               if row.section_id in selected],
+            "source_links": [row.model_dump(mode="json") for row in previous.source_links
+                             if row.section_id in selected],
+        }, SolutionPatch, check=check)
+        if pending_evidence is not None:
+            candidate = await _repair_proposal_evidence(flow, previous, pending_evidence, remediation, patch.explanation)
+    except ModelInvalidOutput as exc:
+        # The review stays available for manual feedback when a bounded patch cannot be validated.
+        entry = latest(state, "review")
+        if entry and entry.status == "active":
+            flow._move(Stage.REVIEW_APPROVAL, reason=str(exc))
+            return
+        raise
+    save_proposal(state, candidate)
+    flow._move(Stage.SOLUTION_VALIDATION, version=candidate.version, sections=candidate.revised_sections)
+
+
+async def validate_proposal(flow) -> None:
+    state = flow.state
+    proposal = state.proposals[-1]
+    record = require_current(state, "proposal", approved=False)
+    errors = check_run_solution(state, proposal)
+    record.validation_result = errors
+    if errors:
+        flow._fail("。".join(errors), recoverable=True)
+        return
+    record.status = "active" if flow.settings.workflow.proposal_confirmation else "approved"
+    flow._move(Stage.PROPOSAL_APPROVAL if record.status == "active" else Stage.INDEPENDENT_REVIEW,
+               version=record.version)
+
+
+def check_requirement_links(mapped, requirements) -> None:
+    names = [(item.kind, item.name.casefold()) for item in requirements]
+    if len(set(names)) != len(names):
+        raise ValueError("同类需求名称重复，须合并后提交")
+    for item in requirements:
+        if not item.source_ids or not item.solution_sections:
+            raise ValueError(f"{item.name} 缺少原文或决策来源及对应的方案章节")
+        if len(set(item.source_ids)) != len(item.source_ids) or len(set(item.solution_sections)) != len(item.solution_sections):
+            raise ValueError(f"{item.name} 的来源或方案章节存在重复引用")
+        if any(not set(item.solution_sections).intersection(mapped.get(key, ())) for key in item.source_ids):
+            raise ValueError(f"{item.name} 引用了未知来源或未连接的方案章节")
+        if any(not any(section in mapped.get(key, ()) for key in item.source_ids) for section in item.solution_sections):
+            raise ValueError(f"{item.name} 有方案章节未关联有效来源")
+
+
+def check_requirements(state, requirements) -> None:
+    mapped, _ = trace_sections(state)
+    check_requirement_links(mapped, requirements)
+    for item in requirements:
+        if not (item.preconditions and item.normal_flow and item.error_handling):
+            raise ValueError(f"{item.name} 缺少前置条件、正常行为或异常行为")
+
+
+def save_requirements(state, draft: CoreRequirementsDraft) -> None:
+    check_requirements(state, draft.requirements)
+    draft.constraints = list(dict.fromkeys([*state.brief.confirmed_constraints, *draft.constraints]))
+    draft.assumptions = list(dict.fromkeys([*state.brief.assumptions, *draft.assumptions]))
+    state.specs.append(build_spec(state, draft))
+    publish(state, "requirements")
+
+
+async def _draft_requirements_batch(flow, work: RequirementsWork, data: dict, links: dict[str, RequirementLink]):
+    state, kind = flow.state, data["kind"]
+    if kind == "FR":
+        batch_schema, item_schema = FunctionalRequirementBatch, FunctionalRequirement
+        content_schema = FunctionalRequirementContent
+    else:
+        batch_schema, item_schema = NonfunctionalRequirementBatch, CoreNonfunctionalRequirement
+        content_schema = CoreNonfunctionalRequirementContent
+
+    def bind(rows, schema):
+        return [schema(kind=kind, **row.model_dump(exclude={"link_ids"}),
+                       **resolve_requirement_links(row.link_ids, links, row.name)) for row in rows]
+
+    if kind not in work.core_plans:
+        try:
+            batch = await flow._ask("requirements_engineer", "core_srs_items", data, batch_schema,
+                                    check=lambda reply: check_requirements(state, bind(reply.requirements, item_schema)),
+                                    retry_output_limits=False)
+        except (ModelOutputLimit, ModelInvalidOutput):
+            mapped, _ = trace_sections(state)
+
+            def check_plan(reply):
+                check_requirement_links(mapped, bind(reply.items, RequirementPlan))
+
+            planned = await flow._ask("requirements_engineer", "core_srs_plan", data, CoreRequirementPlanBatch,
+                                      check=check_plan)
+            work.core_plans[kind] = bind(planned.items, RequirementPlan)
+            flow._save("requirements_plan_saved", {"version": work.version, "kind": kind, "total": len(planned.items)})
+        else:
+            return bind(batch.requirements, item_schema)
+
+    plan = work.core_plans[kind]
+    completed = work.core_batches.setdefault(kind, [])
+    for item in plan[len(completed):]:
+        sections = set(item.solution_sections)
+        options = {section.partition(".")[0] for section in sections}
+        visible = sections | {f"{option}.{field}" for option in options for field in ("scope_in", "scope_out")}
+        payload = {key: data[key] for key in ("kind", "facts", "decisions", "open_issues", "confirmed_feedback",
+                                             "assumptions", "feedback")}
+        payload.update({
+            "item": item.model_dump(mode="json"),
+            "proposal": {key: value for key, value in data["proposal"].items() if key in visible},
+            "prior_requirement": next((row for row in data["prior_requirements"]
+                                       if row["details"]["name"].casefold() == item.name.casefold()), None),
+        })
+
+        content = await flow._ask("requirements_engineer", "core_srs_item", payload, content_schema, retry_as_fields=True)
+        draft = item_schema(**content.model_dump(), kind=kind, name=item.name,
+                            source_ids=item.source_ids, solution_sections=item.solution_sections)
+        check_requirements(state, [draft])
+        completed.append(draft)
+        if len(completed) < len(plan):
+            flow._save("requirements_batch_saved", {"version": work.version, "kind": kind,
+                                                    "completed": len(completed), "total": len(plan)})
+    del work.core_plans[kind]
+    return completed
+
+
+async def requirements(flow) -> None:
+    state = flow.state
+    require_current(state, "review")
+    if not passed_current_review(state) or any(issue.critical for issue in state.meeting.open_issues):
+        flow._fail("需求规格需要通过评审且无阻断的建设方案")
+        return
+    proposal = state.proposals[-1]
+    version = len(state.specs) + 1
+    work = state.requirements_work
+    if work is None or work.version != version or work.proposal_version != proposal.version:
+        work = state.requirements_work = RequirementsWork(version=version, proposal_version=proposal.version)
+    previous = state.specs[-1] if state.specs else None
+    sources, review_sections = trace_sections(state)
+    sections = proposal.sections(mode="json")
+    resolved_issues = {}
+    for review in state.scorecards[-1].reviews:
+        if not isinstance(review, IssueReviewResult):
+            continue
+        for issue in review.issues:
+            if issue.status == "resolved":
+                related = {issue.target_section, *issue.affected_sections}
+                related.update(review_sections.get(issue.issue_id, ()))
+                resolved_issues[issue.issue_id] = sorted(related.intersection(sections))
+
+    context = {
+        "facts": core_meetings.facts(state), "decisions": core_meetings.decisions(state),
+        "proposal": sections, "proposal_version": proposal.version,
+        "open_issues": [item.model_dump(mode="json") for item in state.meeting.open_issues],
+        "resolved_issues": resolved_issues,
+        "confirmed_feedback": [entry.note for entry in state.accepted_feedback],
+        "assumptions": state.brief.assumptions, "feedback": state.spec_feedback,
+    }
+    if work.core_body is None:
+        work.core_body = await flow._ask("requirements_engineer", "core_srs_body", context | {
+            "previous": previous.model_dump(mode="json", include=set(RequirementsBody.model_fields)) if previous else None,
+        }, RequirementsBody)
+        flow._save("requirements_sections_saved", {"version": version, "part": "正文"})
+    links = index_requirement_links({key: sorted(section_ids & sections.keys()) for key, section_ids in sorted(sources.items())})
+    if not links:
+        raise ValueError("需求生成缺少与当前方案关联的已批准来源")
+    link_options = {key: {"source_id": link.source_id, "section_id": link.section_id} for key, link in links.items()}
+    for kind in ("FR", "NFR"):
+        if kind in work.core_batches and kind not in work.core_plans:
+            continue
+
+        prior = []
+        if previous:
+            for entry in previous.requirements:
+                item = entry.details
+                if item.kind != kind:
+                    continue
+                details = item.model_dump(mode="json", exclude={"kind", "source_ids", "solution_sections"})
+                details["link_ids"] = [key for key, link in links.items()
+                                       if link.source_id in item.source_ids and link.section_id in item.solution_sections]
+                prior.append({"requirement_id": entry.requirement_id, "details": details})
+        items = await _draft_requirements_batch(flow, work, context | {
+            "kind": kind, "link_options": link_options, "prior_requirements": prior,
+            "already_covered": sorted({ref for items in work.core_batches.values() for entry in items
+                                       for ref in entry.source_ids}),
+        }, links)
+        work.core_batches[kind] = items
+        flow._save("requirements_batch_saved", {"version": version, "kind": kind, "count": len(items),
+                                                "completed": len(items), "total": len(items)})
+
+    save_requirements(state, CoreRequirementsDraft(**work.core_body.model_dump(),
+                                                   requirements=work.core_batches["FR"] + work.core_batches["NFR"]))
+    state.requirements_work = None
+    flow._move(Stage.REQUIREMENTS_VALIDATION, version=version)
+
+
+async def validate_requirements(flow) -> None:
+    state = flow.state
+    require_current(state, "review")
+    item = require_current(state, "requirements", approved=False)
+    spec = state.specs[-1]
+    errors = spec_integrity_errors(spec)
+    if not errors and flow.settings.workflow.requirements_semantic_review:
+        result = await flow._ask("requirements_validator", "core_srs_check", {
+            "decisions": core_meetings.decisions(state), "facts": core_meetings.facts(state),
+            "requirements": [entry.model_dump(mode="json") for entry in spec.requirements],
+            "body": spec.model_dump(mode="json", include=set(RequirementsBody.model_fields)),
+        }, GateAssessment)
+        errors = result.errors
+    item.validation_result = errors
+    spec.validation_errors = errors
+    spec.status = "invalid" if errors else "draft"
+    item.source_revision = state.revision + 1
+    item.digest = spec.validation_digest = spec_digest(spec)
+    publish(state, "requirements_review", status="active", errors=errors)
+    if errors and state.spec_revisions < flow.settings.workflow.max_validation_revisions:
+        state.spec_revisions += 1
+        state.spec_feedback = errors
+        if all(error.startswith("缺少可追溯需求的共识") for error in errors):
+            # A coverage-only failure requires another FR pass. Keep the checked body and NFRs.
+            state.requirements_work = RequirementsWork(version=spec.version + 1, proposal_version=spec.proposal_version,
+                core_body=RequirementsBody.model_validate(spec.model_dump(include=set(RequirementsBody.model_fields))),
+                core_batches={"NFR": [row.details for row in spec.requirements if row.details.kind == "NFR"]})
+        flow._move(Stage.REQUIREMENTS_GENERATION, version=item.version, errors=errors)
+    else:
+        flow._move(Stage.HUMAN_APPROVAL, version=item.version, errors=errors)
+
+
+async def design(flow) -> None:
+    state = flow.state
+    requirements = require_current(state, "requirements")
+    draft = await draft_design(flow, requirements.digest)
+    state.designs.append(build_design(state, draft))
+    publish(state, "design")
+    state.design_work = None
+    flow._move(Stage.DESIGN_VALIDATION, version=state.designs[-1].version)
+
+
+async def validate_design(flow) -> None:
+    state = flow.state
+    item = require_current(state, "design", approved=False)
+    item.validation_result = design_errors(state.designs[-1], state.specs[-1])
+    item.status = "active"
+    flow._move(Stage.DESIGN_APPROVAL, version=item.version, errors=item.validation_result)
+
+
+def handlers(flow) -> dict:
+    return {stage: partial(handler, flow) for stage, handler in {
+        Stage.IDEA_CLARIFICATION: idea, Stage.DISCUSSION: core_meetings.discussion,
+        Stage.CONSENSUS_CHECK: core_meetings.consensus, Stage.SOLUTION_GENERATION: proposal,
+        Stage.SOLUTION_REVISION: revise_proposal, Stage.SOLUTION_VALIDATION: validate_proposal,
+        Stage.INDEPENDENT_REVIEW: core_meetings.reviews, Stage.REVIEW_AGGREGATION: core_meetings.aggregate,
+        Stage.REQUIREMENTS_GENERATION: requirements, Stage.REQUIREMENTS_VALIDATION: validate_requirements,
+        Stage.DESIGN_GENERATION: design, Stage.DESIGN_VALIDATION: validate_design,
+    }.items()}

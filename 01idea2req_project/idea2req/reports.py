@@ -5,9 +5,12 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .config import Settings
 from .discussion import is_objection
+from .evaluation import check_run_solution, issue_groups, required_reviewers
 from .human import LOCAL_TIME
-from .schemas import FlowState, FunctionalRequirement, Model, RequirementsSpec, SolutionProposal, TraceabilityMatrix
+from .planning import mapping_batches, run_mapping_requests
+from .schemas import FlowState, FunctionalRequirement, IssueReviewResult, Model, RequirementsSpec, SolutionProposal, Stage, TraceabilityMatrix
 
 SECTION_NAMES = {
     "goals": "建设目标", "scope_in": "建设范围", "scope_out": "范围外",
@@ -66,6 +69,13 @@ def srs_markdown(spec: RequirementsSpec, history: list[RequirementsSpec]) -> str
              "## 3. 功能需求"]
     if spec.validation_errors:
         parts[2:2] = ["## 草案校验记录", bullets(spec.validation_errors)]
+    if spec.approval_id:
+        parts.insert(2, f"审批 {spec.approval_id} · 内容指纹 {spec.validation_digest or '旧版记录'}")
+    if spec.workflow_profile == "core":
+        parts[-1:-1] = ["## 系统规则与外部边界", block_fields([
+            ("业务规则", spec.business_rules), ("数据需求", spec.data_requirements),
+            ("外部接口需求", spec.external_interfaces),
+        ])]
     for item in spec.requirements:
         req = item.details
         if not isinstance(req, FunctionalRequirement):
@@ -85,16 +95,27 @@ def srs_markdown(spec: RequirementsSpec, history: list[RequirementsSpec]) -> str
           item.details.description, ", ".join(item.details.source_ids), ", ".join(t.test_id for t in item.tests))
          for item in spec.requirements if item.details.kind == "NFR"],
     )]
-    parts += ["## 5. 界面原型与交互说明", block_fields([
+    if spec.workflow_profile == "core":
+        for item in spec.requirements:
+            req = item.details
+            if req.kind == "NFR":
+                parts += [f"### {item.requirement_id} {req.name}", block_fields([
+                    ("前置条件", req.preconditions), ("正常行为", req.normal_flow), ("异常行为", req.error_handling),
+                ])]
+    if spec.interaction:
+        parts += ["## 5. 界面原型与交互说明", block_fields([
         ("页面结构", spec.interaction.structure), ("操作流程", spec.interaction.operation_flow),
         ("交互逻辑", spec.interaction.logic), ("正常状态", spec.interaction.normal_state),
         ("加载状态", spec.interaction.loading_state), ("异常状态", spec.interaction.error_state),
         ("关键操作", spec.interaction.key_operations),
-    ]), "## 6. 技术实现方案", block_fields([
+        ])]
+    if spec.technical:
+        parts += ["## 6. 技术实现方案", block_fields([
         ("系统架构", spec.technical.architecture), ("技术栈", spec.technical.stack),
         ("模块划分", spec.technical.modules), ("数据流转", spec.technical.data_flow),
         ("关键逻辑", spec.technical.key_logic), ("外部依赖", spec.technical.dependencies),
-    ]), "## 7. 验收标准", table(
+        ])]
+    parts += ["## 7. 验收标准", table(
         ["需求编号", "用例编号", "通过条件"],
         [(item.requirement_id, test.test_id, test.criterion) for item in spec.requirements for test in item.tests],
     ), "## 8. 版本历史"]
@@ -113,8 +134,9 @@ def srs_markdown(spec: RequirementsSpec, history: list[RequirementsSpec]) -> str
         "### 风险与应对",
         table(["风险", "应对"], [(risk.description, risk.mitigation) for risk in spec.risks]),
         "### 未决事项",
-        table(["编号", "说明", "决策人", "状态"],
-              [(item.issue_id, item.summary, item.decision_owner, item.status) for item in spec.open_issues]),
+        table(["编号", "说明", "决策人", "状态", "阻断交接"],
+              [(item.issue_id, item.summary, item.decision_owner, item.status, "是" if item.critical else "否")
+               for item in spec.open_issues]),
         "### 会议与评审异议",
         table(["编号", "发言者", "摘要", "状态"],
               [(item.source_id, item.speaker, item.summary, item.status) for item in spec.dissent]),
@@ -122,6 +144,11 @@ def srs_markdown(spec: RequirementsSpec, history: list[RequirementsSpec]) -> str
         table(["编号", "操作", "对象", "操作者", "说明"],
               [(item.decision_id, item.action, item.target, item.actor, item.note) for item in spec.human_decisions]),
     ]
+    if spec.confirmed_sources:
+        parts += ["### 用户原文来源", table(["来源编号", "确认事实", "原文"],
+                  [(key, fact.value, fact.quote) for key, fact in spec.confirmed_sources.items()])]
+    if spec.workflow_profile == "core":
+        parts.append(matrix_markdown(spec.traceability).replace("# 需求追溯矩阵", "## 需求追溯矩阵", 1))
     return "\n\n".join(parts)
 
 
@@ -129,8 +156,8 @@ def matrix_markdown(matrix: TraceabilityMatrix) -> str:
     parts = [
         "# 需求追溯矩阵", f"需求版本 SRS-{matrix.spec_version:03} · 有效需求行 {matrix.coverage:.1%}",
         "## 从需求查来源", table(
-            ["需求", "想法", "议题", "决策", "人工裁决", "方案", "章节", "评分卡", "评审", "验收"],
-            [(row.requirement_id, row.idea_id, ", ".join(row.agenda_ids), ", ".join(row.decision_ids),
+            ["需求", "想法", "原文来源", "议题", "决策", "人工裁决", "方案", "章节", "评审汇总", "评审", "验收"],
+            [(row.requirement_id, row.idea_id, ", ".join(row.input_source_ids), ", ".join(row.agenda_ids), ", ".join(row.decision_ids),
               ", ".join(row.human_decision_ids), row.proposal_id, ", ".join(row.section_ids), row.scorecard_id,
               ", ".join(row.review_ids), ", ".join(row.test_ids)) for row in matrix.rows]),
         "## 从来源查需求", table(
@@ -147,8 +174,18 @@ def matrix_markdown(matrix: TraceabilityMatrix) -> str:
 
 def proposal_markdown(proposal: SolutionProposal) -> str:
     parts = [f"# 建设方案 {proposal.proposal_id}", proposal.revision_reason,
-             "## 备选比较 · comparison", bullets(proposal.comparison),
              "## 推荐理由 · recommendation_reason", f"推荐 {proposal.recommended_option_id} · {proposal.recommendation_reason}"]
+    if proposal.project_context:
+        labels = {"title": "项目名称", "background": "项目背景", "target_users": "目标用户",
+                  "scenarios": "应用场景", "ruling": "人工裁决"}
+        parts[2:2] = ["## 项目概述", block_fields([(labels.get(key, key), value)
+                                                   for key, value in proposal.project_context.items() if value])]
+    if proposal.comparison:
+        parts += ["## 备选比较 · comparison", bullets(proposal.comparison)]
+    if proposal.alternative_reason:
+        parts += ["## 备选生成原因", proposal.alternative_reason]
+    if proposal.required_specialists:
+        parts += ["## 所需专项评审", table(["角色", "依据"], proposal.required_specialists.items())]
     if proposal.validation_errors:
         parts += ["## 映射校验反馈", bullets(proposal.validation_errors)]
     for option in proposal.options:
@@ -174,10 +211,30 @@ def proposal_markdown(proposal: SolutionProposal) -> str:
         table(["评审编号", "修改章节", "变更"],
               [(item.review_id, ", ".join(item.section_ids), item.change) for item in proposal.review_responses]),
     ]
+    if proposal.source_links:
+        parts += ["## 原文映射", table(["来源", "方案章节", "章节原文"],
+                  [(item.source_id, item.section_id, item.implementation) for item in proposal.source_links])]
     return "\n\n".join(parts)
 
 
 def scorecard_markdown(card) -> str:
+    if card.weighted_score is None:
+        return "\n\n".join([
+            f"# {card.scorecard_id} · SP-{card.proposal_version:03} 独立评审",
+            f"**{card.verdict or ('通过' if card.passed else '待整改')}** · {card.summary}",
+            "## 角色和复核范围",
+            table(["评审", "角色", "结论", "复核章节", "沿用未受影响的评审"],
+                  [(review.review_id, review.reviewer, review.verdict, ", ".join(review.reviewed_sections),
+                    f"SP-{review.reused_from_version:03}" if review.reused_from_version else "—")
+                   for review in card.reviews if isinstance(review, IssueReviewResult)]),
+            "## 评审问题",
+            table(["编号", "评审角色", "等级", "状态", "版本", "位置", "问题", "建议", "依据", "关联决定"],
+                  [(issue.issue_id, "、".join(roles), issue.severity, issue.status, issue.target_version or card.proposal_version,
+                    issue.target_section, issue.description,
+                    issue.suggested_fix, " / ".join(entry.quote for entry in issue.evidence),
+                    "、".join(issue.related_decisions))
+                   for issue, roles, _ in issue_groups(card.reviews)]),
+        ])
     return "\n\n".join([
         f"# {card.scorecard_id} · SP-{card.proposal_version:03} 独立评审",
         f"**{'通过' if card.passed else '退回'}** · 加权 {card.weighted_score:.2f} ／ 门槛 {card.threshold:.2f}"
@@ -196,21 +253,106 @@ def scorecard_markdown(card) -> str:
     ])
 
 
+def decision_rows(meeting) -> list[dict]:
+    conclusions = {row.agenda_id: row for row in meeting.consensus}
+    turns = {}
+    for message in meeting.transcript:
+        turns.setdefault(message.agenda_item, []).append(message)
+    return [{
+        "agenda_id": item.agenda_id, "question": item.question, "reopens": item.reopens,
+        "status": "reopened" if (item.reopens and item.status in {"open", "in_progress"}) or
+                  (entry and entry.status == "superseded") else
+                  {"consensus": "agreed", "human": "ruled", "deferred": "deferred",
+                   "vote": "ruled", "chair": "ruled"}.get(item.status, "open"),
+        "decision_id": entry.decision_id if entry else None,
+        "conclusion": entry.decision if entry else None, "basis": entry.basis if entry else [],
+        "rationale": entry.rationale if entry else None, "source_ids": item.source_ids,
+        "open_issue_ids": [issue.issue_id for issue in meeting.open_issues if issue.agenda_id == item.agenda_id],
+        "candidates": list(dict.fromkeys(turn.claim for turn in turns.get(item.agenda_id, [])
+                                         if turn.phase in {"propose", "revise"})),
+        "positions": [{"utterance_id": turn.utterance_id, "role": turn.role, "round": turn.round,
+                       "position": turn.position, "claim": turn.claim, "rationale": turn.rationale}
+                      for turn in turns.get(item.agenda_id, []) if turn.position],
+        "dissent": [turn.utterance_id for turn in turns.get(item.agenda_id, []) if is_objection(turn)],
+    } for item in meeting.agenda if (entry := conclusions.get(item.agenda_id)) or item.status != "superseded"]
+
+
+def design_markdown(design, *, mode: str) -> str:
+    labels = {"process": "核心业务流程", "data": "数据模型与存储", "api": "API 与接口",
+              "logic": "核心逻辑与状态", "ui": "页面与交互", "errors": "异常处理",
+              "security": "权限与安全", "testing": "测试与验收", "deployment": "部署与运行"}
+    parts = [f"# 软件设计规格 SDD-{design.version:03}",
+             f"依据需求 SRS-{design.requirements_version:03} · {'Mock' if mode == 'mock' else '模型服务'}",
+             "## 目标与实现约束", bullets(design.goals), bullets(design.implementation_constraints),
+             "## 系统架构与技术选型", design.architecture, bullets(design.technology), "## 模块划分"]
+    for module in design.modules:
+        parts += [f"### {module.design_id} {module.name}", block_fields([
+            ("职责", module.responsibilities), ("接口", module.interfaces), ("依赖模块", module.depends_on),
+            ("关联需求", module.requirement_ids), ("验收", module.acceptance),
+        ])]
+    for key, label in labels.items():
+        if key in design.sections:
+            parts += [f"## {label}", bullets(design.sections[key])]
+    parts += ["## 需求与设计追溯", table(["需求", "设计模块", "无需软件设计的原因"],
+              [(key, "、".join(modules), design.exemptions.get(key, "")) for key, modules in design.traceability.items()])]
+    if design.change_requests:
+        parts += ["## 需求变更请求", table(["关联需求", "冲突", "建议"],
+                   [("、".join(entry.requirement_ids), entry.conflict, entry.suggestion) for entry in design.change_requests])]
+    return "\n\n".join(parts)
+
+
+def artifact_document(store, state, item) -> tuple[dict, str]:
+    from .artifacts import structured_data
+
+    source = store.load(state.run_id, item.source_revision)
+    data = structured_data(source, item)
+    kind, index = item.kind, item.version - 1
+    if kind == "idea":
+        brief = source.brief
+        body = "\n\n".join([f"# 想法 {item.artifact_id}", source.raw_idea,
+                            "## 确认事实", table(["字段", "事实", "用户原文"],
+                            [(field, fact.value, fact.quote) for field, fact in brief.source_facts().values()]),
+                            "## 假设与待确认", bullets(brief.assumptions + [entry.summary for entry in brief.pending_items]),
+                            bullets(list(brief.questions.values())), data["ruling"]["note"] if data["ruling"] else ""])
+    elif kind == "discussion":
+        body = meeting_markdown(source)
+    elif kind == "proposal":
+        body = proposal_markdown(source.proposals[index])
+    elif kind == "review":
+        body = scorecard_markdown(source.scorecards[index])
+    elif kind == "requirements":
+        body = srs_markdown(source.specs[index], source.specs)
+    elif kind == "requirements_review":
+        body = f"# SRS-{data['version']:03} 校验\n\n" + (bullets(data["errors"]) if data["errors"] else "校验通过。")
+    elif kind == "design":
+        body = design_markdown(source.designs[index], mode=source.mode)
+    else:
+        body = data["design_content"]
+    if source.mode == "mock" and kind not in {"requirements", "design", "handoff"}:
+        body = "> Mock · 离线模拟\n\n" + body
+    return data, body
+
+
 def meeting_markdown(state: FlowState) -> str:
     meeting = state.meeting
     reason_rows = [(item.agenda_id, item.title, item.rounds, item.status, item.termination_reason or "讨论中")
                    for item in meeting.agenda]
     parts = [
         "# 会议记录", "## 议程与终止原因", table(["议题", "主题", "轮数", "状态", "终止原因"], reason_rows),
-        "## 决策", table(["编号", "议题", "决策方式", "内容", "发言依据", "异议", "未决项"],
-                        [(item.decision_id, item.agenda_id, item.decided_by, item.decision,
-                          ", ".join(item.basis), ", ".join(item.dissent_ids), ", ".join(item.open_issue_ids))
+        "## 决策", table(["编号", "议题", "状态", "决策方式", "内容", "依据", "参与角色", "理由",
+                          "约束", "假设", "影响", "替代来源", "异议", "未决项"],
+                        [(item.decision_id, item.agenda_id, item.status, item.decided_by, item.decision,
+                          "、".join(item.basis), "、".join(item.participants), item.rationale or "—",
+                          "、".join(item.constraints), "、".join(item.assumptions), "、".join(item.impacts),
+                          "、".join(item.supersedes), "、".join(item.dissent_ids), "、".join(item.open_issue_ids))
                          for item in meeting.consensus]),
         "## 异议", table(["编号", "原发言", "发言者", "意见", "状态"],
                         [(item.dissent_id, item.source_id, item.speaker, item.summary, item.status)
                          for item in meeting.dissent]),
         "## 发言记录",
     ]
+    if meeting.agenda_expansion_reason:
+        parts.insert(3, f"议程扩展原因 · {meeting.agenda_expansion_reason}")
     for turn in meeting.transcript:
         parts += [
             f"### {turn.utterance_id} · {turn.agenda_item} 第 {turn.round} 轮 · {turn.role}",
@@ -229,6 +371,10 @@ def metrics(state: FlowState) -> dict:
     objections = {turn.utterance_id for turn in turns if is_objection(turn)}
     responded = {key for turn in turns for key in turn.responses}
     agenda = state.meeting.agenda
+    decisions = {item.decision_id for item in state.meeting.active_decisions}
+    proposal = state.proposals[-1] if state.proposals else None
+    mapped = {link.decision_id for link in proposal.decision_links
+              if link.section_id.startswith(proposal.recommended_option_id + ".")} if proposal else set()
     return state.metrics.model_dump() | {
         "run_mode": state.mode,
         "agenda": [{"id": item.agenda_id, "rounds": item.rounds, "messages": item.message_count,
@@ -239,6 +385,10 @@ def metrics(state: FlowState) -> dict:
         "objection_response_rate": len(objections & responded) / len(objections) if objections else None,
         "consensus_coverage": sum(item.status == "consensus" for item in agenda) / len(agenda) if agenda else None,
         "decision_coverage": len(state.meeting.consensus) / len(agenda) if agenda else None,
+        "decision_mapping_coverage": len(decisions & mapped) / len(decisions) if decisions else None,
+        "total_discussion_rounds": sum(item.rounds for item in agenda),
+        "option_counts": [len(item.options) for item in state.proposals],
+        "reviewer_counts": [len(item.reviews) for item in state.scorecards],
         "human_interventions": len(state.human_decisions),
         "proposal_revisions": max(0, len(state.proposals) - 1),
         "automatic_review_revisions": state.review_revisions,
@@ -247,8 +397,56 @@ def metrics(state: FlowState) -> dict:
     }
 
 
-def run_summary(state: FlowState) -> dict:
+def mapping_validation_summary(state: FlowState) -> dict | None:
+    work = state.mapping_validation_work
+    if work is None or not state.proposals:
+        return None
+    proposal = next((p for p in reversed(state.proposals) if work.proposal_version in {None, p.version}), None)
+    if proposal is None:
+        return None
+    batch_ids = work.batch_ids
+    if not batch_ids:
+        if check_run_solution(state, proposal):
+            return None
+        lightweight = Settings.for_run(state.configuration).workflow.mode == "lightweight"
+        requests = run_mapping_requests(state, proposal, work.required_issue_ids)
+        batch_ids = list(mapping_batches(requests, work.split_batches, split_decisions=lightweight))
+    pending = [key for key in batch_ids if key not in work.results]
+    failures = {key: work.failures[key] for key in pending if key in work.failures}
+    message = state.error or ""
+    label, _, _ = message.partition("。")
+    if not failures and label.startswith("语义复核批次 ") and (key := label.removeprefix("语义复核批次 ")) in pending:
+        failures[key] = message
     return {
+        "proposal_version": proposal.version, "total": len(batch_ids), "completed": len(batch_ids) - len(pending),
+        "pending_batches": pending, "failed_batches": failures,
+        "feedback": [{"check_id": key, "errors": work.results[key].errors}
+                     for key in batch_ids if key in work.results and work.results[key].errors],
+    }
+
+
+def independent_review_summary(state: FlowState) -> dict | None:
+    if not state.proposals or Stage.INDEPENDENT_REVIEW not in {state.stage, state.failed_stage}:
+        return None
+    settings = Settings.for_run(state.configuration)
+    if settings.workflow.mode != "lightweight":
+        return None
+    proposal = state.proposals[-1]
+    prior = state.scorecards[-1] if state.scorecards else None
+    reviews = [review for review in state.pending_reviews if review.proposal_version == proposal.version]
+    required = required_reviewers(settings.review, proposal, reviews, prior)
+    completed = {review.reviewer for review in reviews if isinstance(review, IssueReviewResult)}
+    return {
+        "proposal_version": proposal.version,
+        "completed_reviewers": [role for role in required if role in completed],
+        "pending_reviewers": [role for role in required if role not in completed],
+        "pending_evidence": {role: work.pending_evidence for role, work in state.issue_review_work.items()
+                             if work.proposal_version == proposal.version and work.pending_evidence},
+    }
+
+
+def run_summary(state: FlowState) -> dict:
+    summary = {
         "run_id": state.run_id, "mode": state.mode, "stage": state.stage, "revision": state.revision,
         "model": "MockModelClient" if state.mode == "mock" else state.configuration["model"]["name"],
         "configuration": state.configuration, "libraries": state.libraries,
@@ -256,13 +454,20 @@ def run_summary(state: FlowState) -> dict:
                       "validation_errors": p.validation_errors} for p in state.proposals],
         "scorecards": [{"id": c.scorecard_id, "version": c.proposal_version,
                         "score": c.weighted_score, "passed": c.passed, "reasons": c.reasons} for c in state.scorecards],
-        "specs": [{"version": s.version, "status": s.status, "approval_id": s.approval_id} for s in state.specs],
+        "specs": [{"version": s.version, "status": s.status, "approval_id": s.approval_id,
+                   "approval_digest": s.validation_digest if s.status == "frozen" else None} for s in state.specs],
         "escalation": state.escalation, "error": state.error, "failed_stage": state.failed_stage,
         "recoverable": state.recoverable,
+        "artifacts": [item.model_dump(mode="json") for item in state.artifacts],
     }
+    if progress := mapping_validation_summary(state):
+        summary["mapping_validation"] = progress
+    if progress := independent_review_summary(state):
+        summary["independent_review"] = progress
+    return summary
 
 
-def export(state: FlowState, directory: Path) -> None:
+def export(state: FlowState, directory: Path, store=None) -> None:
     directory.mkdir(parents=True, exist_ok=True)
 
     def write(name: str, value) -> None:
@@ -313,3 +518,19 @@ def export(state: FlowState, directory: Path) -> None:
         write("RequirementsSpec.md", srs_markdown(spec, state.specs))
         write("TraceabilityMatrix.json", spec.traceability)
         write("TraceabilityMatrix.md", matrix_markdown(spec.traceability))
+    if state.artifacts and store is not None:
+        write("artifacts.json", [item.model_dump(mode="json") for item in state.artifacts])
+        latest = {}
+        for item in state.artifacts:
+            data, body = artifact_document(store, state, item)
+            write(f"{item.kind}-v{item.version:03}.json", data)
+            write(f"{item.kind}-v{item.version:03}.md", body)
+            latest[item.kind] = data, body
+        for kind, (data, body) in latest.items():
+            write(f"{kind}.json", data)
+            write(f"{kind}.md", body)
+        for kind, field, filename in (("discussion", "decisions", "decisions"), ("review", "issues", "review_issues"),
+                                      ("requirements", "traceability", "traceability"),
+                                      ("design", "traceability", "design_traceability")):
+            if kind in latest:
+                write(f"{filename}.json", latest[kind][0][field])

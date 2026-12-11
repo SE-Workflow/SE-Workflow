@@ -31,6 +31,11 @@ def render(plan):
              f"- 需求版本：{safe(source['version'] or '未提供正式版本号')}", f"- 文件 SHA-256：{plan['source_requirement_hash']}",
              f"- 任务计划版本：V{plan['plan_version']} / R{plan['revision']}", f"- 生成时间：{plan['created_at']}",
              f"- 文档状态：{STATUS[plan['status']]}", "", "## 2. 项目任务分解概述", ""]
+    if handoff := source["context"].get("design_handoff"):
+        lines[8:8] = [f"- 设计规格：{safe(handoff['design_artifact_id'])}",
+                      f"- 设计版本指纹：{safe(handoff['design_digest'])}"]
+        if handoff.get("run_mode") == "mock":
+            lines.insert(1, "\n**Mock · 离线模拟任务计划**")
     goals = source["context"].get("background", {}).get("goals", []) if isinstance(source["context"].get("background"), dict) else []
     lines += [f"- 项目目标：{joined(goals) if isinstance(goals, list) and goals else safe(source['summary'])}",
               f"- 分解目的：{safe(plan['summary'])}", f"- 分解依据：{safe(source['filename'])} 的已审批需求和验收条目。",
@@ -67,6 +72,8 @@ def render(plan):
                   f"- 前置依赖：{joined(t['dependencies'])}", f"- 建议角色：{safe(t['owner_role'])}",
                   f"- 优先级：{t['priority']}", f"- 预计工作量：{t['estimated_effort']:g} 人时",
                   f"- 当前状态：{STATUS[t['status']]}", ""]
+        if refs := plan.get("design_traceability", {}).get(t["task_id"]):
+            lines += [f"- 关联设计：{joined(refs)}", ""]
         for field, label in (("steps", "具体实施步骤"), ("inputs", "前置输入"), ("outputs", "预期输出"),
                              ("deliverables", "交付物"), ("completion_criteria", "完成标准"),
                              ("acceptance_criteria", "验收条件"), ("risks", "潜在风险")):

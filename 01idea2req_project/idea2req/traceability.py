@@ -1,21 +1,32 @@
 from collections import Counter, defaultdict
 
 from .evaluation import recommended_sections
+from .idea import effective_facts
 from .schemas import (
-    AcceptanceTest, FlowState, RemediationTrace, Requirement, RequirementsDraft, RequirementsSpec,
+    AcceptanceTest, CoreRequirementsDraft, FlowState, IssueReviewResult, RemediationTrace, Requirement, RequirementsDraft, RequirementsSpec,
     TraceabilityMatrix, TraceRow,
 )
 
 
-def build_spec(state: FlowState, draft: RequirementsDraft) -> RequirementsSpec:
+def build_spec(state: FlowState, draft: RequirementsDraft | CoreRequirementsDraft) -> RequirementsSpec:
     proposal = state.proposals[-1]
     scorecard = state.scorecards[-1]
     version = len(state.specs) + 1
     counts = Counter()
+    core = isinstance(draft, CoreRequirementsDraft)
+    prior_ids = {}
+    if core:
+        for spec in state.specs:
+            for entry in spec.requirements:
+                kind = entry.details.kind
+                counts[kind] = max(counts[kind], int(entry.requirement_id.split("-")[1]))
+                prior_ids[kind, entry.details.name.casefold()] = entry.requirement_id
     requirements = []
     for details in draft.requirements:
-        counts[details.kind] += 1
-        identifier = f"{details.kind}-{counts[details.kind]:03}"
+        identifier = prior_ids.get((details.kind, details.name.casefold()))
+        if identifier is None:
+            counts[details.kind] += 1
+            identifier = f"{details.kind}-{counts[details.kind]:03}"
         requirements.append(Requirement(
             requirement_id=identifier, details=details,
             tests=[AcceptanceTest(test_id=f"AC-{identifier}-{i:02}", criterion=criterion)
@@ -29,10 +40,13 @@ def build_spec(state: FlowState, draft: RequirementsDraft) -> RequirementsSpec:
     ]
     chosen = next(option for option in proposal.options if option.option_id == proposal.recommended_option_id)
     return RequirementsSpec(
-        version=version, proposal_version=scorecard.proposal_version, run_mode=state.mode, requirements=requirements,
+        version=version, proposal_version=scorecard.proposal_version, run_mode=state.mode, run_id=state.run_id,
+        requirements=requirements,
         status="pending_validation", traceability=matrix, open_issues=state.meeting.open_issues,
         dissent=[*state.meeting.dissent, *dissent], risks=chosen.risks,
         human_decisions=list(state.human_decisions),
+        confirmed_sources={key: fact for key, (_, fact) in effective_facts(state).items()} if proposal.source_links else {},
+        workflow_profile="core" if core else None,
         **draft.model_dump(exclude={"requirements"}),
     )
 
@@ -44,7 +58,9 @@ def trace_sections(state: FlowState) -> tuple[dict[str, set[str]], dict[str, set
     mapping = defaultdict(set)
     for link in proposal.decision_links:
         mapping[link.decision_id].add(link.section_id)
-    for decision in state.meeting.consensus:
+    for link in proposal.source_links:
+        mapping[link.source_id].add(link.section_id)
+    for decision in state.meeting.active_decisions:
         if decision.human_decision_id:
             mapping[decision.human_decision_id].update(mapping[decision.decision_id])
     issues = {item.issue_id: item for item in state.meeting.open_issues}
@@ -57,18 +73,30 @@ def trace_sections(state: FlowState) -> tuple[dict[str, set[str]], dict[str, set
     review_sections = response_sections | {
         review.review_id: {item.section_id for item in review.evidence} for review in card.reviews
     }
+    for review in card.reviews:
+        if isinstance(review, IssueReviewResult):
+            for issue in review.issues:
+                if issue.status == "open":
+                    review_sections[issue.issue_id] = {item.section_id for item in issue.evidence}
     return dict(mapping), review_sections
 
 
 def build_matrix(state: FlowState, requirements: list[Requirement], spec_version: int) -> TraceabilityMatrix:
     proposal = state.proposals[-1]
     card = state.scorecards[-1]
-    decisions = {item.decision_id: item for item in state.meeting.consensus}
-    human = {item.decision_id: item for item in state.human_decisions if item.action in {"decide", "defer"}}
+    decisions = {item.decision_id: item for item in state.meeting.active_decisions}
+    human = {item.decision_id: item for item in state.human_decisions if item.action in {"decide", "defer", "decide-review"}}
+    original_sources = set(effective_facts(state)) if proposal.source_links else set()
     mapping, review_sections = trace_sections(state)
-    historical_reviews = {review.review_id: review for prior in state.scorecards for review in prior.reviews}
+    historical_reviews = {}
+    for prior in state.scorecards:
+        for review in prior.reviews:
+            historical_reviews[review.review_id] = review.proposal_version
+            if isinstance(review, IssueReviewResult):
+                for issue in review.issues:
+                    historical_reviews.setdefault(issue.issue_id, review.proposal_version)
     remediations = [
-        RemediationTrace(review_id=item.review_id, prior_version=historical_reviews[item.review_id].proposal_version,
+        RemediationTrace(review_id=item.review_id, prior_version=historical_reviews[item.review_id],
                          addressed_in=proposal.proposal_id, section_ids=item.section_ids, change=item.change)
         for item in proposal.review_responses
     ]
@@ -85,13 +113,16 @@ def build_matrix(state: FlowState, requirements: list[Requirement], spec_version
         req_sections = set(details.solution_sections)
         explicit_decisions = req_sources & decisions.keys()
         human_ids = req_sources & human.keys()
+        direct_ids = req_sources & original_sources
         linked_decisions = explicit_decisions | {
             key for key, item in decisions.items() if item.human_decision_id in human_ids
         }
+        human_ids.update(decisions[key].human_decision_id for key in linked_decisions
+                         if decisions[key].human_decision_id in human)
         reviews = req_sources & review_sections.keys()
         row_errors = []
-        if not explicit_decisions and not human_ids:
-            row_errors.append("缺少共识或人工裁决来源")
+        if not (explicit_decisions or human_ids or direct_ids):
+            row_errors.append("缺少共识、人工裁决或有效用户原文")
         if not req_sections or req_sections - sections:
             row_errors.append("未引用有效的推荐方案章节")
         if unknown := req_sources - source_sections.keys():
@@ -108,17 +139,19 @@ def build_matrix(state: FlowState, requirements: list[Requirement], spec_version
             valid += 1
             covered_decisions.update(linked_decisions)
         agenda_ids = ({decisions[item].agenda_id for item in linked_decisions}
-                      | {human[item].target for item in human_ids})
+                      | {human[item].subject_id or human[item].target for item in human_ids
+                         if human[item].action != "decide-review"})
         reviews.update(review_id for review_id, refs in review_sections.items() if req_sections & refs)
         row = TraceRow(
             requirement_id=req_id, idea_id=state.meeting.idea_id, agenda_ids=sorted(agenda_ids),
             decision_ids=sorted(linked_decisions), human_decision_ids=sorted(human_ids),
             proposal_id=proposal.proposal_id, section_ids=sorted(req_sections), scorecard_id=card.scorecard_id,
             review_ids=sorted(reviews), test_ids=[test.test_id for test in requirement.tests],
+            input_source_ids=sorted(direct_ids),
         )
         rows.append(row)
         keys = {row.idea_id, row.proposal_id, row.scorecard_id, *row.agenda_ids, *row.decision_ids,
-                *row.human_decision_ids, *row.review_ids, *row.test_ids}
+                *row.human_decision_ids, *row.review_ids, *row.test_ids, *row.input_source_ids}
         keys.update(f"{row.proposal_id}/{section}" for section in row.section_ids)
         for key in sorted(keys):
             reverse[key].append(req_id)

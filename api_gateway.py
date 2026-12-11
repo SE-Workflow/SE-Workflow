@@ -62,6 +62,8 @@ def install_api_v1(app, remember) -> None:
         ("/api/v1/requirements/runs/<run_id>/resume", "v1_requirements_resume", "requirements.resume", ["POST"]),
         ("/api/v1/requirements/runs/<run_id>/spec.<fmt>", "v1_requirements_spec", "requirements.download", ["GET"]),
         ("/api/v1/requirements/runs/<run_id>/artifacts.zip", "v1_requirements_artifacts", "requirements.artifacts", ["GET"]),
+        ("/api/v1/requirements/runs/<run_id>/artifacts", "v1_requirements_artifact_list", "requirements.artifact_list", ["GET"]),
+        ("/api/v1/requirements/runs/<run_id>/artifacts/<kind>/<int:version>", "v1_requirements_artifact_read", "requirements.artifact_read", ["GET"]),
     ]
     for rule, name, endpoint, methods in aliases:
         view = app.view_functions.get(endpoint)

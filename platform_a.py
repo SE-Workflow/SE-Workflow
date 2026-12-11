@@ -7,11 +7,15 @@ import json
 import io
 import logging
 import re
+import sqlite3
 import sys
 import threading
 import tempfile
 import zipfile
+from contextlib import suppress
+from functools import lru_cache
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 from flask import Blueprint, jsonify, render_template, request, Response, url_for
 
@@ -21,6 +25,7 @@ DATA_ROOT = ROOT / "data" / "idea2req_platform"
 bp = Blueprint("requirements", __name__)
 _lock = threading.RLock()
 _active: set[str] = set()
+_segments: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Task]] = {}
 _modules = None
 
 
@@ -34,14 +39,22 @@ def modules():
                 for logger_name in ("autogen_core", "autogen_agentchat"):
                     logging.getLogger(logger_name).setLevel(logging.WARNING)
                 _modules = {n: importlib.import_module("idea2req." + n) for n in
-                            ("config", "workflow", "model", "mock", "store", "human", "reports", "state_machine")}
+                            ("config", "workflow", "model", "mock", "store", "human", "reports", "state_machine",
+                             "approval", "artifacts", "core_human")}
             except ImportError as exc:
                 raise RuntimeError("需求模块依赖未安装或版本不兼容，请运行 python -m pip install -r 01idea2req_project/requirements.txt") from exc
         return _modules
 
 
+@lru_cache(maxsize=16)
+def _store_at(path):
+    return modules()["store"].StateStore(path)
+
+
 def store():
-    return modules()["store"].StateStore(DATA_ROOT / "workflows.sqlite3")
+    # Serialize SQLite setup at cold start, including concurrent page polls and first submissions.
+    with _lock:
+        return _store_at(DATA_ROOT / "workflows.sqlite3")
 
 
 def checked_id(run_id):
@@ -50,10 +63,52 @@ def checked_id(run_id):
     return run_id
 
 
+def exhausted_call_budget(state, m):
+    machine = m["state_machine"]
+    if state.stage != machine.Stage.FAILED or not state.recoverable or not machine.is_core(state):
+        return None
+    group = machine.stage_group(state)
+    usage = state.metrics.stage_usage.get(group)
+    limit = m["config"].Settings.for_run(state.configuration).workflow.max_stage_calls
+    if usage is None or usage.calls < limit:
+        return None
+
+    from yaml import YAMLError
+
+    configured_limit = None
+    with suppress(OSError, ValueError, YAMLError):
+        configured_limit = m["config"].load_settings(MODULE_ROOT / "config" / "settings.yaml").workflow.max_stage_calls
+    return {"stage": group, "used": usage.calls, "limit": limit, "configured_limit": configured_limit}
+
+
 def snapshot(run_id):
     m = modules()
     state = store().load(checked_id(run_id))
     data = state.model_dump(mode="json")
+    busy = run_id in _active
+    machine = m["state_machine"]
+    core = machine.is_core(state)
+    legal = m["human"].actions(state)
+    result = {"state": data, "actions": list(legal if not busy else ("cancel",) if core and "cancel" in legal else ()),
+              "busy": busy, "metrics": m["reports"].metrics(state), "handoff": None,
+              "change_requests": m["human"].review_change_requests(state), "profile": "core" if core else "compat",
+              "stages": m["core_human"].stage_view(state, busy),
+              "can_resume": not busy and state.stage not in machine.WAITING | {machine.Stage.COMPLETED, machine.Stage.CANCELLED},
+              "gate": m["core_human"].gate(state) if core else None}
+    result["retry_budget"] = exhausted_call_budget(state, m) if result["can_resume"] else None
+    if core:
+        if state.stage == machine.Stage.COMPLETED:
+            try:
+                m["artifacts"].require_current(state, "handoff")
+                handoff = m["artifacts"].handoff_data(state)
+            except ValueError:
+                pass
+            else:
+                result["handoff"] = {"kind": state.mode, "version": handoff.requirements_version,
+                                     "design_version": handoff.design_version,
+                                     "url": url_for("planner_page", run=run_id, version=handoff.requirements_version,
+                                                    design=handoff.design_version)}
+        return result
     from integrations.se_workflow_studio.source import is_approved_spec
     approved = next((spec for spec in reversed(state.specs) if is_approved_spec(state, spec)), None)
     handoff = None if approved is None else {
@@ -63,13 +118,12 @@ def snapshot(run_id):
     }
     if handoff is None and state.mode == "mock" and state.stage == "COMPLETED":
         frozen = next((spec for spec in reversed(state.specs)
-                       if spec.run_mode == "mock" and spec.status == "frozen" and spec.approval_id), None)
+                       if spec.run_mode == "mock" and not m["approval"].frozen_spec_errors(
+                           spec, state.run_id, allow_mock=True)), None)
         if frozen is not None:
             handoff = {"kind": "demo", "version": frozen.version,
                        "url": url_for("taskplan_import", task_plan_id="course-demo")}
-    # Configuration contains no credentials; API keys never enter workflow state.
-    return {"state": data, "actions": list(m["human"].actions(state)),
-            "busy": run_id in _active, "metrics": m["reports"].metrics(state), "handoff": handoff}
+    return result | {"handoff": handoff}
 
 
 def background(run_id):
@@ -78,6 +132,10 @@ def background(run_id):
 
     async def segment():
         state = store().load(run_id)
+        if state.stage in m["state_machine"].WAITING | m["state_machine"].TERMINAL:
+            return
+        with _lock:
+            _segments[run_id] = (asyncio.get_running_loop(), asyncio.current_task())
         settings = m["config"].Settings.model_validate(state.configuration)
         client = m["mock"].MockModelClient() if state.mode == "mock" else m["model"].make_openai_client(settings.model)
         try:
@@ -87,18 +145,23 @@ def background(run_id):
 
     try:
         asyncio.run(segment())
+    except (asyncio.CancelledError, m["store"].ConcurrentUpdate):
+        pass
     except Exception as exc:
         logging.getLogger(__name__).exception("A module background run failed: %s", run_id)
         with _lock:
             state = store().load(run_id)
-            state.failed_stage = state.stage
-            state.stage = "FAILED"
+            machine = m["state_machine"]
+            if state.stage in machine.WAITING | machine.TERMINAL:
+                return
+            machine.move(state, machine.Stage.FAILED)
             state.recoverable = True
             # Never return upstream exception bodies (which can contain request secrets).
             state.error = f"平台后台运行异常：{type(exc).__name__}；检查依赖、网络与模型配置后重试。"
             store().save(state, "platform_failure", {"message": state.error})
     finally:
         with _lock:
+            _segments.pop(run_id, None)
             _active.discard(run_id)
 
 
@@ -121,7 +184,8 @@ def error(exc):
 
 @bp.get("/requirements")
 def page():
-    return render_template("requirements.html")
+    example = (MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
+    return render_template("requirements.html", mock_example=example)
 
 
 @bp.get("/api/requirements/runs")
@@ -138,21 +202,31 @@ def create():
     payload = request.get_json(silent=True) or {}
     idea = payload.get("idea", "")
     mode = payload.get("mode", "mock")
+    request_id = payload.get("request_id")
     if not isinstance(idea, str) or not idea.strip() or len(idea) > 20000:
         raise ValueError("请输入 1–20000 字的产品想法")
     if mode not in {"mock", "model"}:
         raise ValueError("请选择 Mock 或真实模型")
+    if request_id is not None and (not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id)):
+        raise ValueError("请求编号不正确")
     with _lock:
         m = modules()
         m["config"].load_environment()
         if mode == "model" and not m["config"].api_key():
             raise ValueError("需求模块缺少 MODEL_API_KEY；请配置 01idea2req_project/.env 后重启平台")
         settings = m["config"].load_settings(MODULE_ROOT / "config" / "settings.yaml")
-        if mode == "mock":
-            # A's replay model only understands this fixture; do not label a custom
-            # product as though it had been analyzed by the course fixture.
+        if mode == "mock" and settings.workflow.mode != "core":
             idea = (MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
-        state = m["workflow"].create_run(store(), idea.strip(), mode, settings)
+        run_id = uuid5(NAMESPACE_URL, "se-workflow/requirements/" + request_id).hex if request_id else None
+        try:
+            state = m["workflow"].create_run(store(), idea.strip(), mode, settings, run_id=run_id)
+        except sqlite3.IntegrityError:
+            if run_id is None:
+                raise
+            state = store().load(run_id)
+            if state.raw_idea != idea.strip() or state.mode != mode:
+                raise ValueError("该请求编号已被另一份想法使用")
+            return jsonify(run_id=run_id), 202
         launch(state.run_id)
         return jsonify(run_id=state.run_id), 202
 
@@ -178,14 +252,25 @@ def respond(run_id):
     payload = request.get_json(silent=True) or {}
     with _lock:
         checked_id(run_id)
-        if run_id in _active:
-            raise ValueError("Agent 正在运行，请等待人工节点再提交")
         actor, note = payload.get("actor", ""), payload.get("note", "")
-        if not isinstance(actor, str) or not actor.strip() or not isinstance(note, str) or not note.strip():
+        if (not isinstance(actor, str) or not actor.strip() or len(actor) > 80
+                or not isinstance(note, str) or not note.strip() or len(note) > 20_000):
             raise ValueError("请填写操作者和具体说明")
         m = modules()
-        state = store().load(run_id)
-        m["human"].respond(store(), state, payload.get("action"), actor.strip(), note.strip(), payload.get("version"))
+        records = store()
+        state = records.load(run_id)
+        action = payload.get("action")
+        cancelling = action == "cancel" and m["state_machine"].is_core(state)
+        if run_id in _active and not cancelling:
+            raise ValueError("Agent 正在运行，请等待人工节点再提交")
+        m["human"].respond(records, state, action, actor.strip(), note.strip(), payload.get("version"),
+                            issue_id=payload.get("issue_id"), artifact_id=payload.get("artifact_id"),
+                            revision=payload.get("revision"), decision_id=payload.get("decision_id"),
+                            content=payload.get("content"))
+        if cancelling and run_id in _segments:
+            loop, task = _segments[run_id]
+            with suppress(RuntimeError):
+                loop.call_soon_threadsafe(task.cancel)
         if state.stage not in m["state_machine"].WAITING | m["state_machine"].TERMINAL:
             launch(run_id)
         return jsonify(snapshot(run_id))
@@ -198,9 +283,15 @@ def resume(run_id):
         if run_id in _active:
             raise ValueError("此流程正在运行")
         m = modules()
-        state = store().load(run_id)
+        records = store()
+        state = records.load(run_id)
         if state.stage == "FAILED":
-            m["workflow"].retry_failed(store(), state)
+            body = request.get_json(silent=True) or {}
+            options = ("model_timeout", "agenda_time_limit", "max_stage_calls", "max_context_chars")
+            overrides = {key: body[key] for key in options if key in body}
+            if overrides.get("max_stage_calls") is None and (budget := exhausted_call_budget(state, m)):
+                overrides["max_stage_calls"] = budget["configured_limit"]
+            m["workflow"].retry_failed(records, state, **overrides)
         if state.stage in m["state_machine"].WAITING | m["state_machine"].TERMINAL:
             raise ValueError("当前节点需要人工处理，或流程已经结束")
         launch(run_id)
@@ -234,10 +325,31 @@ def artifacts(run_id):
     buffer = io.BytesIO()
     with tempfile.TemporaryDirectory(prefix="idea2req-export-") as directory:
         folder = Path(directory)
-        modules()["reports"].export(state, folder)
+        modules()["reports"].export(state, folder, store())
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for path in sorted(folder.iterdir()):
                 if path.is_file():
                     archive.write(path, path.name)
     return Response(buffer.getvalue(), mimetype="application/zip", headers={
         "Content-Disposition": f'attachment; filename="requirements-{run_id[:8]}.zip"'})
+
+
+@bp.get("/api/requirements/runs/<run_id>/artifacts")
+def artifact_list(run_id):
+    state = store().load(checked_id(run_id))
+    return jsonify(artifacts=[item.model_dump(mode="json") for item in state.artifacts])
+
+
+@bp.get("/api/requirements/runs/<run_id>/artifacts/<kind>/<int:version>")
+def artifact_read(run_id, kind, version):
+    records = store()
+    state = records.load(checked_id(run_id))
+    m = modules()
+    item = m["artifacts"].artifact_at(state, kind, version)
+    data, body = m["reports"].artifact_document(records, state, item)
+    if (fmt := request.args.get("format")) in {"md", "json"}:
+        return Response(body if fmt == "md" else m["reports"].json_text(data),
+                        mimetype="text/markdown" if fmt == "md" else "application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{item.kind}-v{version:03}.{fmt}"'})
+    return jsonify(artifact=item.model_dump(mode="json"), content=body, structured_data=data,
+                   editable=m["core_human"].editable(kind, data), mode=state.mode)

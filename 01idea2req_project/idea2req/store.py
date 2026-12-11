@@ -1,6 +1,8 @@
 import json
 import sqlite3
-from contextlib import closing
+import os
+from contextlib import closing, contextmanager
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +73,27 @@ class StateStore:
         if row is None:
             raise LookupError(f"找不到流程或快照 {run_id}" + ("" if revision is None else f" / {revision}"))
         return FlowState.model_validate_json(row["state"])
+
+    @contextmanager
+    def claim(self, run_id: str):
+        """Hold a per-run file lock for a worker segment. The OS releases it on exit."""
+        directory = self.path.with_suffix(self.path.suffix + ".workers")
+        directory.mkdir(exist_ok=True)
+        lock_path = directory / sha256(run_id.encode("utf-8")).hexdigest()
+        with lock_path.open("a+b") as lock:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise ConcurrentUpdate("此流程已有执行中的工作进程") from exc
+            yield
 
     def runs(self) -> list[dict]:
         with closing(self._connect()) as db:

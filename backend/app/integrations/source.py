@@ -1,3 +1,4 @@
+import json
 from hashlib import sha256
 from string import Formatter
 from urllib.parse import quote, urlsplit
@@ -5,6 +6,8 @@ from urllib.parse import quote, urlsplit
 import httpx
 from fastapi import HTTPException
 from pydantic import ValidationError
+
+from source_gateway.contract import read_approved_spec, read_design_handoff
 
 from ..models import ConnectionInput, Specification
 
@@ -56,6 +59,52 @@ def safe_endpoint(config: ConnectionInput, settings):
             raise HTTPException(422, f"{field} 须为本服务内的路径并含正确的占位符。")
 
 
+def normalize_idea2req(data: dict, project_id: str, filename: str) -> dict:
+    try:
+        handoff_data = data.get("design_handoff")
+        spec = read_approved_spec({key: value for key, value in data.items() if key != "design_handoff"}, project_id)
+        handoff = read_design_handoff(handoff_data, spec) if spec.workflow_profile == "core" else None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    context = spec.model_dump(mode="json", include={
+        "overview", "background", "constraints", "assumptions", "risks", "open_issues",
+        "technical", "interaction", "dissent", "confirmed_sources",
+    })
+    if handoff is not None:
+        context["design_handoff"] = handoff.model_dump(mode="json")
+        context.update(spec.model_dump(mode="json", include={"business_rules", "data_requirements", "external_interfaces"}))
+    return dict(
+        project_id=project_id, project_name=spec.overview.product_name, document_id=filename, filename=filename,
+        version=str(spec.version), status="approved", approval_id=spec.approval_id, summary=spec.overview.core_value,
+        context=context, requirements=[
+            dict(id=item.requirement_id, title=item.details.name, kind=item.details.kind,
+                 description=item.details.description, details=item.details.model_dump(mode="json"),
+                 acceptance=[dict(id=test.test_id, text=test.criterion) for test in item.tests])
+            for item in spec.requirements
+        ],
+    )
+
+
+def validated_snapshot(snapshot: dict, mapping: dict) -> Specification:
+    """Reject a stale or edited Idea2Req snapshot before generating another plan."""
+    try:
+        raw = snapshot["original"]
+        if sha256(raw.encode("utf-8")).hexdigest() != snapshot["hash"]:
+            raise ValueError("已同步规格的原始内容已变更")
+        source = Specification.model_validate(snapshot["spec"])
+        document = json.loads(raw)
+        data = mapped(document, mapping, "spec.root", document)
+        if not isinstance(data, dict):
+            raise ValueError("原始规格须为 JSON 对象")
+        if "run_mode" not in data:
+            raise ValueError("来源规格缺少冻结版本及内容绑定的审批记录")
+        if normalize_idea2req(data, source.project_id, source.filename) != source.model_dump(mode="json"):
+            raise ValueError("已同步的需求版本或内容与审批来源不一致")
+        return source
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(409, "已同步规格不满足正式交接条件，请重新同步已审批版本。") from exc
+
+
 class RequirementSourceClient:
     def __init__(self, config: ConnectionInput, settings, transport=None):
         safe_endpoint(config, settings)
@@ -103,14 +152,14 @@ class RequirementSourceClient:
         _, rows = self.get(self.config.versions_path, project_id=project_id)
         rows = mapped(rows, self.mapping, "versions.root", rows)
         if isinstance(rows, list):
-            rows = [mapped_object(r, self.mapping, "versions", ("version", "status", "mode", "approval_id")) for r in rows]
+            rows = [mapped_object(r, self.mapping, "versions", ("version", "status", "mode", "approval_id", "eligible")) for r in rows]
         if not isinstance(rows, list) or any(not isinstance(r, dict) or "version" not in r or "status" not in r for r in rows):
             raise HTTPException(502, "版本列表须包含 version、status。")
         return [{**{k: r.get(k) for k in ("version", "status", "approval_id", "mode")},
-                 "eligible": r.get("mode") != "mock" and (r["status"] == "approved" or
-                    r["status"] == "frozen" and bool(r.get("approval_id")))} for r in rows]
+                 "eligible": r.get("eligible", True) is True and r.get("mode") != "mock"
+                 and r["status"] == "frozen" and bool(r.get("approval_id"))} for r in rows]
 
-    def fetch(self, project_id, version):
+    def fetch(self, project_id, version, design_version=None):
         if version is None:
             response, data = self.get(self.config.latest_path, project_id=project_id)
         else:
@@ -124,21 +173,10 @@ class RequirementSourceClient:
         if data.get("run_mode") == "mock" or data.get("mode") == "mock":
             raise HTTPException(409, "模拟运行产生的规格不能用于正式分解。")
         try:
-            if "overview" in data and "run_mode" in data:
-                if data["run_mode"] != "model" or data.get("status") != "frozen" or not data.get("approval_id"):
-                    raise HTTPException(409, "idea2req 规格尚未冻结或缺少审批记录。")
+            if "run_mode" in data or "overview" in data:
+                canonical = normalize_idea2req(data, project_id, response.headers.get("X-Source-File", "RequirementsSpec.json"))
                 if response.headers.get("X-Source-Project") != project_id:
                     raise HTTPException(502, "来源项目标识不匹配。")
-                actual = str(data["version"]) if data.get("version") is not None else None
-                filename = response.headers.get("X-Source-File", "RequirementsSpec.json")
-                canonical = dict(project_id=project_id, project_name=data["overview"]["product_name"],
-                    document_id=filename, filename=filename, version=actual, status="approved",
-                    approval_id=data["approval_id"], summary=str(data["overview"]["core_value"]),
-                    context={k: data[k] for k in ("overview", "background", "constraints", "assumptions", "risks",
-                            "open_issues", "technical", "interaction", "dissent") if k in data},
-                    requirements=[dict(id=r["requirement_id"], title=r["details"]["name"], kind=r["details"]["kind"],
-                        description=r["details"]["description"], details=r["details"],
-                        acceptance=[dict(id=a["test_id"], text=a["criterion"]) for a in r["tests"]]) for r in data["requirements"]])
             else:
                 canonical = mapped_object(data, self.mapping, "spec", Specification.model_fields)
                 if canonical.get("status") != "approved":
@@ -154,6 +192,8 @@ class RequirementSourceClient:
             spec = Specification.model_validate(canonical)
             if spec.project_id != project_id or (version is not None and spec.version != version):
                 raise HTTPException(409, "返回的项目或需求版本与请求不一致。")
+            if design_version is not None and spec.context.get("design_handoff", {}).get("design_version") != design_version:
+                raise HTTPException(409, "返回的设计版本与请求不一致，请重新打开交接入口。")
             reqs = [r.id for r in spec.requirements]
             cases = [a.id for r in spec.requirements for a in r.acceptance]
             if len(set(reqs)) != len(reqs) or len(set(cases)) != len(cases):

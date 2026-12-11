@@ -1,52 +1,395 @@
-window.RequirementsWorkspace = { mount(root, initialRunId) {
- 'use strict';
- const $=x=>root.querySelector('#'+x),esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- const labels={clarify:'补充需求',decide:'我来确定最终要求',defer:'信息不足，先延期','revise-review':'说明希望怎样修改',approve:'批准并冻结规格','reject-spec':'退回规格修改','reject-solution':'退回建设方案',cancel:'取消流程'};
- const states={INITIALIZED:'已创建',IDEA_CLARIFICATION:'澄清需求',WAITING_FOR_USER:'等待补充',DISCUSSION:'多方讨论',CONSENSUS_CHECK:'核对共识',HUMAN_ESCALATION:'等待人工裁决',SOLUTION_GENERATION:'生成方案',SOLUTION_VALIDATION:'校验方案',SOLUTION_REVISION:'修改方案',INDEPENDENT_REVIEW:'独立评审',REVIEW_AGGREGATION:'汇总评审',REQUIREMENTS_GENERATION:'生成规格',REQUIREMENTS_VALIDATION:'校验规格',HUMAN_APPROVAL:'等待审批',COMPLETED:'已完成',FAILED:'失败',CANCELLED:'已取消'};
- const specStates={pending_validation:'待语义复核',draft:'待人工审批',invalid:'校验未通过',rejected:'已退回',frozen:'已审批冻结'};
- const roles={proposer:'方案提出视角',critic:'审慎评估视角',domain_expert:'领域专家视角',user_advocate:'用户视角',chair:'主持协调',facilitator:'主持协调'};
- const agendaStates={open:'待讨论',in_progress:'讨论中',consensus:'达成共识',vote:'投票决定',chair:'主持裁决',human:'人工裁决',deferred:'已延期'};
- const fields={version:'版本',status:'状态',name:'名称',details:'具体要求',requirement_id:'需求编号',test_id:'验收用例编号',kind:'类别',proposal_version:'所依据方案版本',run_mode:'生成方式',authored_on:'编写时间',authored_by:'编写者',validation_errors:'校验问题',approval_id:'审批编号',structure:'页面结构',operation_flow:'操作流程',logic:'交互逻辑',normal_state:'正常状态',loading_state:'加载状态',error_state:'异常状态',key_operations:'关键操作',reviewer:'评审者',dimension:'评审维度',score:'得分',overall_score:'总体得分',blocker:'是否阻断',rationale:'理由',evidence:'依据',improvement_suggestion:'改进建议',remediation:'整改清单',summary:'摘要',reasons:'判定理由',options:'备选方案',recommended_option_id:'推荐方案',recommendation_reason:'推荐理由',comparison:'方案比较',core_functions:'核心功能',technology:'技术选型',implementation:'实施步骤',process:'业务流程',cost_estimate:'资源估算',advantages:'优点',disadvantages:'缺点',resources:'资源',basis:'依据',mitigation:'应对措施',decision_links:'决策落实映射',issue_plans:'未决事项处理方案',fields:'已识别需求信息',confirmed_constraints:'已确认约束',fact:'内容',source:'来源',review_responses:'评审整改回复',decision:'决策内容',agenda_id:'议题编号',decision_owner:'待决负责人',source_id:'来源编号',source_ids:'来源编号',section_ids:'方案章节编号',review_ids:'评审编号',test_ids:'验收编号',rows:'追溯关系',reverse:'反向索引',coverage:'覆盖率',errors:'缺口',human_decisions:'人工决策',overview:'产品概述',background:'需求背景',interaction:'界面交互',technical:'技术方案',requirements:'需求条目',constraints:'约束',assumptions:'假设',open_issues:'未决事项',dissent:'异议',risks:'风险',traceability:'追溯',owners:'负责人',target_users:'目标用户',core_value:'核心价值',scope_in:'范围内',scope_out:'范围外',product_name:'产品名称',context:'背景',pain_points:'痛点',scenarios:'使用场景',goals:'目标',success_criteria:'成功标准',architecture:'架构',stack:'技术栈',modules:'模块',data_flow:'数据流',key_logic:'关键逻辑',dependencies:'依赖',description:'描述',normal_flow:'主流程',preconditions:'前置条件',inputs:'输入',outputs:'输出',business_rules:'业务规则',error_handling:'异常处理',boundaries:'边界条件',acceptance:'验收标准',priority:'优先级',source_ids:'来源',solution_sections:'方案章节',tests:'验收用例',criterion:'通过条件'};
- let id=initialRunId,data=null,tab='discussion',tabTouched=false,polling=false,submitting=false,lastRevision=-1;
- function error(text){$('a-error').textContent=text||'';$('a-error').hidden=!text;}
- async function api(path,body){const r=await fetch('/api/requirements/'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||'请求失败');return d;}
- function pretty(v){if(v===null||v===undefined)return '<span class="muted">未填写</span>';if(Array.isArray(v))return v.length?'<ul>'+v.map(x=>`<li>${pretty(x)}</li>`).join('')+'</ul>':'<span class="muted">无</span>';if(typeof v==='object')return '<dl class="a-pretty">'+Object.entries(v).map(([k,x])=>`<dt>${esc(fields[k]||k)}</dt><dd>${pretty(x)}</dd>`).join('')+'</dl>';return esc(v);}
- function downloads(){if(!id||!data)return;const v=$('download-version').value;for(const [button,fmt] of [['a-md','md'],['a-json','json']]){$(button).hidden=!data.state.specs.length;$(button).href=`/api/requirements/runs/${id}/spec.${fmt}?version=${encodeURIComponent(v)}`;}}
- function focus(){const s=data.state,a=s.meeting.agenda[s.agenda_index];let h='';if(s.stage==='WAITING_FOR_USER'){h='<h3>请补充这些问题</h3>'+pretty(s.brief?.questions||{});}else if(s.stage==='HUMAN_ESCALATION'){h='<h3>需要人工处理</h3><p>下方已整理现在需要你确认的事情。先阅读，再用自己的话填写右侧表单。</p>';}else if(s.stage==='HUMAN_APPROVAL'){h='<h3>下一步：阅读最新规格并审批</h3><p>请打开“需求规格”或下载 Markdown。批准会冻结当前版本；内容有问题可退回规格或建设方案。</p>';}else if(s.stage==='FAILED'){h=`<h3>流程暂停，已保留阶段记录</h3><p>失败发生在：${esc(states[s.failed_stage]||s.failed_stage)}。排查后点击“重试 / 恢复后台流程”。</p>`;}else if(s.stage==='COMPLETED'){h='<h3>需求流程已完成</h3><p>规格已冻结。请使用右侧“下一步”入口，将这份规格交给任务分解，生成任务计划后会继续进入编排图。</p>';}else if(a&&['DISCUSSION','CONSENSUS_CHECK'].includes(s.stage)){h=`<h3>正在讨论：${esc(a.title)}</h3><p>${esc(a.question)}</p><span>第 ${a.rounds} 轮 · ${a.message_count} 条发言</span>`;}else{h=`<h3>${esc(states[s.stage]||s.stage)}</h3><p>${data.busy?'系统正在处理，阶段结果会自动更新。':'记录已保存，可查看下方产物。'}</p>`;}if(data.busy&&s.solution_work&&s.stage==='SOLUTION_GENERATION')h+=`<p>方案 v${s.solution_work.version}：已保存 ${Object.keys(s.solution_work.options).length} 套备选细节、${Object.keys(s.solution_work.issue_plans).length} 项未决事项处理建议。</p>`;if(data.busy&&s.requirements_work&&s.stage==='REQUIREMENTS_GENERATION')h+=`<p>规格 v${s.requirements_work.version}：已保存 ${Object.keys(s.requirements_work.requirements).length} 项需求条目。</p>`;$('a-focus').innerHTML=h;}
- async function list(){const d=await api('runs');const select=$('run-select');select.innerHTML='<option value="">选择已保存流程…</option>'+d.runs.map(r=>`<option value="${r.run_id}">${esc(r.idea.slice(0,45))} · ${esc(states[r.stage]||r.stage)} · ${r.mode==='mock'?'Mock':'真实模型'}</option>`).join('');select.value=id;return d;}
- function detail(){if(!data)return;const s=data.state;root.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));let html='';if(tab==='discussion'){html=`<h3>原始想法</h3><p>${esc(s.raw_idea)}</p>`;if(s.meeting.agenda.length){html+='<h3>议题进度</h3><div class="agenda-grid">'+s.meeting.agenda.map(a=>`<div class="agenda-item"><b>${esc(a.agenda_id)} · ${esc(a.title)}</b><span>${esc(agendaStates[a.status]||a.status)} · ${a.rounds} 轮</span>${a.termination_reason?`<small>${esc(a.termination_reason)}</small>`:''}</div>`).join('')+'</div>';}if(s.brief){html+=`<h3>需求摘要 · 完备度 ${Math.round(s.brief.completeness*100)}%</h3>${pretty(s.brief.questions||{})}<details><summary>查看需求摘要、约束与假设</summary>${pretty({fields:s.brief.fields,confirmed_constraints:s.brief.confirmed_constraints,assumptions:s.brief.assumptions})}</details>`;}html+=`<details ${data.busy?'open':''}><summary>逐条讨论记录 · ${s.meeting.transcript.length} 条</summary>`+s.meeting.transcript.map(u=>`<article class="message"><span class="avatar">${esc(u.role?.slice(0,1)||'A')}</span><div class="message-body"><b>${esc(roles[u.speaker]||u.speaker)}<small>${esc(u.agenda_item)} · 第 ${u.round} 轮</small></b><div class="bubble">${esc(u.claim)}</div><details><summary>理由与来源</summary>${pretty({rationale:u.rationale,refs:u.refs,position:u.position})}</details></div></article>`).join('');html+=`</details><h3>已形成的共识</h3>${s.meeting.consensus.map(c=>`<p><b>${esc(c.decision_id)}</b> · ${esc(c.decision)}</p>`).join('')||'<p>尚未形成共识。</p>'}<h3>未决事项</h3>${s.meeting.open_issues.length?pretty(s.meeting.open_issues):'<p class="muted">尚无已归档的未决事项。当前讨论中的修改条件请查看上方裁决区及发言记录。</p>'}<details><summary>共识来源与异议明细</summary>${pretty({consensus:s.meeting.consensus,dissent:s.meeting.dissent})}</details>`;}else if(tab==='proposal'){html=s.proposals.length?[...s.proposals].reverse().map((p,i)=>`<details ${i===0?'open':''}><summary>方案 v${p.version} · ${esc(p.revision_reason)}</summary>${pretty(p)}</details>`).join(''):'方案尚未生成，等待讨论结束。';}else if(tab==='review'){html=(s.pending_reviews.length?'<h3>本轮已返回的评审意见</h3>'+pretty(s.pending_reviews):'')+(s.scorecards.length?[...s.scorecards].reverse().map((c,i)=>`<details ${i===0?'open':''}><summary>评审 ${esc(c.scorecard_id)} · ${c.passed?'通过':'退回'} · 加权分 ${esc(c.weighted_score)}</summary><p>${esc(c.summary)}</p>${pretty({reasons:c.reasons,remediation:c.remediation})}<h3>逐项评审意见</h3>${pretty(c.reviews)}</details>`).join(''):'尚无完整评分卡，评审完成后显示结论。');}else if(tab==='spec'){html=s.specs.length?[...s.specs].reverse().map((x,i)=>`<details ${i===0?'open':''}><summary>需求规格 v${x.version} · ${esc(specStates[x.status]||x.status)} · ${x.requirements.length} 项需求</summary><p>依据建设方案 v${x.proposal_version} · ${esc(x.run_mode==='mock'?'Mock 演示':'真实模型')}</p>${['overview','background','requirements','interaction','technical','traceability','constraints','assumptions','open_issues','risks','dissent','human_decisions','validation_errors'].map(k=>`<details><summary>${esc(fields[k]||k)}</summary>${pretty(x[k])}</details>`).join('')}</details>`).join(''):'需求规格尚未生成。';}else{html=`<h3>${s.mode==='mock'?'模拟用量（不产生模型费用）':'调用用量（服务端累计）'}</h3><div class="metric-grid">${[['模型请求',data.metrics.model_calls],['失败请求',data.metrics.model_failures],['输入 Token',data.metrics.prompt_tokens],['输出 Token',data.metrics.completion_tokens],['人工干预',data.metrics.human_interventions],['方案修改',data.metrics.proposal_revisions]].map(([k,v])=>`<div><b>${Number(v||0).toLocaleString()}</b><span>${k}</span></div>`).join('')}</div><details><summary>完整用量与覆盖率</summary>${pretty(data.metrics)}</details><h3>人工决策记录</h3>${pretty(s.human_decisions)}<h3>最新状态</h3><p>${esc(states[s.stage]||s.stage)} · revision ${s.revision}</p><div id="event-list">正在读取事件…</div>`;loadEvents(id);} $('a-detail').innerHTML=html;}
- async function loadEvents(run){try{const d=await api(`runs/${run}/events`);if(run===id&&tab==='events'&&$('event-list'))$('event-list').innerHTML=d.events.slice(-80).reverse().map(e=>`<details><summary>${esc(e.at)} · ${esc(e.kind)}</summary><pre>${esc(JSON.stringify(e.data,null,2))}</pre></details>`).join('');}catch(e){error(e.message);}}
- function actionHint(){
-  const s=data?.state,action=$('human-action').value;
-  const hints={decide:'提交后，你写的内容会作为这件事的最终要求，系统继续处理后续议题。',defer:'暂不定案。请写明缺少的信息和后续处理要求；当前议题登记为延期后继续流程。',cancel:'结束整条需求流程，已有记录保留。', 'revise-review':'写明整改方向，系统将修改建设方案并重新评审。'};
-  const show=s?.stage==='HUMAN_ESCALATION'&&!data.busy;
-  $('decision-action-hint').hidden=!show;
-  $('decision-action-hint').textContent=hints[action]||'';
-  $('human-note').placeholder=show?(action==='decide'?'例如：先完成哪些内容；怎样算做好；哪些事情等补充资料后再决定。':action==='defer'?'请写明：暂不能决定什么；还需要哪些信息。':'请写明具体处理意见。'):'';
- }
- function update(){const s=data.state;$('next-step-help').textContent=data.busy?'系统正在'+(states[s.stage]||'处理流程')+'，你可以查看下方记录。需要补充或审批时，系统会暂停等待你。':s.stage==='COMPLETED'?'设计规格已确认。右侧“继续任务分解”会带上已审批的版本并开始生成任务计划；也可以下载文件留存。':s.stage==='FAILED'?'本次运行遇到问题。请查看错误原因，解决配置或网络问题后再重试。':s.stage==='CANCELLED'?'这条流程已经取消，已有记录仍可查看。':'系统正在等待你的处理。先阅读当前问题或产物，再在右侧填写说明并提交。';$('a-workspace').hidden=false;$('a-title').textContent=s.specs.at(-1)?.overview.product_name||(s.raw_idea.length>50?s.raw_idea.slice(0,50)+'…':s.raw_idea);$('a-title').title=s.raw_idea;$('a-id').textContent=s.run_id;$('a-status').textContent=(s.mode==='mock'?'Mock · ':'真实模型 · ')+(data.busy?'后台运行中':states[s.stage]||s.stage);const stage=s.stage;const progressStage=stage==='FAILED'?(s.failed_stage||stage):stage;const group=progressStage.includes('SOLUTION')?1:progressStage.includes('REVIEW')||(stage==='HUMAN_ESCALATION'&&s.escalation==='review')?2:progressStage.includes('REQUIREMENTS')||stage==='HUMAN_APPROVAL'||stage==='COMPLETED'?3:0;$('a-stages').innerHTML=['想法与讨论','建设方案','独立评审','规格与审批'].map((x,i)=>`<span class="${i===group?'active':i<group?'done':''}">0${i+1} ${x}${i<group?' · 已经过':i===group?' · 当前':''}</span>`).join('');$('a-summary').textContent=`${s.meeting.transcript.length} 条发言 · ${s.proposals.length} 版方案 · ${s.specs.length} 版规格 · ${(data.metrics.prompt_tokens+data.metrics.completion_tokens).toLocaleString()} ${s.mode==='mock'?'模拟 Token':'Token'}`;$('a-failure').hidden=!s.error;$('a-failure').textContent=s.error||'';$('resume').hidden=data.busy||data.actions.some(x=>x!=='cancel')||['COMPLETED','CANCELLED'].includes(stage);const options=data.busy?[]:data.actions;const old=$('human-action').value;$('human-action').innerHTML=options.map(x=>`<option value="${x}">${labels[x]||x}</option>`).join('');if(options.includes(old))$('human-action').value=old;$('action-form').hidden=!options.length;$('action-help').textContent=data.busy?'Agent 正在后台运行，每隔数秒更新。可以切换查看讨论与事件。':stage==='HUMAN_APPROVAL'?'请先阅读规格，填写你查看的版本号，再批准或退回。':stage==='HUMAN_ESCALATION'?'先看左侧“现在需要确认的事情”。有明确想法就填写最终要求；信息不足可以先延期。':stage==='WAITING_FOR_USER'?'请回答左侧澄清问题，用自然语言补充需求。':'当前没有待处理人工操作。';const handoff=data.handoff;
- $('handoff-link').hidden=!handoff;
- if(handoff){$('handoff-link').href=handoff.url;
- const demo=handoff.kind==='demo';
- $('handoff-link').textContent='继续任务分解 →';
- $('handoff-help').textContent=demo?'Mock 需求已确认。下一步直接进入统一任务页面，查看预置的课程任务分解、编排和模拟执行。不调用大模型；该计划不是根据本次规格实时生成的。':`将已审批的第 ${handoff.version} 版规格交给任务分解，进入任务页面后将使用此版本直接开始分解，并展示进度；完成后展示任务分解、编排图和文档。此步骤会调用真实模型。`;
- if(demo&&stage==='COMPLETED')$('next-step-help').textContent=$('handoff-help').textContent;
- }
- else $('handoff-help').textContent=s.mode==='mock'?'当前是 Mock 需求演示，不能作为正式规格自动生成任务计划。可以在工作台查看独立的课程任务演示；它不是对本次规格的实时分解。':'请先完成规格审阅并批准冻结。满足条件后，这里会出现继续入口，无需手工传文件。';
- if(stage==='COMPLETED'&&!handoff){$('next-step-help').textContent=$('handoff-help').textContent;$('a-focus').innerHTML='';}
- focus();if(stage==='COMPLETED'&&handoff?.kind==='demo')$('a-focus').innerHTML='<h3>需求演示已完成，继续下一步</h3><p>'+esc($('handoff-help').textContent)+'</p>';if(stage==='COMPLETED'&&!handoff)$('a-focus').innerHTML='<h3>需求流程已完成</h3><p>'+esc($('handoff-help').textContent)+'</p>';const decisionHTML=window.RequirementDecisionPanel.render(s);const decisionEl=$('decision-context');decisionEl.hidden=!decisionHTML;if(decisionEl.dataset.revision!==String(s.revision)||decisionEl.dataset.run!==id){decisionEl.innerHTML=decisionHTML;decisionEl.dataset.revision=String(s.revision);decisionEl.dataset.run=id;}actionHint();$('a-artifacts').hidden=false;$('a-artifacts').href=`/api/requirements/runs/${id}/artifacts.zip`;const latest=s.specs.at(-1);const selected=$('download-version').value;$('download-version').innerHTML=[...s.specs].reverse().map(x=>`<option value="${x.version}">v${x.version} · ${esc(specStates[x.status]||x.status)}</option>`).join('')||'<option>尚无规格</option>';if(s.specs.some(x=>String(x.version)===selected))$('download-version').value=selected;downloads();const needsVersion=['approve','reject-spec','reject-solution'].includes($('human-action').value);$('human-version').hidden=$('version-label').hidden=!needsVersion;if(latest&&!$('human-version').value)$('human-version').value=latest.version;if(!tabTouched)tab=['discussion','proposal','review','spec'][group];if(lastRevision!==s.revision){lastRevision=s.revision;detail();}}
- async function refresh(){if(polling||!id)return;const target=id;polling=true;try{const d=await api(`runs/${target}`);if(id!==target)return;data=d;update();$('connection').textContent=data.busy?'后台运行中 · 每 3 秒刷新':'已同步服务端';}catch(e){error(e.message);}finally{polling=false;}}
- let customIdea='';
- function modeChanged(){if($('a-mode').value==='mock'){customIdea=$('a-idea').value;$('a-idea').value='运行内置的大学生课程管理案例：课程表、作业、考试提醒和学习计划。';$('a-idea').readOnly=true;}else{$('a-idea').readOnly=false;$('a-idea').value=customIdea;}}
- $('download-version').onchange=downloads;
- $('human-action').onchange=()=>{actionHint();const needs=['approve','reject-spec','reject-solution'].includes($('human-action').value);$('human-version').hidden=$('version-label').hidden=!needs;};
- $('a-mode').onchange=modeChanged;modeChanged();
- $('create-form').onsubmit=async e=>{e.preventDefault();if(submitting)return;submitting=true;$('start-button').disabled=true;error('');try{const mode=$('a-mode').value;const idea=$('a-idea').value.trim();const d=await api('runs',{idea,mode});id=d.run_id;tabTouched=false;location.hash=id;lastRevision=-1;$('human-version').value='';$('download-version').innerHTML='';$('create-panel').hidden=true;await list();await refresh();}catch(e){error(e.message);}finally{submitting=false;$('start-button').disabled=false;}};
- $('action-form').onsubmit=async e=>{e.preventDefault();if(submitting)return;submitting=true;$('action-submit').disabled=true;error('');try{await api(`runs/${id}/respond`,{action:$('human-action').value,actor:$('human-actor').value,note:$('human-note').value,version:$('human-version').value?Number($('human-version').value):null});$('human-note').value='';await refresh();await list();}catch(e){error(e.message);}finally{submitting=false;$('action-submit').disabled=false;}};
- $('resume').onclick=async()=>{try{await api(`runs/${id}/resume`,{});await refresh();}catch(e){error(e.message);}};
- $('show-create').onclick=()=>$('create-panel').hidden=!$('create-panel').hidden;
- $('run-select').onchange=()=>{id=$('run-select').value;tabTouched=false;location.hash=id;data=null;lastRevision=-1;$('human-version').value='';$('download-version').innerHTML='';$('a-workspace').hidden=!id;refresh();};
- $('a-tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(b){tabTouched=true;tab=b.dataset.tab;detail();}};
- if(initialRunId)$('create-panel').hidden=true;
- list().then(refresh).catch(e=>error(e.message));const timer=setInterval(()=>{if(!document.hidden)refresh();},3000); return ()=>clearInterval(timer);
-}};
+window.RequirementsWorkspace = {
+  mount(root, initialRunId) {
+    'use strict';
+    const $ = id => root.querySelector('#' + id);
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[char]);
+    const names = {idea: '想法', discussion: '多方讨论', proposal: '建设方案', review: '多方评审',
+      requirements: '需求规格', design: '设计规格'};
+    const labels = {clarify: '补充信息', 'accept-idea': '裁决澄清缺口并继续', decide: '裁决当前议题', defer: '延期并登记',
+      'approve-proposal': '确认建设方案', 'reject-proposal': '退回建设方案', 'approve-review': '确认评审',
+      'reject-review': '按反馈修订方案', 'revise-review': '说明整改方向', 'decide-review': '确认范围或约束变更',
+      approve: '批准并冻结需求', 'reject-spec': '退回需求规格', 'reject-solution': '退回建设方案',
+      'approve-design': '批准并冻结设计', 'reject-design': '退回设计规格', 'revise-design': '修订设计规格',
+      'revise-spec': '修订需求规格', 'return-discussion': '返回多方讨论', 'return-idea': '返回想法澄清',
+      'edit-artifact': '提交编辑并校验', cancel: '取消流程'};
+    const statuses = {pending: '待执行', running: '运行中', validating: '校验中', waiting_for_human: '等待人工',
+      completed: '已完成', failed: '失败', stale: '待返工', cancelled: '已取消', active: '待确认', draft: '草案',
+      approved: '已确认', rejected: '已退回', superseded: '已替代', frozen: '已冻结', invalid: '校验失败'};
+    const severity = {blocker: '阻塞', blocking: '阻塞', major: '重大', minor: '一般', suggestion: '建议'};
+    const positions = {accept: '接受', accept_with_change: '修改后接受', block: '反对', needs_information: '待补信息'};
+    const fieldNames = {fields: '已确认事实', questions: '待补充问题', assumptions: '假设', pending_items: '待确认事项',
+      value: '内容', quote: '用户原文', decision: '决定', rationale: '依据', source_ids: '来源编号',
+      traceability: '追踪矩阵', requirements: '需求条目', modules: '模块', errors: '校验问题'};
+    let runId = initialRunId, data, tab = 'idea', manualTab = false, inFlight = false, submitting = false;
+    let preview, previewKey, draftGate, requestId;
+    const selected = new Map();
+    const core = () => data?.profile === 'core';
+    const recordKey = gate => gate && `${runId}/${gate.artifact_id}/${gate.revision}`;
+    const endpoint = () => `runs/${encodeURIComponent(runId)}`;
+
+    function error(message = '') {
+      $('a-error').textContent = message;
+      $('a-error').hidden = !message;
+    }
+
+    async function api(path, body) {
+      const options = body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {};
+      const response = await fetch('/api/requirements/' + path, options);
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || `请求失败（${response.status}）`);
+      return result;
+    }
+
+    function pretty(value) {
+      if (value === null || value === undefined) return '—';
+      if (Array.isArray(value)) return value.length ? `<ul>${value.map(item => `<li>${pretty(item)}</li>`).join('')}</ul>` : '—';
+      if (typeof value === 'object') return `<dl class="a-pretty">${Object.entries(value).map(([key, item]) =>
+        `<dt>${esc(fieldNames[key] || key)}</dt><dd>${pretty(item)}</dd>`).join('')}</dl>`;
+      return esc(value);
+    }
+
+    function markdown(text) {
+      const blocks = text.trim().split(/\n\s*\n/);
+      return blocks.map(block => {
+        const lines = block.split('\n');
+        if (lines[0].startsWith('|') && /^\|\s*-/.test(lines[1] || '')) {
+          const cells = line => line.trim().slice(1, -1).split(/(?<!\\)\|/).map(cell => esc(cell.trim().replace(/\\\|/g, '|')));
+          return `<div class="artifact-table"><table><thead><tr>${cells(lines[0]).map(cell => `<th>${cell}</th>`).join('')}</tr></thead>` +
+            `<tbody>${lines.slice(2).map(line => `<tr>${cells(line).map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+        }
+        if (lines.every(line => line.startsWith('- '))) return `<ul>${lines.map(line => `<li>${esc(line.slice(2))}</li>`).join('')}</ul>`;
+        const heading = /^(#{1,6})\s+(.+)$/.exec(block);
+        if (heading) return heading[1].length <= 2 ? `<h3>${esc(heading[2])}</h3>` : `<h4>${esc(heading[2])}</h4>`;
+        return `<p>${esc(block).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')}</p>`;
+      }).join('');
+    }
+
+    async function list() {
+      const {runs} = await api('runs');
+      $('run-select').innerHTML = '<option value="">选择已保存流程…</option>' + runs.map(row =>
+        `<option value="${esc(row.run_id)}">${esc(row.idea.slice(0, 60))} · ${row.mode === 'mock' ? 'Mock' : '真实模型'}</option>`).join('');
+      $('run-select').value = runId;
+    }
+
+    function liveDiscussion(state) {
+      const items = state.meeting.agenda;
+      const current = items[state.agenda_index];
+      const specialists = {user_advocate: '用户体验专家', domain_expert: '领域专家', test_expert: '测试专家', security_reviewer: '安全专家'};
+      const roles = [...new Set(['主持人', '产品经理', '技术专家', ...(current?.specialists || []).map(role => specialists[role]),
+        ...state.meeting.transcript.map(turn => turn.role)])];
+      const list = items.map(item => `<article class="agenda-item"><b>${esc(item.agenda_id)} · ${esc(item.title)}</b>` +
+        `<small>${esc(item.question)} · ${item.rounds} 轮</small><small>${esc(item.termination_reason || item.stop_reason || '')}</small></article>`).join('');
+      const transcript = state.meeting.transcript.map(turn => `<div class="message"><div class="avatar">${esc(turn.role.slice(0, 1))}</div>` +
+        `<div class="message-body"><b>${esc(turn.role)}</b><small>${esc(turn.agenda_item)} · 第 ${turn.round} 轮 · ${esc(positions[turn.position] || '')}</small>` +
+        `<div class="bubble"><strong>${esc(turn.claim)}</strong><p>${esc(turn.rationale)}</p></div></div></div>`).join('');
+      return `<p>参会角色 ${esc(roles.join('、'))}</p>${current ? `<p>当前议题 <strong>${esc(current.title)}</strong></p>` : ''}` +
+        `<div class="agenda-grid">${list}</div><details open><summary>决策与待确认事项</summary>` +
+        pretty({consensus: state.meeting.consensus, open_issues: state.meeting.open_issues}) +
+        `</details><details ${current ? 'open' : ''}><summary>发言记录（${state.meeting.transcript.length}）</summary>${transcript}</details>`;
+    }
+
+    function reviewIssues(rows) {
+      return rows.map(row => `<article class="decision-opinion"><header><strong>${esc(row.issue_id)} · ${esc(row.target_section)}</strong>` +
+        `<span class="severity ${esc(row.severity)}">${esc(severity[row.severity] || row.severity)} · ${row.status === 'resolved' ? '已解决' : '待处理'}</span></header>` +
+        `<small>${esc((row.reviewers || [row.reviewer]).filter(Boolean).join('、'))} · ${esc(row.target_artifact || '')}</small>` +
+        `<p>${esc(row.description)}</p><p>${esc(row.suggested_fix)}</p>` +
+        `<details><summary>证据与关联决策</summary>${pretty(row.evidence)}${pretty(row.related_decisions)}</details></article>`).join('');
+    }
+
+    async function drawDetail() {
+      if (!data) return;
+      const state = data.state;
+      const key = `${runId}/${tab}/${state.revision}/${selected.get(tab) || 'latest'}`;
+      if (key === previewKey) return;
+      previewKey = key;
+      preview = null;
+      for (const item of root.querySelectorAll('[data-tab]')) {
+        item.classList.toggle('active', item.dataset.tab === tab);
+        item.setAttribute('aria-pressed', String(item.dataset.tab === tab));
+      }
+      const versions = core() ? state.artifacts.filter(item => item.kind === tab).reverse() :
+        tab === 'requirements' ? [...state.specs].reverse() : [];
+      const choice = versions.find(item => item.version === selected.get(tab)) || versions[0];
+      $('version-toolbar').hidden = !choice;
+      $('load-edit').hidden = true;
+      const target = $('a-detail');
+      if (choice) {
+        $('download-version').innerHTML = versions.map(item =>
+          `<option value="${item.version}">v${item.version} · ${esc(statuses[item.status] || item.status)}</option>`).join('');
+        $('download-version').value = choice.version;
+        const path = `${endpoint()}/artifacts/${tab}/${choice.version}`;
+        for (const format of ['md', 'json']) {
+          const link = $('a-' + format);
+          link.hidden = false;
+          link.href = '/api/requirements/' + (core() ? path + '?format=' + format : `${endpoint()}/spec.${format}?version=${choice.version}`);
+        }
+        if (core()) {
+          target.textContent = '正在读取工件…';
+          try {
+            const doc = await api(path);
+            if (previewKey !== key) return;
+            preview = doc;
+            const article = doc.structured_data;
+            const incoming = doc.artifact.input_artifacts.map(item => item.artifact_id).join('、');
+            target.innerHTML = `<div class="artifact-meta">${esc(doc.artifact.artifact_id)} · ${esc(statuses[doc.artifact.status])}` +
+              (incoming ? ` · 依据 ${esc(incoming)}` : '') + '</div>' +
+              (doc.artifact.validation_result.length ? `<div class="notice">${pretty(doc.artifact.validation_result)}</div>` : '') +
+              (tab === 'discussion' && data.stages.some(item => item.kind === 'discussion' && item.active) ? liveDiscussion(state) : '') +
+              (tab === 'review' ? reviewIssues(article.issues || []) : '') +
+              `<div class="artifact-markdown">${markdown(doc.content)}</div>` +
+              `<details><summary>查看结构化内容</summary><pre>${esc(JSON.stringify(article, null, 2))}</pre></details>`;
+            $('load-edit').hidden = !doc.editable || data.gate?.kind !== tab || !data.actions.includes('edit-artifact');
+          } catch (err) {
+            if (previewKey === key) {
+              target.textContent = err.message;
+              previewKey = undefined;
+            }
+          }
+          actionFields();
+          return;
+        }
+        target.innerHTML = pretty(choice);
+      } else if (tab === 'idea') {
+        target.innerHTML = `<p>${esc(state.raw_idea)}</p>${state.brief ? pretty(state.brief) : ''}`;
+      } else if (tab === 'discussion') {
+        target.innerHTML = liveDiscussion(state);
+      } else if (tab === 'proposal' || tab === 'review') {
+        const rows = tab === 'proposal' ? state.proposals : state.scorecards;
+        target.innerHTML = [...rows].reverse().map(row => `<details><summary>${esc(row.proposal_id || row.scorecard_id)}</summary>${pretty(row)}</details>`).join('') || '工件生成后可查看。';
+      } else if (tab === 'events') {
+        const totals = ['model_calls', 'prompt_tokens', 'completion_tokens'];
+        target.innerHTML = `<div class="metric-grid">${['请求次数', '输入 Token', '输出 Token'].map((label, index) =>
+          `<div><b>${Number(data.metrics[totals[index]]).toLocaleString()}</b><span>${esc(label)}</span></div>`).join('')}</div>` +
+          `<p class="muted">${state.mode === 'mock' ? 'Mock 用量为模拟计数' : 'Token 来自模型响应的用量回执'}</p>` +
+          `<details><summary>分阶段用量与耗时</summary>${pretty(data.metrics.stage_usage)}</details>` +
+          `<details><summary>人工决定</summary>${pretty(state.human_decisions)}</details><div id="event-list"></div>`;
+        try {
+          const {events} = await api(`${endpoint()}/events`);
+          if (previewKey === key) $('event-list').innerHTML = events.slice(-80).reverse().map(row =>
+            `<details><summary>${esc(row.at)} · ${esc(row.kind)}</summary><pre>${esc(JSON.stringify(row.data, null, 2))}</pre></details>`).join('');
+        } catch (err) { if (previewKey === key) error(err.message); }
+      } else {
+        target.textContent = !core() && tab === 'design' ? '此历史流程的设计信息记录在需求规格中。' : '工件生成后可查看。';
+      }
+      actionFields();
+    }
+
+    function jump(kind) {
+      manualTab = true;
+      tab = kind;
+      selected.delete(kind);
+      drawDetail();
+    }
+
+    function actionFields() {
+      if (!data) return;
+      const action = $('human-action').value;
+      const gate = data.gate;
+      const needsVersion = !core() && ['approve', 'reject-spec', 'reject-solution', 'revise-spec'].includes(action);
+      $('human-version').hidden = $('version-label').hidden = !needsVersion;
+      $('human-version').required = needsVersion;
+      if (needsVersion && !$('human-version').value) $('human-version').value = data.state.specs.at(-1)?.version || '';
+      const legacyIssue = action === 'decide-review';
+      const reopens = action === 'return-discussion';
+      const issue = $('human-issue');
+      const before = issue.value;
+      issue.hidden = $('issue-label').hidden = !(legacyIssue || reopens);
+      issue.required = legacyIssue;
+      $('issue-label').textContent = reopens ? '需要复议的决策' : '待裁决的评审问题';
+      const choices = legacyIssue ? data.change_requests.map(row => [row.issue_id, row.reason]) : reopens ?
+        [['', '新增议题'], ...data.state.meeting.consensus.filter(row => row.status === 'confirmed').map(row => [row.decision_id, row.decision])] : [];
+      issue.innerHTML = choices.map(([key, label]) => `<option value="${esc(key)}">${esc(key ? `${key} · ${label}` : label)}</option>`).join('');
+      if (choices.some(([key]) => key === before)) issue.value = before;
+      const needsRead = core() && gate && action && action !== 'cancel';
+      const read = preview?.artifact.artifact_id === gate?.artifact_id;
+      const editing = action === 'edit-artifact';
+      const draftReady = editing && draftGate === recordKey(gate);
+      $('open-gate').hidden = !needsRead || read;
+      $('artifact-editor').hidden = !editing;
+      if (editing && !draftReady && read && preview.editable) loadDraft();
+      $('action-submit').disabled = submitting || !action || (needsRead && !read && !(editing && draftGate === recordKey(gate)));
+      const hint = {decide: '写明本议题最终采用的做法和条件。', defer: '说明尚缺的信息和确认责任人。',
+        'return-discussion': '选择要复议的决策，并说明争议。', 'edit-artifact': '编辑 JSON 后填写修改说明。'}[action];
+      $('decision-action-hint').hidden = !hint;
+      $('decision-action-hint').textContent = hint || '';
+    }
+
+    function loadDraft() {
+      if (!preview?.editable || !data.actions.includes('edit-artifact')) return;
+      draftGate = recordKey(data.gate);
+      $('human-action').value = 'edit-artifact';
+      $('artifact-content').value = JSON.stringify(preview.editable, null, 2);
+      $('artifact-editor').hidden = false;
+    }
+
+    function update() {
+      const state = data.state;
+      const current = data.stages.find(item => item.active);
+      $('a-workspace').hidden = false;
+      $('a-title').textContent = state.specs.at(-1)?.overview.product_name || state.raw_idea.slice(0, 80);
+      $('a-id').textContent = state.run_id;
+      const caption = current ? `${names[current.kind]} · ${statuses[current.status]}` : state.stage;
+      $('a-status').textContent = `${state.mode === 'mock' ? 'Mock' : '真实模型'} · ${caption}`;
+      $('a-stages').innerHTML = data.stages.map(item => `<button type="button" data-tab="${item.kind}" class="workflow-stage ${item.status}${item.active ? ' current' : ''}"${item.active ? ' aria-current="step"' : ''}>` +
+        `<strong>${names[item.kind]}</strong><span>${statuses[item.status]}${item.version ? ` · v${item.version}` : ''}` +
+        `${item.rework && item.status !== 'stale' ? ' · 返工' : ''}` +
+        `${item.artifact_status === 'approved' && !item.rework && item.status !== 'completed' ? ' · 已确认' : ''}</span></button>`).join('');
+      $('a-summary').textContent = `${state.meeting.transcript.length} 条发言 · ${state.proposals.length} 版方案 · ${state.specs.length} 版需求 · ${state.designs.length} 版设计`;
+      $('next-step-help').textContent = data.busy ? '后台正在运行。可查看已保存的工件和会议发言。' :
+        data.gate && state.stage !== 'COMPLETED' ? '查看待处理工件后，在人工操作区提交决定。' :
+        state.stage === 'FAILED' ? '流程已保存。可以处理错误后重试当前节点。' : '可查看阶段工件和历史记录。';
+      $('a-focus').innerHTML = `<h3>${esc(caption)}</h3>` + (state.stage === 'WAITING_FOR_USER' ? pretty(state.brief?.questions) :
+        data.gate ? `<p>当前工件 ${esc(data.gate.artifact_id)} · v${data.gate.version}</p>` : '');
+      $('a-failure').hidden = !state.error;
+      $('a-failure').textContent = state.error || '';
+      $('resume').hidden = !data.can_resume;
+      const budget = data.can_resume && data.retry_budget;
+      $('retry-budget').hidden = !budget;
+      if (budget) {
+        const input = $('retry-max-stage-calls');
+        const configured = budget.configured_limit > budget.used;
+        input.min = String(budget.used + 1);
+        input.required = !configured;
+        input.placeholder = configured ? String(budget.configured_limit) : '';
+        $('retry-budget-help').textContent = `${names[budget.stage]}已用 ${budget.used}/${budget.limit} 次模型调用。` +
+          (configured ? `留空时按配置上限 ${budget.configured_limit} 次恢复。` : `请输入大于 ${budget.used} 的整数。`);
+      }
+      $('a-artifacts').href = '/api/requirements/' + `${endpoint()}/artifacts.zip`;
+      const prior = $('human-action').value;
+      $('human-action').innerHTML = data.actions.map(action => `<option value="${esc(action)}">${esc(labels[action] || action)}</option>`).join('');
+      if (data.actions.includes(prior)) $('human-action').value = prior;
+      $('action-form').hidden = !data.actions.length;
+      $('action-help').textContent = data.gate ? `${data.gate.artifact_id} · 已保存修订 ${data.gate.revision}` :
+        data.busy ? '当前节点在后台执行。' : '本节点没有待审工件。';
+      const handoff = data.handoff;
+      $('handoff-link').hidden = !handoff;
+      if (handoff) $('handoff-link').href = handoff.url;
+      $('handoff-help').textContent = handoff?.design_version ? `已加载设计 v${handoff.design_version} 与需求 v${handoff.version}，进入后可选择生成。` :
+        handoff?.kind === 'demo' ? '打开既有课程任务演示。' : handoff ? `使用已冻结需求 v${handoff.version}。` :
+          core() ? '设计规格获批后可以打开任务编排工作台。' : '审批冻结旧流程的规格后可以继续。';
+      const context = $('decision-context');
+      const body = window.RequirementDecisionPanel.render(state, data.change_requests, data.actions);
+      context.hidden = !body;
+      if (context.dataset.revision !== `${runId}/${state.revision}`) {
+        context.innerHTML = body;
+        context.dataset.revision = `${runId}/${state.revision}`;
+      }
+      if (!manualTab && current) tab = current.kind;
+      for (const item of root.querySelectorAll('[data-tab]')) {
+        item.classList.toggle('active', item.dataset.tab === tab);
+        item.setAttribute('aria-pressed', String(item.dataset.tab === tab));
+      }
+      drawDetail();
+      actionFields();
+    }
+
+    async function refresh() {
+      if (inFlight || !runId) return;
+      const requested = runId;
+      inFlight = true;
+      try {
+        const next = await api(endpoint());
+        if (requested !== runId) return;
+        data = next;
+        update();
+        $('connection').textContent = data.busy ? '运行中 · 每 3 秒刷新' : '已同步';
+      } catch (err) { error(err.message); }
+      finally { inFlight = false; }
+    }
+
+    function modeHelp() {
+      $('mode-help').textContent = $('a-mode').value === 'mock' ?
+        '可填入课程案例，或用“名称：…、目标：…、用户：…、范围：…、验收：…”分行输入。Mock 使用离线模拟。' :
+        '使用 .env 中配置的模型连接，运行会产生 API 用量。';
+    }
+
+    function selectRun(next) {
+      runId = next;
+      manualTab = false;
+      previewKey = draftGate = undefined;
+      preview = data = null;
+      selected.clear();
+      $('human-version').value = $('human-note').value = $('artifact-content').value = '';
+      $('retry-max-stage-calls').value = '';
+      $('a-workspace').hidden = true;
+      location.hash = runId;
+    }
+
+    $('a-mode').onchange = () => { requestId = undefined; modeHelp(); };
+    $('a-idea').oninput = () => { requestId = undefined; };
+    $('fill-example').onclick = () => { $('a-idea').value = JSON.parse($('mock-example').textContent); requestId = undefined; };
+    $('create-form').onsubmit = async event => {
+      event.preventDefault();
+      if (submitting) return;
+      submitting = $('start-button').disabled = true;
+      error();
+      try {
+        requestId ??= Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+        const result = await api('runs', {idea: $('a-idea').value.trim(), mode: $('a-mode').value, request_id: requestId});
+        requestId = undefined;
+        selectRun(result.run_id);
+        $('create-panel').hidden = true;
+        await list();
+        await refresh();
+      } catch (err) { error(err.message); }
+      finally { submitting = $('start-button').disabled = false; }
+    };
+    $('action-form').onsubmit = async event => {
+      event.preventDefault();
+      if (submitting || $('action-submit').disabled) return;
+      const action = $('human-action').value;
+      const body = {action, actor: $('human-actor').value, note: $('human-note').value};
+      if (core()) Object.assign(body, data.gate || {});
+      else if ($('human-version').value) body.version = Number($('human-version').value);
+      if (action === 'decide-review') body.issue_id = $('human-issue').value;
+      if (action === 'return-discussion') body.decision_id = $('human-issue').value || null;
+      submitting = $('action-submit').disabled = true;
+      error();
+      try {
+        if (action === 'edit-artifact') body.content = JSON.parse($('artifact-content').value);
+        const result = await api(`${endpoint()}/respond`, body);
+        data = result;
+        draftGate = undefined;
+        $('human-note').value = '';
+        manualTab = false;
+        update();
+        await list();
+      } catch (err) { error(err instanceof SyntaxError ? '请输入完整有效的 JSON。' : err.message); }
+      finally { submitting = false; actionFields(); }
+    };
+    const resume = $('resume');
+    resume.onclick = async () => {
+      if (resume.disabled || !data?.can_resume) return;
+      const input = $('retry-max-stage-calls');
+      const body = {};
+      if (data.retry_budget) {
+        if (!input.reportValidity()) return;
+        if (input.value) body.max_stage_calls = input.valueAsNumber;
+      }
+      resume.disabled = true;
+      try {
+        error();
+        await api(`${endpoint()}/resume`, body);
+        input.value = '';
+        await refresh();
+      } catch (err) { error(err.message); }
+      finally { resume.disabled = false; }
+    };
+    $('show-create').onclick = () => { $('create-panel').hidden = !$('create-panel').hidden; };
+    $('run-select').onchange = () => { selectRun($('run-select').value); refresh(); };
+    $('human-action').onchange = actionFields;
+    $('open-gate').onclick = () => jump(data.gate.kind);
+    $('load-edit').onclick = () => { loadDraft(); actionFields(); $('artifact-content').focus(); };
+    $('download-version').onchange = () => { selected.set(tab, Number($('download-version').value)); drawDetail(); };
+    for (const nav of [$('a-tabs'), $('a-stages')]) {
+      nav.addEventListener('click', event => { const item = event.target.closest('[data-tab]'); if (item) jump(item.dataset.tab); });
+    }
+    if (runId) $('create-panel').hidden = true;
+    modeHelp();
+    list().then(refresh).catch(err => error(err.message));
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+    return () => clearInterval(timer);
+  }
+};

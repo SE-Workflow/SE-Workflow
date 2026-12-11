@@ -12,7 +12,11 @@ from fastapi.testclient import TestClient
 
 from app.main import create_app
 from app.settings import Settings
+from app.database import snapshots
+from source_gateway.contract import RequirementsSpec
 from source_gateway.main import create_app as gateway
+from idea2req.approval import spec_digest
+from idea2req.schemas import HumanDecision, OpenIssue
 
 SOURCE = "/api/integrations/requirements"
 PLANS = "/api/task-plans"
@@ -27,12 +31,27 @@ class WorkflowTests(unittest.TestCase):
         cfg.model_url, cfg.model, cfg.model_key = "https://test.invalid/v1", "test", "test"
         self.folder = root / "exports/case"
         self.folder.mkdir(parents=True)
-        self.run = dict(run_id="case", stage="COMPLETED", mode="model", specs=[dict(version=1,status="frozen",approval_id="sign")])
-        self.spec = dict(version=1,status="frozen",approval_id="sign",run_mode="model",
-            open_issues=[dict(issue_id="OI-1",summary="来源待确认交付时间",decision_owner="项目负责人")],
-            overview=dict(product_name="隔离测试",core_value="验收"),requirements=[
-                dict(requirement_id=id, details=dict(name=id,description="校验输出",kind=kind),
-                     tests=[dict(test_id="AC-"+id,criterion="检查输出 "+id)]) for id,kind in [("FR1","FR"),("NR1","NFR")]])
+        sample = Path(__file__).resolve().parents[2] / "01idea2req_project/examples/demo/RequirementsSpec.json"
+        frozen = RequirementsSpec.model_validate_json(sample.read_text(encoding="utf-8"))
+        frozen.run_id, frozen.run_mode, frozen.approval_id = "case", "model", "HD-001"
+        frozen.status = "frozen"
+        frozen.status = "frozen"
+        frozen.human_decisions = []
+        frozen.requirements = [next(item for item in frozen.requirements if item.details.kind == kind)
+                               for kind in ("FR", "NFR")]
+        ids = {item.requirement_id for item in frozen.requirements}
+        frozen.traceability.rows = [row for row in frozen.traceability.rows if row.requirement_id in ids]
+        frozen.traceability.reverse = {key: [item for item in values if item in ids]
+                                       for key, values in frozen.traceability.reverse.items()}
+        frozen.open_issues.append(OpenIssue(issue_id="OI-999", agenda_id="AG-001", summary="来源待确认交付时间",
+            source_ids=[], decision_owner="项目负责人", status="deferred"))
+        frozen.validation_digest = spec_digest(frozen)
+        frozen.human_decisions = [HumanDecision(decision_id=frozen.approval_id, action="approve", actor="验收人",
+            note="已查阅", target=f"SRS-{frozen.version:03}", spec_digest=frozen.validation_digest)]
+        self.run = dict(run_id="case", stage="COMPLETED", mode="model", specs=[
+            dict(version=frozen.version, status="frozen", approval_id=frozen.approval_id,
+                 approval_digest=frozen.validation_digest)])
+        self.spec = frozen.model_dump(mode="json")
         self.export()
         self.a = self.enterContext(TestClient(gateway(self.folder.parent,"source-token")))
         self.offline = self.bad_model = False
@@ -51,7 +70,8 @@ class WorkflowTests(unittest.TestCase):
 
     def export(self):
         (self.folder/"Run.json").write_text(json.dumps(self.run))
-        (self.folder/"RequirementsSpec-v001.json").write_text(json.dumps(self.spec,ensure_ascii=False))
+        (self.folder/f"RequirementsSpec-v{self.spec['version']:03}.json").write_text(
+            json.dumps(self.spec, ensure_ascii=False), encoding="utf-8")
 
     def model(self,req):
         self.calls+=1
@@ -68,7 +88,7 @@ class WorkflowTests(unittest.TestCase):
                 completion_criteria=["记录完成"],acceptance_criteria=["结果可复查"],risks=[],status="todo") for t in data["assigned_tasks"]])
         elif "decomposition" in data:
             seeds = data["decomposition"]["tasks"]
-            self.assertEqual(data["source"]["approval_id"], "sign")
+            self.assertEqual(data["source"]["approval_id"], "HD-001")
             output=dict(summary="隔离测试计划",risks=[],assumptions=[],
                 modules=[dict(module_id="M",title="交付",objective="检查",responsibilities=["核验"],deliverables=["报告"])],
                 work_packages=[dict(work_package_id="W",module_id="M",title="执行",objective="验收",scope=["检查"],deliverables=["结果"])],
@@ -78,7 +98,7 @@ class WorkflowTests(unittest.TestCase):
                        for i,(seed,r) in enumerate(zip(seeds, data["source"]["requirements"], strict=True))])
         else:
             self.assertEqual(data["status"], "approved")
-            self.assertEqual(data["approval_id"], "sign")
+            self.assertEqual(data["approval_id"], "HD-001")
             self.assertEqual([r["kind"] for r in data["requirements"]], ["FR", "NFR"])
             self.assertIn("测试设计、自动化、质量收口", messages[0]["content"])
             output = dict(summary="隔离测试分解", domain="工作流", scale="小型", platforms=["Web"], tasks=[
@@ -104,12 +124,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(p["dependencies"]["critical_path"], ["T01", "T02"])
         self.assertEqual(p["dependencies"]["critical_hours"], 8)
         first, second = p["tasks"]
-        self.assertEqual(first["title"], "核验FR1")
+        self.assertEqual(first["title"], "核验FR-001")
         self.assertEqual(first["owner_role"], "质量保障")
         self.assertEqual(first["priority"], "P0")
         self.assertEqual(first["estimated_effort"], 4)
         self.assertEqual(first["acceptance_criteria"], ["通过源规格检查", "结果可复查"])
-        self.assertEqual(second["acceptance_ids"], ["AC-NR1"])
+        self.assertEqual(second["acceptance_ids"], ["AC-NFR-001-01"])
         self.assertEqual(self.plan()["plan_id"],p["plan_id"])
         self.assertEqual(self.calls, 3)
         self.offline=True
@@ -149,7 +169,7 @@ class WorkflowTests(unittest.TestCase):
         for c in copies:
             self.assertFalse(c["validation_result"]["passed"])
             self.assertEqual(c["dependencies"]["order"],[])
-            self.assertEqual(c["validation_result"]["uncovered_requirements"],["FR1"])
+            self.assertEqual(c["validation_result"]["uncovered_requirements"],["FR-001"])
             self.assertEqual(self.b.post(PLANS+"/"+c["plan_id"]+"/review",json=dict(revision=1,actor="测试",note="检查")).status_code,409)
         self.assertEqual(self.b.get(url).json(),p)
 
@@ -157,6 +177,22 @@ class WorkflowTests(unittest.TestCase):
         first=self.sync().json()
         self.assertEqual(self.sync().json()["change"],"unchanged")
         self.spec["overview"]["core_value"]="新内容"
+        self.export()
+        self.assertEqual(self.sync().status_code,409)
+        source_path = "/api/integration/projects/case/requirements"
+        auth = {"Authorization": "Bearer source-token"}
+        self.assertFalse(self.a.get(source_path + "/versions", headers=auth).json()[0]["eligible"])
+
+        revised = RequirementsSpec.model_validate(self.spec)
+        revised.version = revised.traceability.spec_version = 2
+        revised.approval_id = "HD-002"
+        revised.human_decisions = []
+        revised.validation_digest = spec_digest(revised)
+        revised.human_decisions.append(HumanDecision(decision_id="HD-002", action="approve", actor="验收人",
+            note="已审阅第 2 版", target="SRS-002", spec_digest=revised.validation_digest))
+        self.spec = revised.model_dump(mode="json")
+        self.run["specs"].append(dict(version=2, status="frozen", approval_id=revised.approval_id,
+                                      approval_digest=revised.validation_digest))
         self.export()
         second=self.sync().json()
         self.assertEqual(second["change"],"changed")
@@ -166,10 +202,32 @@ class WorkflowTests(unittest.TestCase):
         self.export()
         self.assertEqual(self.sync().status_code,409)
         self.run["mode"]="model"
-        self.spec["approval_id"]=None
+        self.spec["human_decisions"][0]["target"]="SRS-001"
         self.export()
         self.assertEqual(self.sync().status_code,409)
         self.assertEqual(self.calls,0)
+
+    def test_stale_snapshot_is_checked_before_planning(self):
+        synced = self.sync()
+        identifier = synced.json()["id"]
+        with self.b.app.state.store.engine.begin() as db:
+            db.execute(snapshots.update().where(snapshots.c.id == identifier).values(original="{}"))
+        result = self.b.post(PLANS + "/generate", json={"snapshot_id": identifier})
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.calls, 0)
+
+    def test_normalized_preview_without_freeze_evidence_cannot_generate(self):
+        identifier = self.sync().json()["id"]
+        store = self.b.app.state.store
+        source = store.snapshot(identifier)["spec"]
+        original = json.dumps(source, ensure_ascii=False)
+        digest = hashlib.sha256(original.encode("utf-8")).hexdigest()
+        with store.engine.begin() as db:
+            db.execute(snapshots.update().where(snapshots.c.id == identifier).values(original=original, hash=digest))
+        self.assertEqual(self.b.get(f"/api/snapshots/{identifier}").status_code, 200)
+        result = self.b.post(PLANS + "/generate", json={"snapshot_id": identifier})
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.calls, 0)
 
     def test_connection_and_failures(self):
         self.assertEqual(self.a.get("/api/integration/projects").status_code,401)

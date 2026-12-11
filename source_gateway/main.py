@@ -9,6 +9,8 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import Response
 
+from .contract import read_approved_spec, read_design_handoff
+
 
 def create_app(outputs: Path, token: str = "") -> FastAPI:
     root = outputs.resolve()
@@ -40,12 +42,43 @@ def create_app(outputs: Path, token: str = "") -> FastAPI:
             raise HTTPException(409, "运行编号与导出目录不一致。")
         return directory, record
 
-    def versions(record):
-        return sorted(({"version": str(item["version"]), "status": item["status"],
-                        "approval_id": item.get("approval_id"), "mode": record["mode"],
-                        "eligible": record["mode"] == "model" and item["status"] == "frozen"
-                                    and bool(item.get("approval_id"))}
-                       for item in record.get("specs", [])), key=lambda item: int(item["version"]), reverse=True)
+    def verified_export(directory, record, item):
+        if record["mode"] != "model" or item["status"] != "frozen":
+            raise HTTPException(409, "规格尚未正式审批冻结。")
+        filename = f"RequirementsSpec-v{item['version']:03}.json"
+        data, raw = read(directory, filename)
+        try:
+            spec = read_approved_spec(data, record["run_id"])
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if (spec.version != item["version"] or spec.approval_id != item.get("approval_id")
+                or spec.validation_digest != item.get("approval_digest")):
+            raise HTTPException(409, "导出清单与规格文件的版本或审批记录不一致，请重新导出。")
+        if spec.workflow_profile == "core":
+            try:
+                handoff_data, _ = read(directory, "handoff.json")
+                handoff = read_design_handoff(handoff_data, spec)
+                artifacts = {entry["artifact_id"]: entry for entry in record.get("artifacts", [])}
+                design = artifacts.get(handoff.design_artifact_id, {})
+                approval = design.get("approval_info") or {}
+                if (record["stage"] != "COMPLETED" or design.get("status") != "approved"
+                        or design.get("digest") != handoff.design_digest
+                        or approval.get("decision_id") != handoff.design_approval_id
+                        or artifacts.get(handoff.requirements_artifact_id, {}).get("status") != "approved"
+                        or not any(entry["kind"] == "handoff" and entry["status"] == "approved"
+                                   for entry in artifacts.values())):
+                    raise ValueError("交接所依据的需求或设计版本已失效。")
+                raw = (json.dumps(data | {"design_handoff": handoff.model_dump(mode="json")}, ensure_ascii=False) + "\n").encode("utf-8")
+            except (HTTPException, ValueError) as exc:
+                raise HTTPException(409, "请重新导出当前已批准的需求与设计版本。") from exc
+        return filename, raw
+
+    def eligible(directory, record, item):
+        try:
+            verified_export(directory, record, item)
+        except HTTPException:
+            return False
+        return True
 
     @app.get("/api/integration/projects")
     def projects():
@@ -69,27 +102,29 @@ def create_app(outputs: Path, token: str = "") -> FastAPI:
 
     @app.get(prefix + "/versions")
     def list_versions(project_id: str):
-        return versions(run(project_id)[1])
+        directory, record = run(project_id)
+        return [{"version": str(item["version"]), "status": item["status"], "mode": record["mode"],
+                 "approval_id": item.get("approval_id"), "eligible": eligible(directory, record, item)}
+                for item in sorted(record.get("specs", []), key=lambda item: item["version"], reverse=True)]
 
     @app.get(prefix + "/{version}")
     def specification(project_id: str, version: str):
         directory, record = run(project_id)
-        available = versions(record)
+        available = sorted(record.get("specs", []), key=lambda item: item["version"], reverse=True)
         if version == "latest-approved":
-            row = next((s for s in available if s["eligible"]), None)
-            if not row:
+            for row in available:
+                try:
+                    filename, raw = verified_export(directory, record, row)
+                    break
+                except HTTPException:
+                    continue
+            else:
                 raise HTTPException(409, "来源项目暂无已审批的真实需求规格。")
         else:
-            row = next((s for s in available if s["version"] == version), None)
+            row = next((s for s in available if str(s["version"]) == version), None)
             if not row:
                 raise HTTPException(404, "来源项目没有该需求版本。")
-        if not row["eligible"]:
-            raise HTTPException(409, "规格须来自真实运行，且已冻结并具有审批编号。")
-        filename = f"RequirementsSpec-v{int(row['version']):03}.json"
-        spec, raw = read(directory, filename)
-        if (spec.get("status") != "frozen" or spec.get("approval_id") != row["approval_id"]
-                or str(spec.get("version")) != row["version"] or spec.get("run_mode") != "model"):
-            raise HTTPException(409, "导出清单与规格文件的版本或审批记录不一致，请重新导出。")
+            filename, raw = verified_export(directory, record, row)
         # Transmit the original bytes, preserving the file's exact SHA-256.
         return Response(raw, media_type="application/json", headers={
             "X-Source-Project": project_id, "X-Source-File": filename,

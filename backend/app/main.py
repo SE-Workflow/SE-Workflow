@@ -7,9 +7,9 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from sqlalchemy.exc import IntegrityError
 
 from .database import Store
-from .integrations.source import RequirementSourceClient, safe_endpoint
+from .integrations.source import RequirementSourceClient, safe_endpoint, validated_snapshot
 from .models import (ConnectionInput, EditRequest, GenerateRequest, Model, PublishRequest,
-                     ReviewRequest, SourceRequest, Specification, Text)
+                     ReviewRequest, SourceRequest, Text)
 from .services.llm import Planner
 from .settings import Settings
 
@@ -96,7 +96,7 @@ def create_app(settings=None, source_transport=None, model_transport=None):
 
     @app.post(prefix + "/sync")
     def sync(body: SourceRequest):
-        spec, digest, raw = client(body.connection_id).fetch(body.project_id, body.version)
+        spec, digest, raw = client(body.connection_id).fetch(body.project_id, body.version, body.design_version)
         return store().sync(body.connection_id, spec, digest, raw)
 
     @app.get("/api/snapshots")
@@ -120,7 +120,12 @@ def create_app(settings=None, source_transport=None, model_transport=None):
         with store().engine.connect() as db:
             if saved := store().replay(db, body.request_id, body.snapshot_id):
                 return saved
-        spec = Specification.model_validate(snapshot["spec"])
+        spec = validated_snapshot(snapshot, store().credentials(snapshot["connection_id"]).field_map)
+        handoff = spec.context.get("design_handoff")
+        if handoff:
+            _, digest, _ = client(snapshot["connection_id"]).fetch(spec.project_id, spec.version, handoff["design_version"])
+            if digest != snapshot["hash"]:
+                raise HTTPException(409, "上游设计或需求已更新，请重新同步已审批版本。")
         content = planner.generate(spec)
         try:
             return store().create_plan(snapshot, content, body.reason, body.request_id)

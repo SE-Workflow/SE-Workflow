@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from time import monotonic
-from typing import Literal
+from typing import Literal, get_args
 
 from autogen_agentchat.agents import BaseChatAgent
 from autogen_agentchat.base import Response
@@ -17,7 +17,7 @@ from autogen_core import CancellationToken
 from .config import WorkflowSettings
 from .model import DiscussionLimit, ModelFailure, ModelGateway
 from .schemas import (
-    DISCUSSANTS, AgendaItem, ConsensusAssessment, Speech, Utterance,
+    DISCUSSANTS, AgendaItem, ChallengeStance, ConsensusAssessment, ProposalStance, Speech, Utterance,
 )
 
 ROLES = {
@@ -50,8 +50,8 @@ class AgendaBudget:
 def check_speech(body: Speech, phase: Phase, proposal_id: str | None, allowed_ref_ids: list[str],
                  respondable_ids: list[str], confirmable_ids: list[str]) -> None:
     allowed = {
-        "open": {"clarify"}, "propose": {"propose"}, "revise": {"propose"},
-        "challenge": {"support", "object", "question", "clarify"}, "synthesize": {"synthesize"},
+        "open": ("clarify",), "propose": get_args(ProposalStance), "revise": get_args(ProposalStance),
+        "challenge": get_args(ChallengeStance), "synthesize": ("synthesize",),
     }[phase]
     if body.stance not in allowed:
         raise ValueError(f"{phase} 阶段 stance 只能是 {', '.join(sorted(allowed))}")
@@ -73,6 +73,8 @@ def check_speech(body: Speech, phase: Phase, proposal_id: str | None, allowed_re
             raise ValueError(f"应在 refs 引用 {proposal_id} 并明确本轮 position")
         if body.position == "accept_with_change" and body.proposed_change is None:
             raise ValueError("accept_with_change 须给出 proposed_change")
+        if body.position == "needs_information" and body.stance != "question":
+            raise ValueError("needs_information 须使用 question 并说明缺少的必要信息")
         if ((body.stance == "object" and body.position == "accept")
                 or (body.position == "block" and body.stance != "object")):
             raise ValueError("object、block 和 position 需一致")
@@ -164,14 +166,15 @@ async def run_round(
     limits: WorkflowSettings,
 ) -> str | None:
     """恢复同一轮时，只调度尚未写入快照的发言。"""
-    open_turn: list[tuple[str, Phase]] = [("chair", "open")] if item.rounds == 1 else []
+    legacy = limits.mode == "legacy"
+    open_turn: list[tuple[str, Phase]] = [("chair", "open")] if legacy and item.rounds == 1 else []
     proposal_phase: Phase = "propose" if item.rounds == 1 else "revise"
     pending = set(payload["pending_objections"])
     objectors = {turn.speaker for turn in history if turn.utterance_id in pending}
     challengers = sorted(DISCUSSANTS[1:], key=lambda name: name not in objectors)
     schedule: list[tuple[str, Phase]] = [
         *open_turn, ("proposer", proposal_phase), *((name, "challenge") for name in challengers),
-        ("chair", "synthesize"),
+        *([("chair", "synthesize")] if legacy else []),
     ]
     existing = sum(turn.round == item.rounds for turn in history)
     allowed_count = limits.max_agenda_messages - item.message_count
@@ -247,9 +250,10 @@ def resolution_candidates(round_number: int, turns: list[Utterance]) -> set[str]
 
 def check_consensus(item: AgendaItem, turns: list[Utterance], assessment: ConsensusAssessment,
                     resolved: set[str], limits: WorkflowSettings, final_round: bool) -> ConsensusCheck:
+    lightweight = limits.mode == "lightweight"
     resolved = resolved | (resolution_candidates(item.rounds, turns) & set(assessment.validated_resolutions))
     pending = [turn for turn in turns if is_objection(turn) and turn.utterance_id not in resolved]
-    current = {turn.speaker: turn for turn in turns if turn.proposal_version == item.rounds
+    current = {turn.speaker: turn for turn in turns if turn.round == turn.proposal_version == item.rounds
                and turn.speaker in DISCUSSANTS and turn.position is not None}
     synthesized = any(turn.phase == "synthesize" and turn.speaker == "chair"
                       and turn.proposal_version == item.rounds for turn in turns)
@@ -265,18 +269,24 @@ def check_consensus(item: AgendaItem, turns: list[Utterance], assessment: Consen
         notes.append(f"未解决意见：{', '.join(t.utterance_id for t in pending)}")
     if assessment.unverified_positions:
         notes.append(f"依据不足的表态：{', '.join(assessment.unverified_positions)}")
-    if not synthesized or not assessment.basis:
+    unknown = any(turn.position == "needs_information" for turn in current.values())
+    if unknown or any(question.critical for question in assessment.open_questions):
+        notes.append("缺少形成决策的必要信息")
+    if (not lightweight and not synthesized) or not assessment.basis:
         notes.append("当前版本缺少可核对的决策内容与依据")
-    elif not assessment.decision and not notes:
+    elif not assessment.decision and not notes and not (lightweight and assessment.open_questions):
         notes.append("独立复核尚未确认候选决策")
-    if not notes:
+    if not notes and assessment.decision:
         return ConsensusCheck("consensus", assessment.decision, resolved, pending, notes)
+    if lightweight:
+        return ConsensusCheck(None, None, resolved, pending, notes)
 
     veto = (item.topic in limits.expert_veto_topics
             and any(turn.speaker == "domain_expert" and turn.position == "block" for turn in pending))
     eligible = (final_round and synthesized and bool(assessment.decision) and bool(assessment.basis)
                 and not missing and not veto and not assessment.remaining_constraints
-                and not assessment.unverified_positions)
+                and not assessment.unverified_positions and not unknown
+                and not any(question.critical for question in assessment.open_questions))
     if eligible and limits.decision_mode == "vote":
         yes = sum(limits.vote_weights[name] for name in DISCUSSANTS if current[name].position == "accept")
         if yes / sum(limits.vote_weights.values()) >= limits.vote_threshold:
@@ -289,12 +299,13 @@ def check_consensus(item: AgendaItem, turns: list[Utterance], assessment: Consen
 
 
 def ground_assessment(assessment: ConsensusAssessment, current_turns: list[Utterance],
-                      required_basis: list[str], candidates: set[str]) -> None:
+                      required_basis: list[str], candidates: set[str], *, lightweight: bool = False) -> None:
     """Record provenance from the transcript and retain unresolved findings."""
     current_ids = {turn.utterance_id for turn in current_turns}
     position_ids = {turn.utterance_id for turn in current_turns if turn.position is not None}
     extra_basis = [ref for ref in assessment.basis if ref in current_ids]
-    assessment.basis = list(dict.fromkeys([*required_basis, *extra_basis])) if len(required_basis) == 2 else []
+    has_basis = bool(required_basis) if lightweight else len(required_basis) == 2
+    assessment.basis = list(dict.fromkeys([*required_basis, *extra_basis])) if has_basis else []
     if set(assessment.unverified_positions) - position_ids:
         assessment.remaining_constraints.append("共识复核报告了无法定位的待核实表态")
     assessment.unverified_positions = list(dict.fromkeys(

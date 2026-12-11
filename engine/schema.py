@@ -817,6 +817,7 @@ def finalize_plan(
                 "requirement_ids": _as_str_list(
                     assignment.get("requirement_ids") or node.get("requirement_ids")
                 ),
+                "design_ids": _as_str_list(node.get("design_ids")),
                 "acceptance_ids": _as_str_list(
                     assignment.get("acceptance_ids") or node.get("acceptance_ids")
                 ),

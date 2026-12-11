@@ -2,17 +2,23 @@
 {% block title %}任务分解 · {{ spec.overview.product_name }}{% endblock %}
 {% block content %}
 <main class="studio-workspace">
-  <section class="heading"><div><p class="eyebrow">任务与编排</p><h1>{{ spec.overview.product_name }}</h1><p>使用已确认的第 {{ spec.version }} 版需求规格，无需重新选择或上传。</p></div></section>
+  <section class="heading"><div><h1>{{ spec.overview.product_name }}</h1>
+    <p>{% if handoff %}已加载设计 {{ handoff.design_artifact_id }} 与需求 {{ handoff.requirements_artifact_id }}{% else %}已加载确认的需求规格 v{{ spec.version }}{% endif %}</p>
+  </div><a class="button" href="{{ url_for('planner_page', manual=1) }}">手动输入任务需求</a></section>
   <div class="stage-tabs"><span class="stage-tab active">任务分解</span><span class="stage-tab">工作流程图 · 等待生成</span><span class="stage-tab">编排文档 · 等待生成</span></div>
   <section class="panel"><div class="box-body">
-    <h2 id="generation-title">正在生成任务计划</h2>
-    <p id="generation-status" role="status">正在提交已确认的规格。系统将拆分任务、生成文档，再计算编排；过程可能需要几分钟，请勿重复提交。</p>
-    <p class="muted">此步骤会调用真实模型。结果尚未生成时，不会显示任务数量或编排结果。</p>
+    <h2 id="generation-title">生成任务计划</h2>
+    <p id="generation-status" role="status">{% if handoff and handoff.run_mode == 'mock' %}Mock 将根据这份设计生成离线任务预览和 HEFT 排期。{% else %}提交时调用模型生成任务计划，再计算 HEFT 排期。{% endif %}</p>
+    {% if handoff %}
+    <details><summary>设计模块与需求编号</summary><ul>
+      {% for module in handoff.design_modules %}<li>{{ module.design_id }} · {{ module.name }} · {{ module.requirement_ids|join('、') }}</li>{% endfor %}
+    </ul></details>
+    {% endif %}
     <form id="generation-form" action="{{ url_for('decomposition.generate') }}" method="post">
       <input type="hidden" name="source" value="{{ run_id }}:{{ spec.version }}">
+      {% if handoff %}<input type="hidden" name="design_version" value="{{ handoff.design_version }}">{% endif %}
       <input type="hidden" name="request_id" value="{{ request_id }}">
-      <button class="button primary" id="generation-retry" hidden>重新尝试生成</button>
-      <noscript><button class="button primary">开始任务分解</button></noscript>
+      <button class="button primary" id="generation-retry">开始任务分解</button>
     </form>
     <a class="button" href="/requirements#{{ run_id }}">查看来源规格</a>
   </div></section>

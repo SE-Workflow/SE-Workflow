@@ -92,7 +92,6 @@ from integrations.se_workflow_studio import (
 )
 
 app.register_blueprint(requirements_blueprint)
-install_task_decomposition(app)
 
 
 # ----------------------------------------------------------------------
@@ -123,6 +122,9 @@ def _remember(plan: dict, plan_id: str | None = None) -> str:
     plan_id = plan_id or store.new_id()
     store.save(plan_id, plan)
     return plan_id
+
+
+install_task_decomposition(app, save_plan=_remember, get_plan=lambda plan_id: store.get(plan_id))
 
 
 @app.get("/tools/taskplan/<task_plan_id>/import")
@@ -226,7 +228,10 @@ def index():
 @app.get("/tools/planner")
 def planner_page():
     if request.args.get('run') and request.args.get('version'):
-        return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version']))
+        return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version'],
+                                design=request.args.get('design')))
+    if request.args.get('manual') == '1':
+        return render_template('tasks_empty.html', settings=load_settings().public(), manual=True)
     if request.args.get('task_plan'):
         return redirect(url_for('taskplan_import', task_plan_id=request.args['task_plan']))
     projects = store.recent()
