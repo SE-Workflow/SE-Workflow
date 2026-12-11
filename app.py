@@ -55,6 +55,7 @@ from engine import (
     validate_saved_plan,
 )
 from engine.llm_client import LLMClient, LLMError
+from engine.schema import COURSE_DEMO_LABEL
 from engine.taskplan_bridge import plan_from_taskplan
 from engine.agent_document import generate_agent_document
 from engine.execution_runtime import EXECUTION_MANAGER, ExecutionError, configure_execution_manager
@@ -175,7 +176,7 @@ def taskplan_import(task_plan_id: str):
         plan = plan_from_taskplan(task_plan)
         if is_demo:
             plan["meta"]["mock_demo"] = True
-            plan["meta"]["engine_label"] = "预置课程计划 · 编排演示"
+            plan["meta"]["engine_label"] = COURSE_DEMO_LABEL
     except (ValueError, KeyError) as exc:
         LOGGER.exception("TaskPlan 转 Studio plan 失败")
         return (
@@ -433,7 +434,8 @@ def api_get_plan(plan_id: str):
 
 @app.route("/api/plan/<plan_id>", methods=["PUT", "POST"])
 def api_save_plan(plan_id: str):
-    if store.get(plan_id) is None:
+    original = store.get(plan_id)
+    if original is None:
         return jsonify({"error": "方案不存在或已过期，无法保存"}), 404
     payload = request.get_json(silent=True)
     if not payload:
@@ -445,6 +447,9 @@ def api_save_plan(plan_id: str):
             jsonify({"error": exc.message, "errors": exc.errors, "hint": "请检查节点与连线是否完整。"}),
             400,
         )
+    if original.get("meta", {}).get("mock_demo"):
+        plan["meta"]["mock_demo"] = True
+        plan["meta"]["engine_label"] = COURSE_DEMO_LABEL
     store.save(plan_id, plan)
     # 任务图变了，旧的执行会话失效。
     EXECUTION_MANAGER.clear(plan_id)
