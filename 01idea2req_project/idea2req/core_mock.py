@@ -91,22 +91,33 @@ def proposal(data):
         "risks": [{"description": "输入不满足业务前置条件", "mitigation": "提供可观察的失败结果及恢复途径"}],
         "advantages": ["可逐项检查首版范围"], "disadvantages": ["需要补齐验收环境"], "acceptance": criteria,
     }
-    source_links = []
-    for key, fact in data["facts"].items():
+    for fact in data["facts"].values():
         value = fact["value"]
         field = FACT_SECTIONS[fact["field"]]
         work[field] = list(dict.fromkeys([*work[field], value]))
-        source_links.append({"source_id": key, "section_id": f"A.{field}", "implementation": value})
-    decision_links = []
-    for entry in data["decisions"]:
-        value = entry["decision"]
-        work["core_functions"] = list(dict.fromkeys([*work["core_functions"], value]))
-        decision_links.append({"decision_id": entry["decision_id"], "section_id": "A.core_functions", "implementation": value})
-    return {"options": [work], "recommended_option_id": "A", "recommendation_reason": "采用能覆盖首版目标的单份方案。",
-            "source_links": source_links, "decision_links": decision_links,
+    decisions = [row["decision"] for row in data["decisions"]]
+    work["core_functions"] = list(dict.fromkeys([*work["core_functions"], *decisions]))
+    if data["prior"]:
+        work["option_id"] = data["prior"]["options"][0]["option_id"]
+    return {"option": work, "recommendation_reason": "采用能覆盖首版目标的单份方案。"}
+
+
+def proposal_links(data):
+    option_id = data["option_id"]
+    evidence = {(item["section_id"], item["quote"]): key for key, item in data["section_evidence"].items()}
+    decision_evidence = {}
+    for row in data["decisions"]:
+        if key := evidence.get((f"{option_id}.core_functions", row["decision"])):
+            decision_evidence[row["decision_id"]] = [key]
+    source_evidence = {}
+    for source_id, fact in data["facts"].items():
+        section = FACT_SECTIONS[fact["field"]]
+        if key := evidence.get((f"{option_id}.{section}", fact["value"])):
+            source_evidence[source_id] = [key]
+    return {"decision_evidence": decision_evidence, "source_evidence": source_evidence,
             "review_responses": [{"review_id": row["review_id"], "section_ids": row["section_ids"],
                                   "change": "已纳入此次修订。"} for row in data["remediation"]],
-            "issue_plans": [{"issue_id": row["issue_id"], "section_id": "A.dependencies",
+            "issue_plans": [{"issue_id": row["issue_id"], "section_id": f"{option_id}.dependencies",
                              "treatment": row["summary"], "impact": "待负责方确认", "risk": "信息不足",
                              "decision_owner": row["decision_owner"], "status": row["status"]} for row in data["open_issues"]]}
 
@@ -119,7 +130,7 @@ def review(data):
                 if text == "在设置中提供清空端内记录的操作。":
                     issues.append({"severity": "blocker", "description": "清除记录后，已有考试通知仍可能被触发。",
                                    "suggested_fix": "清空确认后同时取消相关计划通知。", "evidence_ids": [evidence_id]})
-    return {"issues": issues, "issue_checks": dict.fromkeys(data["recheck"], "resolved")}
+    return {"issues": issues, "issue_checks": dict.fromkeys(data["resolvable_issue_ids"], "resolved")}
 
 
 def patch(data):
@@ -229,7 +240,7 @@ def design_section(data):
 
 def reply(task):
     handlers = {"core_idea": extract, "core_agenda": agenda, "core_discussion": discussion, "core_proposal": proposal,
-                "core_proposal_patch": patch, "core_proposal_evidence": lambda _: {},
+                "core_proposal_links": proposal_links, "core_proposal_patch": patch, "core_proposal_evidence": lambda _: {},
                 "core_review": review, "core_srs_body": requirements_body,
                 "core_srs_items": requirements_items, "core_srs_plan": requirements_plan,
                 "core_srs_item": requirement_item, "core_srs_check": lambda _: {"errors": []},

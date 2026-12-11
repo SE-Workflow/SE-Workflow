@@ -43,6 +43,13 @@ def recommended_sections(proposal: SolutionProposal) -> set[str]:
     return {section for section in proposal.sections() if section.startswith(prefix)}
 
 
+def allowed_review_ids(history: list[Scorecard]) -> set[str]:
+    ids = {review.review_id for card in history for review in card.reviews}
+    ids.update(issue.issue_id for card in history for review in card.reviews
+               if isinstance(review, IssueReviewResult) for issue in review.issues)
+    return ids
+
+
 def check_solution(proposal: SolutionProposal, meeting: MeetingRecord,
                    history: list[Scorecard], *, source_facts: dict | None = None,
                    required_fields: frozenset[IdeaField] = frozenset(FACT_MAPPING_FIELDS)) -> list[str]:
@@ -101,9 +108,7 @@ def check_solution(proposal: SolutionProposal, meeting: MeetingRecord,
         elif plan.status != issues[issue_id].status:
             errors.append(f"未决事项 {issue_id} 的状态与会议记录不一致")
 
-    review_ids = {review.review_id for scorecard in history for review in scorecard.reviews}
-    review_ids.update(issue.issue_id for card in history for review in card.reviews
-                      if isinstance(review, IssueReviewResult) for issue in review.issues)
+    review_ids = allowed_review_ids(history)
     required = {item.review_id for scorecard in history for item in scorecard.remediation}
     responses = {item.review_id: item for item in proposal.review_responses}
     if len(responses) != len(proposal.review_responses):

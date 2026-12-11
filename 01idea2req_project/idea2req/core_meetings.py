@@ -199,13 +199,27 @@ async def reviews(flow) -> None:
     decision_ids = {row.decision_id for row in state.meeting.active_decisions}
     source_facts = facts(state)
     source_ids = set(source_facts)
-    scoped = bool(previous and proposal.revised_sections and flow.settings.review.partial_recheck)
+    active_sources = decision_ids | source_ids
+    changed_sections = set()
+    if previous is not None:
+        before_sections = proposal_sections(previous)
+        current_sections = proposal_sections(proposal)
+        changed_sections = {key for key in before_sections.keys() | current_sections.keys()
+                            if before_sections.get(key) != current_sections.get(key)}
+    revised_sections = set(proposal.revised_sections)
+    scoped = bool(previous and revised_sections and flow.settings.review.partial_recheck)
 
     async def review(role):
         before = next((row for row in prior.reviews if isinstance(row, IssueReviewResult) and row.reviewer == role),
                       None) if prior else None
         recheck = {issue.issue_id: issue for issue in before.issues if issue.status == "open"} if before else {}
-        scope = (set(proposal.revised_sections) | {issue.target_section for issue in recheck.values()}) & all_sections
+        resolvable_issue_ids = set()
+        for key, issue in recheck.items():
+            related = {issue.target_section, *issue.affected_sections}
+            request_sources = set(issue.change_request.source_ids) if issue.change_request else set()
+            if related & changed_sections or request_sources - active_sources:
+                resolvable_issue_ids.add(key)
+        scope = (revised_sections | changed_sections | {issue.target_section for issue in recheck.values()}) & all_sections
         if not (scoped and before and scope):
             scope = all_sections
         payload = {**material, "sections": {key: value for key, value in material["sections"].items() if key in scope}}
@@ -221,16 +235,12 @@ async def reviews(flow) -> None:
             nonlocal result
             if any(issue.severity not in {"blocker", "major", "minor", "suggestion"} for issue in response.issues):
                 raise ValueError("severity 须为 blocker、major、minor 或 suggestion")
+            # Keep the same normalized statuses if evidence repair resumes from a checkpoint.
+            response.issue_checks = {
+                key: "resolved" if key in resolvable_issue_ids and response.issue_checks.get(key) == "resolved" else "open"
+                for key in recheck
+            }
             check_issue_review_context(response, all_sections, decision_ids, source_ids, recheck)
-            before_sections = proposal_sections(previous) if previous else {}
-            current_sections = proposal_sections(proposal)
-            for key, issue in recheck.items():
-                related = {issue.target_section, *issue.affected_sections}
-                request_sources = set(issue.change_request.source_ids) if issue.change_request else set()
-                changed = any(before_sections.get(section) != current_sections.get(section) for section in related)
-                upstream_changed = bool(request_sources - (decision_ids | source_facts.keys()))
-                if response.issue_checks[key] == "resolved" and not (changed or upstream_changed):
-                    raise ValueError(f"{key} 涉及的章节或争议决策尚无变更")
             try:
                 issues = [bind_issue_evidence(issue, catalog, scope) for issue in response.issues]
             except ValueError:
@@ -243,7 +253,8 @@ async def reviews(flow) -> None:
             submission = await flow._ask(ISSUE_REVIEWERS[role], "core_review", {
                 "proposal": payload, "reviewer": role, "facts": source_facts, "decisions": decisions(state),
                 "recheck": {key: item.model_dump(mode="json") for key, item in recheck.items()},
-                "scope": sorted(scope), "changed_sections": proposal.revised_sections,
+                "scope": sorted(scope), "changed_sections": sorted(changed_sections),
+                "resolvable_issue_ids": sorted(resolvable_issue_ids),
             }, IssueReviewSubmission, check=check)
             if result is None:
                 work = IssueReviewWork(proposal_version=proposal.version, submission=submission)

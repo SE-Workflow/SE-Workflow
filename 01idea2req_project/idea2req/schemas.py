@@ -445,25 +445,22 @@ class SolutionDraft(SolutionOutline):
 
 CoreProposalSectionId = Annotated[Text, Field(
     pattern=rf"^{_OPTION_ID_PATTERN}\.(?:{'|'.join(SOLUTION_SECTIONS)})$",
-    description="使用 options[0].option_id 加点号和实际方案字段名，例如 OPT-A.core_functions。",
+    description="使用证据目录中的实际章节编号，例如 OPT-A.core_functions。",
 )]
-
-
-class CoreDecisionLink(DecisionLink):
-    section_id: CoreProposalSectionId
-
-
-class CoreSourceLink(SourceLink):
-    section_id: CoreProposalSectionId
 
 
 class CoreIssuePlan(IssuePlan):
     section_id: CoreProposalSectionId
 
 
-class CoreProposalDraft(SolutionDraft):
-    decision_links: list[CoreDecisionLink]
-    source_links: list[CoreSourceLink] = Field(default_factory=list)
+class CoreProposalDraft(Model):
+    option: SolutionOption
+    comparison: list[Text] = Field(default_factory=list)
+    recommendation_reason: Text
+    required_specialists: dict[Specialist, Text] = Field(default_factory=dict)
+
+
+class CoreProposalLinks(SolutionLinkSelections):
     issue_plans: list[CoreIssuePlan]
 
 
@@ -1177,6 +1174,7 @@ class FlowState(Model):
     resolved_objections: list[Text] = Field(default_factory=list)
     proposals: list[SolutionProposal] = Field(default_factory=list)
     solution_work: SolutionWork | None = None
+    core_proposal_draft: CoreProposalDraft | None = None
     pending_reviews: list[ReviewResult | IssueReviewResult] = Field(default_factory=list)
     issue_review_work: dict[Reviewer, IssueReviewWork] = Field(default_factory=dict)
     scorecards: list[Scorecard] = Field(default_factory=list)

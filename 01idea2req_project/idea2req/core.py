@@ -7,7 +7,8 @@ from .approval import spec_digest, spec_integrity_errors
 from .artifacts import latest, publish, require_current
 from .design import build_design, design_errors, draft_design
 from .evaluation import (
-    FACT_MAPPING_FIELDS, check_run_solution, index_section_evidence, issue_groups, passed_current_review,
+    DOCUMENT_REVIEW_SECTIONS, FACT_MAPPING_FIELDS, allowed_review_ids, check_run_solution,
+    index_section_evidence, issue_groups, passed_current_review,
 )
 from .idea import build_brief, complete
 from .model import ModelInvalidOutput, ModelOutputLimit
@@ -16,11 +17,11 @@ from .planning import (
     mapping_rows_from_evidence, proposal_sections,
 )
 from .schemas import (
-    SOLUTION_SECTIONS, CoreNonfunctionalRequirement, CoreNonfunctionalRequirementContent, CoreProposalDraft,
+    CoreNonfunctionalRequirement, CoreNonfunctionalRequirementContent, CoreProposalDraft, CoreProposalLinks,
     CoreRequirementPlanBatch, CoreRequirementsDraft, FunctionalRequirement, FunctionalRequirementBatch,
     FunctionalRequirementContent, GateAssessment, IdeaDraft, IssueReviewResult, NonfunctionalRequirementBatch,
-    RequirementPlan, RequirementsBody, RequirementsWork, SolutionDraft, SolutionEvidenceLinks, SolutionPatch,
-    SolutionProposal, Stage,
+    RequirementPlan, RequirementsBody, RequirementsWork, SolutionDraft, SolutionEvidenceLinks, SolutionOutline,
+    SolutionPatch, SolutionProposal, Stage,
 )
 from .specification import RequirementLink, index_requirement_links, resolve_requirement_links
 from .traceability import build_spec, trace_sections
@@ -65,21 +66,66 @@ def save_proposal(state, candidate: SolutionProposal) -> None:
 async def proposal(flow) -> None:
     state = flow.state
     require_current(state, "discussion")
+    version = len(state.proposals) + 1
     prior = state.proposals[-1] if state.proposals else None
+    history = [card for card in state.scorecards if card.proposal_version < version]
     pending = [item.model_dump(mode="json") for item in state.meeting.open_issues]
-    remediation = {item.review_id: item.model_dump(mode="json") for card in state.scorecards for item in card.remediation}
+    remediation = {item.review_id: item.model_dump(mode="json") for card in history for item in card.remediation}
+    review_ids = allowed_review_ids(history)
     facts = core_meetings.facts(state)
+    decisions = core_meetings.decisions(state)
+    decision_ids = {row["decision_id"] for row in decisions}
     required_fields = FACT_MAPPING_FIELDS.union(flow.settings.workflow.required_core_fields)
-    draft = await flow._ask("solution_architect", "core_proposal", {
-        "facts": facts, "decisions": core_meetings.decisions(state), "open_issues": pending,
+    context = {
+        "facts": facts, "decisions": decisions, "open_issues": pending,
         "required_source_ids": [key for key, fact in facts.items() if fact["field"] in required_fields],
-        "section_fields": SOLUTION_SECTIONS,
-        "assumptions": state.brief.assumptions, "idea_ruling": state.idea_ruling.note if state.idea_ruling else None,
         "feedback": state.proposal_feedback, "remediation": list(remediation.values()),
-        "prior": prior.model_dump(mode="json", include={"options", "review_responses"}) if prior else None,
-    }, CoreProposalDraft, check=lambda reply: proposal_candidate(state, reply))
-    save_proposal(state, proposal_candidate(state, draft))
-    flow._move(Stage.SOLUTION_VALIDATION, version=state.proposals[-1].version)
+    }
+    draft = state.core_proposal_draft
+    if draft is None:
+        draft = await flow._ask("solution_architect", "core_proposal", context | {
+            "assumptions": state.brief.assumptions,
+            "idea_ruling": state.idea_ruling.note if state.idea_ruling else None,
+            "prior": prior.model_dump(mode="json", include={"options"}) if prior else None,
+        }, CoreProposalDraft, ignore_extra_fields=True)
+        state.core_proposal_draft = draft
+        flow._save("proposal_draft_saved", {"version": version})
+
+    body = draft.model_dump(exclude={"option"}) | {
+        "options": [draft.option], "recommended_option_id": draft.option.option_id,
+    }
+    outline = SolutionOutline(decision_links=[], **body)
+    _, evidence = index_section_evidence(outline.sections(mode="json"))
+    candidate = None
+
+    def check_links(reply: CoreProposalLinks) -> None:
+        nonlocal candidate
+        linked = SolutionDraft(
+            **body,
+            decision_links=mapping_rows_from_evidence(reply.decision_evidence or {}, evidence, "decision_id", decision_ids),
+            source_links=mapping_rows_from_evidence(reply.source_evidence or {}, evidence, "source_id", set(facts)),
+            issue_plans=reply.issue_plans,
+            review_responses=[row for row in reply.review_responses if row.review_id in review_ids],
+        )
+        candidate = proposal_candidate(state, linked)
+
+    try:
+        await flow._ask("solution_architect", "core_proposal_links", context | {
+            "option_id": draft.option.option_id,
+            "section_evidence": {key: item.model_dump(mode="json") for key, item in evidence.items()},
+            "document_sections": {key: getattr(outline, key) for key in DOCUMENT_REVIEW_SECTIONS},
+            "review_ids": sorted(review_ids),
+            "prior_responses": [row.model_dump(mode="json") for row in prior.review_responses] if prior else [],
+        }, CoreProposalLinks, check=check_links)
+    except ModelInvalidOutput:
+        # A draft that lacks supporting text can be regenerated on the next retry.
+        state.core_proposal_draft = None
+        raise
+
+    assert candidate is not None
+    save_proposal(state, candidate)
+    state.core_proposal_draft = None
+    flow._move(Stage.SOLUTION_VALIDATION, version=version)
 
 
 async def _repair_proposal_evidence(flow, previous: SolutionProposal, pending: SolutionPatchEvidenceError,

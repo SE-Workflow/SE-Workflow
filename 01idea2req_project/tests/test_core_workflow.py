@@ -1,6 +1,5 @@
 import asyncio
 import json
-import re
 from collections import Counter
 
 import pytest
@@ -219,7 +218,8 @@ def test_core_review_repairs_cross_section_evidence_on_resume(test_store, settin
             other = next(iter(sections[affected_section][0]))
             return {"issues": [{"severity": "suggestion", "description": "范围边界需要说明",
                                 "suggested_fix": "说明两处条目的适用范围",
-                                "evidence_ids": [primary, other], "affected_sections": [affected_section]}]}
+                                "evidence_ids": [primary, other], "affected_sections": [affected_section]}],
+                    "issue_checks": {"REV-999-technical-01": "resolved"}}
         if task["job"] == "issue_evidence":
             repair_requests.append(data)
             if len(repair_requests) == 1:
@@ -240,6 +240,7 @@ def test_core_review_repairs_cross_section_evidence_on_resume(test_store, settin
     assert failed.stage == Stage.FAILED and failed.failed_stage == Stage.INDEPENDENT_REVIEW
     assert failed.recoverable and [review.reviewer for review in failed.pending_reviews] == ["product"]
     assert set(failed.issue_review_work["technical"].pending_evidence) == {1}
+    assert not failed.issue_review_work["technical"].submission.issue_checks
     assert len(review_prompts) == 2
     assert all("第一项为主证据" in prompt and "在 affected_sections 填写" in prompt for prompt in review_prompts)
 
@@ -554,60 +555,192 @@ def test_automatic_rework_limit_keeps_blocker_open(test_store, settings):
     assert state.scorecards[-1].verdict == "rejected" and "approve-review" not in actions(state)
 
 
-def test_proposal_rejects_option_only_links_and_resumes(test_store, settings):
+def test_core_recheck_keeps_unverified_issues_open(test_store, settings):
+    settings.workflow.max_review_revisions = 1
+    acceptance, architecture = "A.acceptance", "A.architecture"
+    resolved_id, unchanged_id, omitted_id = (f"REV-001-technical-{number:02}" for number in range(1, 4))
     requests = []
-    link_fields = ("decision_links", "source_links", "issue_plans")
+
+    def edit(task, reply):
+        data = task["data"]
+        if task["job"] == "core_proposal_patch":
+            return {"additions": [{"section_id": acceptance, "text": "验收时核对查询结果所对应的借用记录。"}],
+                    "explanation": "补充借用记录查询的验收依据。"}
+        if task["job"] != "core_review" or data["reviewer"] != "technical":
+            return reply
+        if data["recheck"]:
+            requests.append(data)
+            return {"issues": [], "issue_checks": {
+                resolved_id: "resolved", unchanged_id: "resolved", "REV-999-technical-01": "resolved",
+            }}
+
+        sections = data["proposal"]["sections"]
+        acceptance_id = next(iter(sections[acceptance][0]))
+        architecture_id = next(iter(sections[architecture]))
+        return {"issues": [
+            {"severity": "major", "description": "查询验收缺少可核对的借用记录。",
+             "suggested_fix": "补充查询验收依据。", "evidence_ids": [acceptance_id],
+             "affected_sections": [architecture]},
+            {"severity": "minor", "description": "架构缺少数据存储失效的处理说明。",
+             "suggested_fix": "说明存储异常时的处理。", "evidence_ids": [architecture_id]},
+            {"severity": "major", "description": "验收缺少归还操作后的复核。",
+             "suggested_fix": "补充归还操作验收。", "evidence_ids": [acceptance_id]},
+        ]}
+
+    state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.PROPOSAL_APPROVAL)
+    decide(test_store, state, "approve-proposal")
+    revised = advance(test_store, state, EditedMock(edit))
+    assert revised.stage == Stage.PROPOSAL_APPROVAL
+    assert architecture in revised.proposals[-1].revised_sections
+    decide(test_store, revised, "approve-proposal")
+
+    reviewed = advance(test_store, revised, EditedMock(edit))
+    assert reviewed.stage == Stage.REVIEW_APPROVAL
+    request, = requests
+    assert architecture in request["scope"] and request["changed_sections"] == [acceptance]
+    assert set(request["resolvable_issue_ids"]) == {resolved_id, omitted_id}
+    scorecard = reviewed.scorecards[-1]
+    technical = next(review for review in scorecard.reviews if review.reviewer == "technical")
+    assert {issue.issue_id: issue.status for issue in technical.issues} == {
+        resolved_id: "resolved", unchanged_id: "open", omitted_id: "open",
+    }
+    assert not scorecard.passed and "approve-review" not in actions(reviewed)
+
+
+def test_proposal_binds_original_evidence_and_drops_unknown_reviews(test_store, settings):
+    link_requests = []
+    criteria_id = "IDEA-001/success_criteria/1"
+    architecture = "小组记录按组隔离。\n借还业务检查所属小组后写入记录。"
+    acceptance = "按姓名查询时只显示该成员当前未归还的物品。"
+    response = {"review_id": "CORRECTION-001", "section_ids": ["OPT-A.architecture"], "change": "修正引用。"}
+
+    def edit(task, reply):
+        if task["job"] == "core_proposal":
+            reply["option"].update(option_id="OPT-A", architecture=architecture)
+            reply["option"]["acceptance"].append(acceptance)
+            return reply | {"review_responses": [response]}
+        if task["job"] != "core_proposal_links":
+            return reply
+        link_requests.append(task)
+        if len(link_requests) == 1:
+            reply["source_evidence"][criteria_id] = ["改写后的验收说明"]
+            return reply
+        if len(link_requests) == 2:
+            raise TimeoutError
+        data = task["data"]
+        assert not data["review_ids"]
+        evidence = data["section_evidence"]
+        architecture_id, = (key for key, item in evidence.items() if item["section_id"] == "OPT-A.architecture")
+        acceptance_id, = (key for key, item in evidence.items() if item["quote"] == acceptance)
+        reply["decision_evidence"]["DEC-004"] = [architecture_id]
+        reply["source_evidence"][criteria_id] = [acceptance_id]
+        reply["review_responses"].append(response)
+        return reply
+
+    state = create_run(test_store, COMPLEX, "mock", settings)
+    approved = advance(test_store, state, EditedMock(edit))
+    assert approved.stage == Stage.PROPOSAL_APPROVAL
+    proposal, = approved.proposals
+    assert proposal.recommended_option_id == "OPT-A"
+    assert not proposal.review_responses and approved.core_proposal_draft is None
+    decision, = (row for row in proposal.decision_links if row.decision_id == "DEC-004")
+    assert (decision.section_id, decision.implementation) == ("OPT-A.architecture", architecture)
+    source, = (row for row in proposal.source_links if row.source_id == criteria_id)
+    assert (source.section_id, source.implementation) == ("OPT-A.acceptance", acceptance)
+    assert "须使用 section_evidence 中的证据编号" in link_requests[1]["correction"]
+    assert link_requests[2]["correction"] == link_requests[1]["correction"]
+    calls = [row["data"] for row in test_store.events(state.run_id, kind="model_call")]
+    assert [(call["job"], call["outcome"]) for call in calls if call["job"].startswith("core_proposal")] == [
+        ("core_proposal", "ok"),
+        ("core_proposal_links", "invalid"),
+        ("core_proposal_links", "api_error"),
+        ("core_proposal_links", "ok"),
+    ]
+
+
+def test_proposal_resumes_linking_after_exhausting_timeouts(test_store, settings):
+    def edit(task, reply):
+        if task["job"] == "core_proposal_links":
+            raise TimeoutError
+        return reply
+
+    state = create_run(test_store, COMPLEX, "mock", settings)
+    failed = advance(test_store, state, EditedMock(edit))
+    assert failed.stage == Stage.FAILED and failed.failed_stage == Stage.SOLUTION_GENERATION
+    assert failed.recoverable and not failed.proposals
+    assert failed.core_proposal_draft == test_store.load(state.run_id).core_proposal_draft
+    assert failed.core_proposal_draft is not None
+    assert "core_proposal_links" in failed.error
+
+    retry_failed(test_store, failed, model_timeout=180)
+    resumed = advance(test_store, failed)
+    assert resumed.stage == Stage.PROPOSAL_APPROVAL
+    assert resumed.configuration["model"]["timeout_seconds"] == 180
+    assert len(resumed.proposals) == 1 and resumed.core_proposal_draft is None
+    calls = [row["data"] for row in test_store.events(state.run_id, kind="model_call")]
+    assert [call["job"] for call in calls].count("core_proposal") == 1
+    assert [call["outcome"] for call in calls if call["job"] == "core_proposal_links"] == [
+        "api_error", "api_error", "api_error", "ok",
+    ]
+
+
+def test_proposal_linking_rejects_invalid_issue_section(test_store, settings):
+    settings.model.retries = 0
+    link_requests = []
 
     def edit(task, reply):
         if task["job"] == "core_idea":
             return reply | {"pending_items": [{"field": "success_criteria", "summary": "需要确认验收账号"}]}
-        if task["job"] != "core_proposal":
-            return reply
-        attempt = len(requests)
-        if attempt <= 2:
-            raise TimeoutError
-        reply["options"][0]["option_id"] = reply["recommended_option_id"] = "OPT-A"
-        for field in link_fields:
-            for link in reply[field]:
-                section = link["section_id"].split(".", 1)[1]
-                link["section_id"] = "OPT-A" if attempt == 3 else f"OPT-A.{section}"
-        if attempt == 4:
-            reply["decision_links"][0]["implementation"] = "这是一段未出现在方案章节中的改写"
+        if task["job"] == "core_proposal_links":
+            link_requests.append(task)
+            if len(link_requests) == 1:
+                reply["issue_plans"][0]["section_id"] = task["data"]["option_id"]
         return reply
 
-    class RecordingMock(EditedMock):
-        async def create(self, messages, **kwargs):
-            task = json.loads(messages[-1].content)
-            if task["job"] == "core_proposal":
-                schema = json.loads(messages[0].content.rsplit("\n", 1)[-1])
-                requests.append((task, schema))
-            return await super().create(messages, **kwargs)
-
     state = create_run(test_store, COMPLEX, "mock", settings)
-    failed = advance(test_store, state, RecordingMock(edit))
-    assert failed.stage == Stage.FAILED and failed.failed_stage == Stage.SOLUTION_GENERATION
-    assert failed.recoverable and not failed.proposals
-    assert all(f"{field}.0.section_id" in failed.error for field in link_fields)
-    data = requests[0][0]["data"]
-    assert {"IDEA-001/goals/1", "IDEA-001/constraints/1"} <= set(data["required_source_ids"])
-    assert "core_functions" in data["section_fields"]
-    for _, schema in requests:
-        for field in link_fields:
-            definition = schema["properties"][field]["items"]["$ref"].rsplit("/", 1)[-1]
-            pattern = schema["$defs"][definition]["properties"]["section_id"]["pattern"]
-            assert all(re.fullmatch(pattern, f"OPT-A.{section}") for section in data["section_fields"])
-            assert not re.fullmatch(pattern, "OPT-A")
+    failed = advance(test_store, state, EditedMock(edit))
+    assert failed.stage == Stage.FAILED and not failed.proposals
+    assert failed.core_proposal_draft is None
+    assert "issue_plans.0.section_id" in failed.error
+    assert {"IDEA-001/goals/1", "IDEA-001/constraints/1"} <= set(link_requests[0]["data"]["required_source_ids"])
 
-    retry_failed(test_store, failed, model_timeout=180)
-    resumed = advance(test_store, failed, RecordingMock(edit))
-    assert resumed.stage == Stage.PROPOSAL_APPROVAL
-    assert resumed.configuration["model"]["timeout_seconds"] == 180
-    assert len(resumed.proposals) == 1 and resumed.proposals[0].recommended_option_id == "OPT-A"
-    assert "方案原文依据" in requests[4][0]["correction"]
-    calls = [row["data"] for row in test_store.events(resumed.run_id, kind="model_call")]
-    assert [call["outcome"] for call in calls if call["job"] == "core_proposal"] == [
-        "api_error", "api_error", "invalid", "invalid", "ok",
-    ]
+    retry_failed(test_store, failed)
+    approved = advance(test_store, failed, EditedMock(edit))
+    assert approved.stage == Stage.PROPOSAL_APPROVAL
+    proposal, = approved.proposals
+    assert set(plan.section_id for plan in proposal.issue_plans) <= proposal.sections().keys()
+    calls = [row["data"] for row in test_store.events(state.run_id, kind="model_call")]
+    assert [call["job"] for call in calls].count("core_proposal") == 2
+
+
+def test_proposal_rebuild_requires_real_remediation_responses(test_store, settings):
+    settings.review.partial_revision = False
+    state = reach(test_store, create_run(test_store, COURSE, "mock", settings), Stage.PROPOSAL_APPROVAL)
+    decide(test_store, state, "approve-proposal")
+    reviewed = advance(test_store, state)
+    assert reviewed.stage == Stage.REVIEW_APPROVAL
+    decide(test_store, reviewed, "reject-review")
+    link_requests = []
+    recommendation = "保留本地存储，并验证清空数据时会取消计划通知。"
+
+    def edit(task, reply):
+        if task["job"] == "core_proposal":
+            return reply | {"recommendation_reason": recommendation}
+        if task["job"] != "core_proposal_links":
+            return reply
+        link_requests.append(task)
+        real, = reply["review_responses"]
+        assert real["review_id"] in task["data"]["review_ids"]
+        assert task["data"]["document_sections"]["recommendation_reason"] == recommendation
+        unknown = real | {"review_id": "CORRECTION-001"}
+        reply["review_responses"] = [unknown] if len(link_requests) == 1 else [real, unknown]
+        return reply
+
+    rebuilt = advance(test_store, reviewed, EditedMock(edit))
+    assert rebuilt.stage == Stage.PROPOSAL_APPROVAL and len(rebuilt.proposals) == 2
+    assert "遗漏历次必需整改" in link_requests[1]["correction"]
+    expected = {row.review_id for row in rebuilt.scorecards[-1].remediation}
+    assert {row.review_id for row in rebuilt.proposals[-1].review_responses} == expected
 
 
 def test_requirements_reference_resolved_reviews_without_archived_text(test_store, settings):
