@@ -16,6 +16,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from config import ROOT
+from .schema import is_course_demo
 
 LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +47,8 @@ class PlanStore:
         return self.directory / f"{plan_id}.json"
 
     def _remember(self, plan_id: str, plan: dict) -> None:
+        if is_course_demo(plan.get("meta")):
+            plan["meta"]["mock_demo"] = True
         self._memory[plan_id] = plan
         self._memory.move_to_end(plan_id)
         while len(self._memory) > self.memory_limit:
@@ -110,7 +113,7 @@ class PlanStore:
             requirement = plan.get('requirement') or {}
             title = requirement.get('raw', '') if isinstance(requirement, dict) else str(requirement)
             result.append({'id': plan_id, 'title': title[:80] or '未命名任务',
-                           'demo': bool(plan.get('meta', {}).get('mock_demo'))})
+                           'demo': is_course_demo(plan.get('meta'))})
         return result
 
     def _prune(self) -> None:

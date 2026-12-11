@@ -1521,12 +1521,17 @@
   function renderExecutionCard() {
     const card = $("execution-card");
     if (!card) return;
+    renderTaskContext("execution");
     if (!state.execution) {
       card.hidden = true;
       card.innerHTML = "";
       return;
     }
     const execution = state.execution;
+    const listPosition = card.querySelector(".exec-list")?.scrollTop || 0;
+    const openRows = new Map(Array.from(card.querySelectorAll("[data-execution-task-id]"),
+      (row) => [row.dataset.executionTaskId, row.open]));
+    const selectedId = state.activeView === "execution" ? state.selectedNodeId : null;
     const tasks = Object.values(execution.tasks || {});
     const completed = tasks.filter((task) => task.status === "completed").length;
     const failed = tasks.filter((task) => ["failed", "blocked"].includes(task.status)).length;
@@ -1543,10 +1548,12 @@
       };
     const rows = (state.computed?.nodes || [])
       .map((node) => {
-        const task = execution.tasks[node.id];
+        const task = execution.tasks?.[node.id];
         if (!task) return "";
         const meta = EXECUTION_META[task.status] || EXECUTION_META.pending;
-        return `<details class="exec-task">
+        const isTraced = node.id === selectedId;
+        const isOpen = openRows.get(node.id) ?? isTraced;
+        return `<details class="exec-task${isTraced ? " is-traced" : ""}" data-execution-task-id="${esc(node.id)}"${isOpen ? " open" : ""}>
           <summary><span class="exec-task-id">${esc(node.id)}</span><span class="exec-task-name">${esc(node.name)}</span><span class="exec-task-status" style="--c:${meta.border}">${meta.icon} ${meta.label}</span></summary>
           <div class="exec-task-body">
             ${task.result ? `<p>${esc(task.result.summary || "")}</p>${task.result.output ? `<p class="muted">${esc(task.result.output)}</p>` : ""}${(task.result.checks || []).map((check) => `<p class="exec-check ${check.passed ? "pass" : "fail"}">${check.passed ? "✓" : "×"} ${esc(check.item)}</p>`).join("")}${task.result.artifacts && task.result.artifacts.length ? `<p class="muted">产物：${task.result.artifacts.map(esc).join("、")}</p>` : ""}${task.result.error ? `<p class="exec-error">${esc(task.result.error)}</p>` : ""}` : '<p class="muted">暂无执行结果。</p>'}
@@ -1567,6 +1574,7 @@
       <p class="exec-current">${execution.current_task ? `当前：${esc(execution.current_task)}` : "当前无运行任务"}</p>
       <div class="exec-list">${rows}</div>
     `;
+    card.querySelector(".exec-list").scrollTop = listPosition;
     const humanButton = card.querySelector("[data-exec-human]");
     if (humanButton) humanButton.addEventListener("click", openHumanModal);
   }
@@ -1685,18 +1693,42 @@
 
   const VIEWS = ["decompose", "graph", "document", "schedule", "execution"];
 
-  function reloadScheduleFrame(force) {
+  function renderTaskContext(view) {
+    const context = $(`${view}-task-context`);
+    const node = state.computed?.nodeMap.get(state.selectedNodeId);
+    context.hidden = !node;
+    if (!node) return;
+    context.querySelector("[data-task-name]").textContent = `${node.id} · ${node.name}`;
+    const result = context.querySelector("[data-task-status]");
+    if (view === "schedule") {
+      result.textContent = state.dirty ? "排期以最近保存的计划为准。" : "";
+    } else {
+      const task = state.execution?.tasks?.[node.id];
+      result.textContent = task ? `执行状态：${(EXECUTION_META[task.status] || EXECUTION_META.pending).label}`
+        : "暂无此任务的执行记录。";
+    }
+    result.hidden = !result.textContent;
+  }
+
+  function reloadScheduleFrame() {
     const frame = $("schedule-frame");
-    if (!frame) return;
-    const base = frame.dataset.src || frame.getAttribute("src") || "";
-    if (!base) return;
-    frame.dataset.src = base;
-    if (force) {
-      const url = new URL(base, window.location.href);
-      url.searchParams.set("_ts", String(Date.now()));
-      frame.setAttribute("src", url.toString());
-    } else if (!frame.getAttribute("src")) {
-      frame.setAttribute("src", base);
+    if (!frame?.dataset.src) return;
+    const url = new URL(frame.dataset.src, window.location.href);
+    if (state.selectedNodeId) url.searchParams.set("task", state.selectedNodeId);
+    $("schedule-open").href = url.href;
+    url.searchParams.set("_ts", String(Date.now()));
+    frame.src = url.href;
+    renderTaskContext("schedule");
+  }
+
+  function focusExecutionTask() {
+    const row = $("execution-card").querySelector(".exec-task.is-traced");
+    if (row) {
+      row.open = true;
+      row.querySelector("summary").focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+    } else {
+      $("execution-task-context").focus({ preventScroll: true });
     }
   }
 
@@ -1733,8 +1765,37 @@
     }
     if (view === "schedule") {
       // 每次进入都按当前方案重新加载，避免保存/补算后还看旧 iframe。
-      reloadScheduleFrame(true);
+      reloadScheduleFrame();
     }
+    if (view === "execution") {
+      renderExecutionCard();
+      if (state.selectedNodeId) focusExecutionTask();
+    }
+  }
+
+  function jumpToTask(action) {
+    const sourceTaskId = action.dataset.traceTask;
+    const taskId = sourceTaskId || state.selectedNodeId;
+    const node = state.computed?.nodeMap.get(taskId);
+    if (!node || (sourceTaskId && node.is_new)) {
+      showToast("该任务已不在当前工作流程图中。", "error");
+      return;
+    }
+    const view = action.dataset.traceView;
+    selectNode(taskId);
+    switchView(view);
+    if (view === "schedule") $("schedule-task-context").focus({ preventScroll: true });
+    if (view !== "graph") return;
+    // 等图从隐藏中恢复并完成重绘，再移动画布。
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (state.activeView !== "graph" || state.selectedNodeId !== taskId) return;
+      if (state.visibleMap.get(taskId)) {
+        state.network?.focus(taskId, { animation: { duration: 240 } });
+      }
+      const trace = $("task-trace");
+      trace?.focus({ preventScroll: true });
+      trace?.scrollIntoView({ block: "nearest" });
+    }));
   }
 
   // ------------------------------------------------------------------
@@ -1973,6 +2034,31 @@
     bindInspectorDelegates(inspector);
   }
 
+  function renderTaskTrace(node) {
+    const meta = state.plan.meta || {};
+    const source = state.plan.task_decomposition || {};
+    const version = String(meta.source_requirement_version || source.source_requirement_version || "");
+    const projectId = String(meta.source_project_id || source.source_project_id || source.source?.project_id || "");
+    const versionLabel = node.is_new ? "手工新增 · 未关联规格"
+      : version ? `${meta.mock_demo ? "课程演示 · " : ""}规格 V${esc(version)}` : "未关联规格版本";
+    const download = !node.is_new && !meta.mock_demo && /^[0-9a-f]{32}$/.test(projectId) && /^[1-9]\d*$/.test(version)
+      ? `<a class="inline-link" href="/api/requirements/runs/${projectId}/spec.md?version=${version}">下载来源规格</a>` : "";
+    const formatIds = (items) => Array.isArray(items) && items.length
+      ? items.map((id) => `<code>${esc(id)}</code>`).join(" ") : "未记录";
+    return `<section class="task-trace" id="task-trace" aria-labelledby="task-trace-heading" tabindex="-1">
+      <h3 id="task-trace-heading">任务追溯</h3>
+      <dl>
+        <dt>来源规格</dt><dd>${versionLabel} ${download}</dd>
+        <dt>需求编号</dt><dd>${formatIds(node.requirement_ids)}</dd>
+        <dt>验收编号</dt><dd>${formatIds(node.acceptance_ids)}</dd>
+      </dl>
+      <div class="task-trace-actions">
+        <button class="btn-mini" type="button" data-trace-view="schedule">定位到甘特图</button>
+        <button class="btn-mini" type="button" data-trace-view="execution">查看执行结果</button>
+      </div>
+    </section>`;
+  }
+
   function renderNodeInspector(inspector, node) {
     const agentOptions = state.agentsCatalog
       .map(
@@ -2025,6 +2111,7 @@
           </div>
           <button type="button" class="icon-btn" data-action="cancel" aria-label="关闭编辑">×</button>
         </div>
+        ${renderTaskTrace(node)}
         <label class="field"><span>任务名称</span>
           <input data-field="name" maxlength="60" value="${esc(node.name)}" required>
         </label>
@@ -2402,8 +2489,15 @@
   }
 
   function nextNodeId() {
-    const numbers = state.computed.nodes
-      .map((node) => /^T(\d+)$/.exec(node.id))
+    // 已保存的图和原始 TaskPlan 仍按任务编号指向结果，避免把旧编号发给新任务。
+    const sourceTasks = state.plan.task_decomposition?.tasks;
+    const ids = [
+      ...state.computed.nodeMap.keys(),
+      ...state.initialPlan.nodes.map((node) => node.id),
+      ...(Array.isArray(sourceTasks) ? sourceTasks.map((task) => task.task_id) : []),
+    ];
+    const numbers = ids
+      .map((id) => /^T(\d+)$/.exec(id))
       .filter(Boolean)
       .map((match) => Number(match[1]));
     let number = (numbers.length ? Math.max(...numbers) : 0) + 1;
@@ -2528,7 +2622,7 @@
       state.execution = null;
       if (!state.documentDirty) state.documentLoaded = false;
       renderGraph({ preserveView: true });
-      reloadScheduleFrame(true);
+      if (state.activeView === "schedule") reloadScheduleFrame();
       updateExecutionToolbar();
       if (state.activeView === "document" && !state.documentDirty) {
         loadDocument(true);
@@ -2943,6 +3037,10 @@
     });
 
     $("btn-open-execution").addEventListener("click", () => switchView("execution"));
+    document.querySelector(".result-page").addEventListener("click", (event) => {
+      const action = event.target.closest("button[data-trace-view]");
+      if (action) jumpToTask(action);
+    });
     const docEditor = $("doc-editor");
     if (docEditor) {
       docEditor.addEventListener("input", () => {

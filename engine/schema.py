@@ -29,6 +29,7 @@ from config import (
 from .graph import analyze_graph, build_adjacency, remove_cycle_edges, topological_order, would_create_cycle
 
 PLAN_VERSION = "2.0.0"
+COURSE_DEMO_LABEL = "预置课程计划 · 编排演示"
 PRIORITY_VALUES = ("P0", "P1", "P2")
 EDGE_KINDS = tuple(EDGE_KIND_META)
 
@@ -675,6 +676,14 @@ def _apply_level_hints(
     return {node_id: remap[value] for node_id, value in hinted.items()}
 
 
+def is_course_demo(meta: dict | None) -> bool:
+    """Identify old course plans saved before their demo flag was retained."""
+    return isinstance(meta, dict) and (
+        meta.get("mock_demo") is True
+        or (meta.get("engine") == "task-decomposition" and meta.get("engine_label") == COURSE_DEMO_LABEL)
+    )
+
+
 def _normalize_meta(meta: dict | None) -> dict:
     meta = dict(meta or {})
     engine = str(meta.get("engine") or "llm")
@@ -690,6 +699,7 @@ def _normalize_meta(meta: dict | None) -> dict:
         "version": PLAN_VERSION,
         "engine": engine,
         "engine_label": str(meta.get("engine_label") or labels.get(engine, engine)),
+        "mock_demo": is_course_demo(meta),
         "model": _text(meta.get("model"), 80),
         "base_url": _text(meta.get("base_url"), 200),
         "generated_at": str(meta.get("generated_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")),

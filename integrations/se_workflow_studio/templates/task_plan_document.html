@@ -35,6 +35,9 @@
         {% endif %}
         {% if task.requirement_ids %}<p><b>来源需求</b> {{ task.requirement_ids | join('、') }}</p>{% endif %}
         {% if task.acceptance_ids %}<p><b>来源验收</b> {{ task.acceptance_ids | join('、') }}</p>{% endif %}
+        {% if decomposition_origin == 'result' %}
+        <button class="btn-ghost" type="button" data-trace-view="graph" data-trace-task="{{ task.task_id }}">在工作流程图查看任务</button>
+        {% endif %}
         {{ document_list('实施步骤', task.steps, ordered=true) }}
         {{ document_list('输入', task.inputs) }}
         {{ document_list('输出', task.outputs) }}

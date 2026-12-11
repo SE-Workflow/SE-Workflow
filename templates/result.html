@@ -234,7 +234,11 @@
           <h2>Agent 排期甘特</h2>
           <p class="doc-sub">{% if has_schedule %}数据来自模块3 保存时的 HEFT 快照：同一份 plan、同一组工期，不再由前端重算 CPM。含并发子车道、等待段、截止期与关键链。{% else %}当前方案没有可用的 HEFT 快照，先显示 CPM 估算；保存或重新生成后会按最新依赖重算排期。{% endif %}</p>
         </div>
-        <a class="btn-ghost" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">新窗口打开 ↗</a>
+        <a class="btn-ghost" id="schedule-open" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">新窗口打开 ↗</a>
+      </div>
+      <div class="task-trace-context" id="schedule-task-context" tabindex="-1" hidden>
+        <div><strong data-task-name></strong><p data-task-status></p></div>
+        <button class="btn-ghost" type="button" data-trace-view="graph">返回任务详情</button>
       </div>
       <iframe id="schedule-frame" class="schedule-frame" title="Agent 编排排期甘特图"
         data-src="/result/{{ plan_id }}/orchestration-report"></iframe>
@@ -244,6 +248,10 @@
   <div class="view-pane" id="pane-execution" role="tabpanel" aria-labelledby="tab-execution" hidden>
     <section class="panel"><div class="box-body">
       <h2>执行任务</h2>
+      <div class="task-trace-context" id="execution-task-context" tabindex="-1" hidden>
+        <div><strong data-task-name></strong><p data-task-status></p></div>
+        <button class="btn-ghost" type="button" data-trace-view="graph">返回任务详情</button>
+      </div>
       {% set demo_blocked = settings.execution_backend == 'http' and plan.meta.mock_demo %}
       {% if demo_blocked %}
       <p class="notice"><b>此任务是课程演示。</b> 当前配置为外部 Agent 执行。请在配置中将执行方式改为模拟，重启后即可运行课程演示。</p>

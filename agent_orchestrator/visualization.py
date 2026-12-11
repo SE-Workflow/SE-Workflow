@@ -342,6 +342,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     box-shadow: inset 0 0 0 1px rgba(255,255,255,.22);
   }
   .gantt .block.cp { box-shadow: 0 0 0 2px var(--critical), inset 0 0 0 1px rgba(255,255,255,.3); }
+  .gantt .block.is-traced { outline: 3px solid var(--ink); outline-offset: 2px; z-index: 1; }
   .gantt .block.late { background: repeating-linear-gradient(135deg, #ef4444, #ef4444 7px, #b91c1c 7px, #b91c1c 14px) !important; }
   .gantt .wait {
     position: absolute; height: 26px; border-radius: 7px;
@@ -603,6 +604,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         <button type="button" class="mini-btn" id="reportPrint">打印 / 另存 PDF</button>
         <span class="dag-hint grow">时间单位：工作日；横轴终点固定为 HEFT 总工期</span>
       </div>
+      <p class="sec-sub" id="ganttTaskLocation" role="status" hidden></p>
       <div class="gantt" id="gantt"></div>
     </div>
   </section>
@@ -682,6 +684,7 @@ const DATA = /*__DATA__*/;
 const plan = DATA.plan;
 const tasks = DATA.tasks;
 const agents = DATA.agents;
+const traceTaskId = new URLSearchParams(window.location.search).get("task");
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const assignByTask = {};
@@ -1185,7 +1188,7 @@ function renderGantt() {
               data-id="${esc(entry.task_id)}" data-wait="1"
               title="${esc(entry.wait_reason)}">${waitLabel}</div>`
         : "";
-      return `${wait}<div class="block ${isCp ? "cp" : ""} ${late ? "late" : ""}"
+      return `${wait}<div class="block ${isCp ? "cp" : ""} ${late ? "late" : ""}${entry.task_id === traceTaskId ? " is-traced" : ""}"
           style="left:${left}%;width:${width}%;top:${top}px;background:${esc(color)}"
           data-id="${esc(entry.task_id)}" tabindex="0"
           aria-label="${esc(entry.task_id + " " + taskName(entry.task_id) + "，第 " + fmt(entry.start) + " 到 " + fmt(entry.finish) + " 天" + (late ? "，已逾期" : ""))}">${esc(entry.task_id)}${late ? " ⚠" : ""}</div>`;
@@ -1231,6 +1234,15 @@ function renderGantt() {
   });
 }
 renderGantt();
+if (traceTaskId) {
+  document.querySelector('[data-tab="gantt"]').click();
+  const block = document.querySelector("#gantt .block.is-traced");
+  const status = document.getElementById("ganttTaskLocation");
+  status.hidden = false;
+  status.textContent = block ? `已定位：${traceTaskId} · ${taskName(traceTaskId)}`
+    : `当前排期中没有任务 ${traceTaskId}。`;
+  block?.scrollIntoView({ block: "nearest", inline: "center" });
+}
 document.getElementById("ganttIdleToggle")?.addEventListener("change", renderGantt);
 document.getElementById("ganttWaitToggle")?.addEventListener("change", renderGantt);
 document.getElementById("ganttExport")?.addEventListener("click", () => {

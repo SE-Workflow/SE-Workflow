@@ -1043,6 +1043,30 @@ kbd {
 
 /* 编辑表单 */
 .node-form { display: grid; gap: 11px; }
+.task-trace {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 12px;
+}
+.task-trace h3 { margin: 0 0 6px; font-size: 13px; }
+.task-trace dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 9px; margin: 0; }
+.task-trace dt { color: var(--muted); }
+.task-trace dd { margin: 0; overflow-wrap: anywhere; }
+.task-trace code { white-space: nowrap; }
+.task-trace-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.task-trace-context:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-left: 3px solid var(--primary);
+  background: var(--surface-soft);
+}
+.task-trace-context p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
 .field { display: grid; gap: 5px; }
 .field > span { font-size: 11.5px; font-weight: 700; color: var(--muted); }
 .field input,
@@ -1536,6 +1560,7 @@ button.dep-chip:hover { border-color: #a5b4fc; background: #eef2ff; }
 .exec-human-btn { width: 100%; margin-bottom: 8px; }
 .exec-list { display: grid; gap: 4px; max-height: 360px; overflow: auto; }
 .exec-task { border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); }
+.exec-task.is-traced { border-color: var(--primary); box-shadow: inset 3px 0 var(--primary); }
 .exec-task > summary {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

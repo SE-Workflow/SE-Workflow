@@ -162,6 +162,14 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn('id="execution-download"',execution)
         plan_id = response.request.path.rsplit('/',1)[-1]
         self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
+        edited = self.client.get(f'/api/plan/{plan_id}').get_json()['plan']
+        edited['nodes'][0]['name'] += '（已编辑）'
+        edited['meta'].pop('mock_demo')
+        edited['meta'].pop('engine_label')
+        saved = self.client.put(f'/api/plan/{plan_id}', json={'plan': edited})
+        self.assertEqual(saved.status_code, 200)
+        self.assertTrue(saved.get_json()['plan']['meta']['mock_demo'])
+        self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
         from dataclasses import replace
         from config import load_settings
         with patch('app.load_settings',return_value=replace(load_settings(),execution_backend='simulated')):
