@@ -67,3 +67,47 @@
 #requirements-root .severity.blocker, #requirements-root .severity.blocking { color: #8e2034; }
 #requirements-root .severity.major { color: #8a451b; }
 #requirements-root .severity.minor { color: #625099; }
+
+/* Standalone task-plan console: module 1 output → task decomposition + orchestration + downloads. */
+.taskplan-console .console-input-panel{margin-bottom:22px}
+.console-textarea{font:13px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;resize:vertical;min-height:220px}
+.console-input-tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:9px;font-size:12px}
+.console-input-tools .console-file-button{margin:0;cursor:pointer}
+.console-counter{margin-left:auto}
+.console-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:16px}
+.console-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.console-advanced{margin-top:16px;border-top:1px dashed var(--line);padding-top:12px}
+.console-advanced summary{cursor:pointer;font-size:13px;font-weight:600}
+.console-code{font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;resize:vertical}
+.console-status{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+.console-status .pill{background:#f1f0ff;color:var(--primary)}
+.console-status .pill.ok{background:#edf7f2;color:#2f6d58}
+.console-status .pill.warn{background:#fff6e8;color:#947239}
+.pill.ok{background:#edf7f2;color:#2f6d58}
+.pill.warn{background:#fff6e8;color:#947239}
+.console-downloads{display:flex;gap:9px;flex-wrap:wrap}
+.console-warnings{margin:10px 0 4px;font-size:12px;color:var(--muted)}
+.console-warnings ul{padding-left:20px;display:grid;gap:5px;margin-top:8px}
+.console-document-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:18px 0}
+.console-document-card{border:1px solid var(--line);border-radius:12px;padding:16px;background:#fbfaff}
+.console-document-card h3{font-size:15px;margin:0 0 6px}
+.console-document-card p{font-size:12px;line-height:1.8;min-height:44px;margin:0 0 12px}
+.console-document-actions{display:flex;flex-wrap:wrap;gap:8px}
+.console-tabs{display:flex;gap:6px;border-bottom:1px solid var(--line);margin:22px 0 0;flex-wrap:wrap}
+.console-tab{border:0;border-bottom:3px solid transparent;background:none;padding:10px 14px;font-size:12px;color:var(--muted);cursor:pointer}
+.console-tab.active{color:var(--primary);border-bottom-color:var(--primary);background:var(--primary-soft);border-radius:8px 8px 0 0}
+.console-preview{padding-top:12px}
+.console-pre{white-space:pre-wrap;word-break:break-word;font:12px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;background:#f8f7ff;border:1px solid var(--line);border-radius:10px;padding:16px;max-height:420px;overflow:auto}
+@media(max-width:1050px){.console-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.console-document-grid{grid-template-columns:1fr}}
+@media(max-width:760px){.console-grid,.console-grid.two{grid-template-columns:1fr}.console-counter{margin-left:0}}
+
+.planner-input-kinds{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 14px}
+.planner-input-kinds span{font-size:11px;padding:5px 9px;border:1px solid var(--line);border-radius:999px;background:#f7f5ff;color:var(--muted)}
+.planner-projects{margin-top:18px}
+.planner-plan-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.planner-plan-card{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#fbfaff;text-decoration:none;color:inherit;transition:border-color .15s,box-shadow .15s}
+.planner-plan-card:hover{border-color:var(--primary);box-shadow:0 8px 24px rgba(82,63,180,.08)}
+.planner-plan-card b{font-size:13px;line-height:1.55;color:var(--ink)}
+.planner-plan-card .muted{font-size:11px}
+.planner-plan-open{margin-top:auto;padding-top:4px;font-size:12px;font-weight:600;color:var(--primary)}
+@media(max-width:760px){.planner-plan-grid{grid-template-columns:1fr}}

@@ -66,7 +66,7 @@ class TaskPlanBridgeTests(unittest.TestCase):
         self.assertEqual(plan["stats"]["heft_assigned"], 0)
         self.assertEqual(plan["stats"]["schedule_critical_nodes"], 0)
         self.assertIsNone(plan["nodes"][0]["scheduled_start"])
-        self.assertTrue(any("HEFT 编排失败" in item for item in plan["warnings"]))
+        self.assertTrue(any("外部编排失败" in item for item in plan["warnings"]))
 
     def test_taskplan_has_wbs_document(self) -> None:
         plan = plan_from_taskplan(self.task_plan, orchestrate=False)
@@ -91,12 +91,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn("T01", html)
 
     def test_import_route_creates_result_plan(self) -> None:
-        with patch("app.ensure_task_decomposition_backend"), patch(
-            "app.task_decomposition_call", return_value=self.task_plan
-        ):
-            response = self.client.get(
-                f"/tools/taskplan/{self.task_plan['plan_id']}/import"
-            )
+        response = self.client.get("/tools/taskplan/course-demo/import")
         self.assertEqual(response.status_code, 302)
         location = response.headers["Location"]
         self.assertIn("/result/", location)
@@ -125,14 +120,16 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn("text/markdown", response.mimetype)
         self.assertIn("# 项目任务分解计划", response.get_data(as_text=True))
 
-    def test_navigation_resumes_last_viewed_and_switches_in_result_page(self):
+    def test_navigation_lists_projects_and_switches_in_result_page(self):
         import tempfile
         from engine.store import PlanStore
         with tempfile.TemporaryDirectory() as directory, patch('app.store',PlanStore(Path(directory))):
             client=app_module.app.test_client()
             empty=client.get('/tools/planner')
             self.assertEqual(empty.status_code,200)
-            self.assertIn('还没有可以继续的任务',empty.get_data(as_text=True))
+            empty_html=empty.get_data(as_text=True)
+            self.assertIn('还没有可以继续的任务',empty_html)
+            self.assertIn('name="spec_text"',empty_html)
             plan=plan_from_taskplan(self.task_plan)
             app_module.store.save('first-project',plan)
             import copy
@@ -140,18 +137,16 @@ class TaskDecompositionPanelTests(unittest.TestCase):
             viewed=client.get('/result/first-project')
             self.assertIn('切换项目',viewed.get_data(as_text=True))
             self.assertIn('last_task_plan=',viewed.headers['Set-Cookie'])
-            resumed=client.get('/tools/planner')
-            self.assertIn('/result/first-project',resumed.headers['Location'])
+            home=client.get('/tools/planner')
+            self.assertEqual(home.status_code,200)
+            self.assertIn('first-project',home.get_data(as_text=True))
             switched=client.get('/tools/planner?plan_id=second-project',follow_redirects=True)
             self.assertIn('second-project',switched.request.path)
-            self.assertIn('/result/second-project',client.get('/tools/planner').headers['Location'])
+            self.assertEqual(client.get('/tools/planner').status_code,200)
 
     def test_demo_continues_to_orchestration_without_backend(self):
-        with patch('app.ensure_task_decomposition_backend') as backend, patch('app.task_decomposition_call') as call:
-            response = self.client.get('/tools/taskplan/course-demo/import',follow_redirects=True)
+        response = self.client.get('/tools/taskplan/course-demo/import',follow_redirects=True)
         self.assertEqual(response.status_code,200)
-        backend.assert_not_called()
-        call.assert_not_called()
         html = response.get_data(as_text=True)
         self.assertIn('课程任务编排演示',html)
         self.assertIn('aria-controls="pane-execution"',html)

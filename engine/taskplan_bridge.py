@@ -7,7 +7,7 @@ plan.nodes / plan.edges / plan.stages 结构，因此这里做一次可靠转换
 1. TaskPlan.tasks → plan.nodes（人时换算人天、owner_role 映射 Agent）；
 2. dependencies.edges → plan.edges；
 3. dependencies.levels → 阶段提示；
-4. 继续走现有外部 HEFT 编排，保留 TaskPlan 依赖；
+4. 旧式 TaskPlan 才继续走外部编排；Spec2Plan 计划由模块 5 回填排期；
 5. 附带 TaskPlan 快照，供结果页「任务分解」Tab 展示 WBS/文档。
 """
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from config import AGENTS
+from . import spec2plan_runtime
 from .agent_document import generate_agent_document
 from .orchestrator_bridge import (
     ExternalOrchestrationError,
@@ -65,11 +66,12 @@ def agent_for_role(role: str) -> str:
 
 
 def _effort_days(hours: object) -> float:
+    """人时 → 人日，只做换算，不再把 0.5h 抬到 0.5 人日或把 200h 压到 15 人日。"""
     try:
         value = float(hours) / 8.0
     except (TypeError, ValueError):
         value = 2.0
-    return round(min(15.0, max(0.5, value)) * 2) / 2
+    return round(max(0.001, value), 4)
 
 
 def _resource_dict(value: object) -> dict[str, float]:
@@ -95,32 +97,46 @@ def _module_map(task_plan: dict) -> dict[str, str]:
 def _task_acceptance(task: dict) -> str:
     criteria = task.get("acceptance_criteria") or task.get("completion_criteria") or []
     text = "；".join(str(item).strip() for item in criteria if str(item).strip())
-    return (text or f"完成「{task.get('title', '任务')}」并通过验收")[:300]
+    return text[:300]
 
 
 def _task_edges(task_plan: dict, task_ids: set[str]) -> list[dict]:
+    """合并 TaskPlan 的全局边和任务级 dependencies。
+
+    不能因为全局 edges 非空就丢弃 task 级依赖：旧版/外部 TaskPlan 常常
+    只有部分全局边，实测会导致 101 条依赖只剩 1 条边。
+    """
     edges: list[dict] = []
     seen: set[tuple[str, str]] = set()
+
+    def add(source: object, target: object) -> None:
+        left = str(source or "")
+        right = str(target or "")
+        pair = (left, right)
+        if (
+            left in task_ids
+            and right in task_ids
+            and left != right
+            and pair not in seen
+        ):
+            seen.add(pair)
+            edges.append({"from": left, "to": right, "kind": "dependency"})
+
     dependencies = task_plan.get("dependencies") or {}
-    raw_edges = dependencies.get("edges") or []
-    for item in raw_edges:
-        if not isinstance(item, dict):
-            continue
-        source = str(item.get("source") or "")
-        target = str(item.get("target") or "")
-        if source in task_ids and target in task_ids and source != target and (source, target) not in seen:
-            seen.add((source, target))
-            edges.append({"from": source, "to": target, "kind": "dependency"})
-    if edges:
-        return edges
-    # 某些 TaskPlan 只保留每个任务的 dependencies，没有全局 edges。
+    for item in dependencies.get("edges") or []:
+        if isinstance(item, dict):
+            add(
+                item.get("source") or item.get("from"),
+                item.get("target") or item.get("to"),
+            )
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            add(item[0], item[1])
+
+    # 任务级 dependencies 是 authoritative 补充，不是全局边为空时的备用。
     for task in task_plan.get("tasks") or []:
         target = str(task.get("task_id") or "")
         for source in task.get("dependencies") or []:
-            pair = (str(source), target)
-            if pair[0] in task_ids and pair[1] in task_ids and pair[0] != pair[1] and pair not in seen:
-                seen.add(pair)
-                edges.append({"from": pair[0], "to": pair[1], "kind": "dependency"})
+            add(source, target)
     return edges
 
 
@@ -150,7 +166,7 @@ def _require_task_plan(task_plan: dict) -> None:
 
 
 def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
-    """把 TaskPlan 转成 Studio plan，并尽量继续走 HEFT 编排。"""
+    """把 TaskPlan 转成 Studio plan；Spec2Plan 计划由模块 5 回填排期。"""
     _require_task_plan(task_plan)
     modules = _module_map(task_plan)
     tasks = task_plan.get("tasks") or []
@@ -161,7 +177,8 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
     for index, task in enumerate(tasks):
         task_id = str(task.get("task_id") or f"T{index + 1:02d}")
         role = str(task.get("owner_role") or "")
-        agent_id = agent_for_role(role)
+        hint = str(task.get("agent_hint") or "")
+        agent_id = hint if hint in AGENTS else agent_for_role(role)
         agent_meta = AGENTS.get(agent_id) or AGENTS["backend"]
         priority = str(task.get("priority") or "P1").upper()
         if priority not in {"P0", "P1", "P2"}:
@@ -169,11 +186,13 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
         nodes.append(
             {
                 "id": task_id,
+                "stable_key": str(task.get("stable_key") or ""),
                 "name": task.get("title") or task_id,
                 "description": task.get("description") or task.get("objective") or "暂无描述",
                 "module": modules.get(task.get("module_id")) or "通用",
                 "priority": priority,
                 "effort": _effort_days(task.get("estimated_effort")),
+                "effort_exact": True,
                 "acceptance": _task_acceptance(task),
                 "agent": agent_id,
                 "agent_name": agent_meta["name"],
@@ -183,10 +202,29 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
                 "role": role or agent_meta["role"],
                 "order": index,
                 "is_new": False,
-                # 保留 TaskPlan 的上游追溯字段，后续 HEFT/文档/报告不能只看 agent。
+                # 保留 TaskPlan 的上游追溯字段，后续文档/报告不能只看 agent。
                 "owner_role": role,
+                "engine_role": task.get("engine_role") or "",
                 "requirement_ids": list(task.get("requirement_ids") or []),
                 "acceptance_ids": list(task.get("acceptance_ids") or []),
+                "support_requirement_ids": list(task.get("support_requirement_ids") or []),
+                "verification_gap_requirement_ids": list(
+                    task.get("verification_gap_requirement_ids") or []
+                ),
+                "verification_gap": bool(task.get("verification_gap")),
+                "requirement_roles": dict(task.get("requirement_roles") or {}),
+                "phase": str(task.get("phase") or ""),
+                "tags": list(task.get("tags") or []),
+                "source_refs": list(task.get("source_refs") or []),
+                "verification_method": task.get("verification_method") or "",
+                "verification_statement": task.get("verification_statement") or "",
+                "verification_environment": task.get("verification_environment") or "",
+                "verification_commands": list(task.get("verification_commands") or []),
+                "verification_probes": list(task.get("verification_probes") or []),
+                "evidence_required": list(task.get("evidence_required") or []),
+                "scope_paths": list(task.get("scope_paths") or []),
+                "scope_known": bool(task.get("scope_known")),
+                "write_scope": task.get("write_scope") or "",
                 "design_ids": list((task_plan.get("design_traceability") or {}).get(task_id, [])),
                 "upstream_status": str(task.get("status") or ""),
                 "deliverables": list(task.get("deliverables") or []),
@@ -214,9 +252,10 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
         "platforms": [],
     }
     task_plan_id = str(task_plan.get("plan_id") or "")
+    engine = "spec2plan" if spec2plan_runtime.is_spec2plan_plan(task_plan) else "task-decomposition"
     meta = {
-        "engine": "task-decomposition",
-        "model": "序图 TaskPlan",
+        "engine": engine,
+        "model": "spec2plan" if engine == "spec2plan" else "序图 TaskPlan",
         "generated_at": task_plan.get("created_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "edited": False,
         "task_plan_id": task_plan_id,
@@ -235,6 +274,15 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
     )
     plan["task_decomposition"] = task_plan
 
+    if orchestrate and engine == "spec2plan":
+        # 排期与编排文档统一由模块 5（spec2plan）提供，不再二次调用外部编排。
+        try:
+            plan = spec2plan_runtime.apply(plan)
+        except Exception as exc:  # noqa: BLE001 - 保留可诊断的降级路径
+            plan["warnings"].append(f"Spec2Plan 排期回填失败：{exc}")
+            plan["agent_document"] = generate_agent_document(plan)
+        return plan
+
     if orchestrate:
         try:
             external = orchestrate_from_plan(plan)
@@ -243,7 +291,7 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
             plan = apply_schedule_to_plan(plan, external)
             plan["task_decomposition"] = task_plan
         except ExternalOrchestrationError as exc:
-            plan["warnings"].append(f"HEFT 编排失败，保留 TaskPlan 的 Agent 指派：{exc.message}")
+            plan["warnings"].append(f"外部编排失败，保留 TaskPlan 的 Agent 指派：{exc.message}")
 
     plan["agent_document"] = generate_agent_document(plan)
     return plan

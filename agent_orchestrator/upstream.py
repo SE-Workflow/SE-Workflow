@@ -57,8 +57,27 @@ ROLE_TO_KEY: dict[str, str] = {
     "发布与运维": "devops",
     "运营": "ops",
 }
-# 反向：角色 key → 中文角色名（用于自动生成 Agent 画像与展示）
+# M5（05taskplan_project）使用更细的业务角色名。这些是适配别名，
+# 不进入公开的 12 角色契约，也不覆盖标准角色名。
+ROLE_ALIASES: dict[str, str] = {
+    "后端接口工程师": "backend",
+    "后端核心工程师": "backend",
+    "前端交互工程师": "frontend",
+    "数据工程师": "data",
+    "安全工程师": "security",
+    "测试工程师": "qa",
+    "文档工程师": "pm",
+    "运维发布工程师": "devops",
+    "项目负责人": "pm",
+}
+# 反向：角色 key → 标准中文角色名（用于自动生成 Agent 画像与展示）
 KEY_TO_ROLE: dict[str, str] = {key: role for role, key in ROLE_TO_KEY.items()}
+
+
+def role_key(value: str) -> str | None:
+    """把标准角色名或 M5 别名归一为 Agent key。"""
+    normalized = str(value or "").strip()
+    return ROLE_TO_KEY.get(normalized) or ROLE_ALIASES.get(normalized)
 
 PRIORITIES: frozenset[str] = frozenset({"P0", "P1", "P2", "P3"})
 TASK_STATUSES: frozenset[str] = frozenset(
@@ -456,7 +475,7 @@ def parse_taskplan(
                     f"{prefix} 的工作包 {task.work_package_id} 不属于其声明模块 "
                     f"{task.module_id}"
                 )
-        if task.owner_role not in ROLE_TO_KEY:
+        if role_key(task.owner_role) is None:
             errors.append(
                 f"{prefix} 的执行角色无法识别：{task.owner_role!r}"
             )
@@ -633,7 +652,7 @@ def tasks_from_taskplan(
                 work_package_id=task.work_package_id,
                 priority=Priority.coerce(task.priority),
                 effort=effort_days,
-                suggested_agent=ROLE_TO_KEY.get(task.owner_role, ""),
+                suggested_agent=role_key(task.owner_role) or "",
                 acceptance=acceptance_text,
                 depends_on=list(dict.fromkeys(dependencies)),
                 requirement_ids=list(task.requirement_ids),
@@ -654,9 +673,9 @@ def agents_from_taskplan(plan: TaskPlan) -> list[AgentProfile]:
     调用方也可传入自己的 Agent 目录覆盖默认画像。
     """
     keys = [
-        ROLE_TO_KEY[t.owner_role]
+        key
         for t in plan.tasks
-        if t.owner_role in ROLE_TO_KEY
+        if (key := role_key(t.owner_role)) is not None
     ]
     # TaskPlan 只描述任务需求，没有 Agent 资源容量。若不补容量，
     # 带 resources 的任务会在 Filter/Timeline 被“未声明容量”全部挡住。
@@ -664,7 +683,7 @@ def agents_from_taskplan(plan: TaskPlan) -> list[AgentProfile]:
     # 同时让同一 Agent 的并发任务按资源峰值串行。
     resource_requirements: dict[str, dict[str, float]] = {}
     for task in plan.tasks:
-        key = ROLE_TO_KEY.get(task.owner_role)
+        key = role_key(task.owner_role)
         if not key:
             continue
         bucket = resource_requirements.setdefault(key, {})
@@ -731,7 +750,7 @@ def verify_orchestration_coverage(
     extra_tasks = sorted(assigned_ids - upstream_ids)
     unassigned = sorted(upstream_ids - assigned_ids)
     unresolved_roles = sorted(
-        {t.owner_role for t in plan.tasks if t.owner_role not in ROLE_TO_KEY}
+        {t.owner_role for t in plan.tasks if role_key(t.owner_role) is None}
     )
 
     expected_requirements: set[str] = set()

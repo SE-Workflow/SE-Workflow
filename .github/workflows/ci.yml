@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} regression
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install locked runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock
+          python -m pip install -r 01idea2req_project/requirements.txt
+      - name: Compile
+        run: python -m compileall -q app.py api_gateway.py engine integrations 05taskplan_project
+      - name: Lint M5
+        run: |
+          python -m pip install ruff==0.17.6
+          ruff check 05taskplan_project
+      - name: Regression (platform + M5)
+        run: python -m pytest tests 05taskplan_project/tests -q

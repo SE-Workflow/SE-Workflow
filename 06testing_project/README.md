@@ -9,7 +9,7 @@
 在仓库根执行：
 
 ```powershell
-python -m pytest 06testing_project/tests -q      # 433 通过 + 4 默认跳过
+python -m pytest 06testing_project/tests -q      # 633 通过 + 4 默认跳过
 python 06testing_project/run_all.py              # 全仓质量门禁 + 页面数字自检
 ```
 

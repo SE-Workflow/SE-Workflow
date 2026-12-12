@@ -9,13 +9,13 @@
     GET  /                     输入页（需求 + 示例 + LLM 配置状态）
     POST /analyze              提交需求 → 生成工作流程图 → 跳转结果页
     GET  /result/<plan_id>     结果页（工作流程图 / 任务分解 / 编排文档）
-    GET  /result/<plan_id>/orchestration-report  后端 HEFT 报告 HTML（调试）
+    GET  /result/<plan_id>/orchestration-report  编排报告 HTML（读取保存的快照）
     GET  /settings             LLM 配置状态 / 测试连接 / Prompt 预览
 
 API：
     POST /api/analyze          生成方案（JSON）
     GET  /api/plan/<plan_id>   读取方案
-    GET  /api/plan/<plan_id>/orchestration  当前任务图的 HEFT 编排快照
+    GET  /api/plan/<plan_id>/orchestration  当前任务图的编排快照
     GET/PUT /api/plan/<plan_id>/document    读取 / 保存编排文档
     POST /api/plan/<plan_id>/document/regenerate  重新生成编排文档
     POST /api/plan/<plan_id>/execution/start|step|stop|decision  任务执行
@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from datetime import datetime
 from html import escape as html_escape
 
@@ -75,7 +74,7 @@ LOGGER = logging.getLogger(__name__)
 
 app = Flask(__name__)
 app.json.ensure_ascii = False
-app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 app.config["JSON_SORT_KEYS"] = False
 
 store = PlanStore()
@@ -83,10 +82,7 @@ store = PlanStore()
 from platform_a import bp as requirements_blueprint
 from integrations.se_workflow_studio import (
     DEMO_ID as TASK_DECOMPOSITION_DEMO_ID,
-    PLANS_API as TASK_DECOMPOSITION_PLANS_API,
     TaskServiceError,
-    call as task_decomposition_call,
-    ensure_backend as ensure_task_decomposition_backend,
     install as install_task_decomposition,
     load_demo_plan,
     panel_context_for_plan,
@@ -121,6 +117,9 @@ def _index_page(*, error: str = "", requirement: str = "", status: int = 200):
 
 def _remember(plan: dict, plan_id: str | None = None) -> str:
     plan_id = plan_id or store.new_id()
+    # 返回值与持久化副本保持一致：POST /api/analyze 的 plan 和 GET 读回结果
+    # 必须指向同一个 plan_id，否则调用方无法用响应中的方案直接做幂等比较。
+    plan.setdefault("meta", {})["plan_id"] = plan_id
     store.save(plan_id, plan)
     return plan_id
 
@@ -130,47 +129,29 @@ install_task_decomposition(app, save_plan=_remember, get_plan=lambda plan_id: st
 
 @app.get("/tools/taskplan/<task_plan_id>/import")
 def taskplan_import(task_plan_id: str):
-    """把序图 TaskPlan 转为 Studio plan，进入工作流程图/编排。"""
+    """导入固定演示计划（真实生成走 /tools/planner/decomposition）。"""
     is_demo = task_plan_id == TASK_DECOMPOSITION_DEMO_ID
-    if is_demo:
-        # 课程演示：直接读本地 fixtures，不依赖 backend 服务，随后同样进入 HEFT 编排。
-        try:
-            task_plan = load_demo_plan()
-        except TaskServiceError as exc:
-            return (
-                render_template(
-                    "message.html",
-                    title="无法读取任务计划",
-                    message=str(exc),
-                    settings=load_settings().public(),
-                ),
-                exc.status,
-            )
-    elif re.fullmatch(r"[0-9a-f]{32}", task_plan_id):
-        try:
-            ensure_task_decomposition_backend()
-            task_plan = task_decomposition_call(
-                TASK_DECOMPOSITION_PLANS_API + f"/{task_plan_id}"
-            )
-        except TaskServiceError as exc:
-            return (
-                render_template(
-                    "message.html",
-                    title="无法读取任务计划",
-                    message=str(exc),
-                    settings=load_settings().public(),
-                ),
-                exc.status,
-            )
-    else:
+    if not is_demo:
         return (
             render_template(
                 "message.html",
                 title="没有找到任务计划",
-                message="任务计划编号不正确，请回到任务分解板块重新生成。",
+                message="请回到任务分解板块重新生成。",
                 settings=load_settings().public(),
             ),
             404,
+        )
+    try:
+        task_plan = load_demo_plan()
+    except TaskServiceError as exc:
+        return (
+            render_template(
+                "message.html",
+                title="无法读取任务计划",
+                message=str(exc),
+                settings=load_settings().public(),
+            ),
+            exc.status,
         )
     try:
         plan = plan_from_taskplan(task_plan)
@@ -226,22 +207,133 @@ def index():
     return render_template("workspace.html")
 
 
+def _planner_home(*, form: dict | None = None, error: str = ""):
+    """任务与编排首页：输入框 + 最近计划，工作台作为生成后的落点。"""
+    from integrations.se_workflow_studio import taskplan_console as console
+
+    return render_template(
+        "planner_home.html",
+        settings=load_settings().public(),
+        form=form or console.default_form(),
+        plans=store.recent()[:12],
+        granularities=("coarse", "medium", "fine"),
+        error=error,
+    )
+
+
 @app.get("/tools/planner")
 def planner_page():
     if request.args.get('run') and request.args.get('version'):
         return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version'],
                                 design=request.args.get('design')))
-    if request.args.get('manual') == '1':
-        return render_template('tasks_empty.html', settings=load_settings().public(), manual=True)
     if request.args.get('task_plan'):
         return redirect(url_for('taskplan_import', task_plan_id=request.args['task_plan']))
-    projects = store.recent()
-    requested = request.args.get('plan_id') or request.cookies.get('last_task_plan')
-    selected = next((p for p in projects if p['id'] == requested), None)
-    selected = selected or (projects[0] if projects else None)
-    if selected:
-        return redirect(url_for('result', plan_id=selected['id'], _anchor='decompose'))
-    return render_template('tasks_empty.html', settings=load_settings().public())
+    requested = request.args.get('plan_id')
+    if requested:
+        return redirect(url_for('result', plan_id=requested, _anchor='decompose'))
+    return _planner_home()
+
+
+@app.post("/tools/planner")
+def planner_generate():
+    """统一入口：模块 1 SDD、自定义规格或交接 JSON → 任务计划 → 工作台。"""
+    from integrations.se_workflow_studio import taskplan_console as console
+
+    form = console.parse_form()
+    try:
+        uploaded_text, uploaded_name = console.read_upload()
+        bundle, _input_kind = console.generate_bundle(
+            form,
+            uploaded_text=uploaded_text,
+            uploaded_name=uploaded_name,
+        )
+        plan = plan_from_taskplan(bundle.task_plan)
+        plan_id = _remember(plan)
+    except console.ConsoleError as exc:
+        return _planner_home(form=form, error=exc.message), exc.status
+    except ValueError as exc:
+        return (
+            _planner_home(
+                form=form,
+                error=f"设计规格无法生成任务计划：{str(exc)[:500]}",
+            ),
+            400,
+        )
+    except Exception as exc:  # noqa: BLE001 - 页面给出可诊断错误
+        return (
+            _planner_home(
+                form=form,
+                error=f"生成失败：{str(exc)[:500]}",
+            ),
+            500,
+        )
+    response = redirect(url_for("result", plan_id=plan_id, _anchor="decompose"))
+    response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
+    return response
+
+
+@app.post("/tools/planner/from-spec")
+def planner_from_spec():
+    """Web 端直接输入通用设计规格正文，走 M5（不依赖模块 1 审批）。"""
+    spec_text = (request.form.get("spec_text") or "").strip()
+    source_name = (request.form.get("source_name") or "spec.md").strip() or "spec.md"
+    project_name = (request.form.get("project_name") or "").strip()
+    if not spec_text:
+        return (
+            render_template(
+                "tasks_empty.html",
+                settings=load_settings().public(),
+                manual=True,
+                error="请粘贴设计规格正文。",
+            ),
+            400,
+        )
+    if len(spec_text) > 2_000_000:
+        return (
+            render_template(
+                "tasks_empty.html",
+                settings=load_settings().public(),
+                manual=True,
+                error="设计规格正文过长（上限 2000000 字符）。",
+            ),
+            400,
+        )
+    try:
+        import taskplan_m5  # noqa: F401
+
+        import json
+
+        from spec2plan.pipeline import GenerationOptions
+        from taskplan_service import service
+
+        acceptance_raw = (request.form.get("acceptance_contract") or "").strip()
+        acceptance_contract = json.loads(acceptance_raw) if acceptance_raw else None
+        if acceptance_contract is not None and not isinstance(acceptance_contract, dict):
+            raise ValueError("人工验收契约必须是 JSON 对象。")
+        bundle = service.generate_from_spec(
+            spec_text,
+            project_name=project_name,
+            source_name=source_name,
+            options=GenerationOptions(
+                project=project_name,
+                acceptance_contract=acceptance_contract,
+                acceptance_contract_label="Web 入口人工验收契约"
+                if acceptance_contract
+                else "",
+            ),
+        )
+        plan = plan_from_taskplan(bundle.task_plan)
+    except Exception as exc:  # noqa: BLE001 - 页面给出可诊断错误
+        return (
+            render_template(
+                "tasks_empty.html",
+                settings=load_settings().public(),
+                manual=True,
+                error=f"设计规格无法生成 TaskPlan：{str(exc)[:500]}",
+            ),
+            400,
+        )
+    return redirect(url_for("result", plan_id=_remember(plan), _anchor="decompose"))
 
 
 @app.get("/testing")
@@ -437,9 +529,25 @@ def api_save_plan(plan_id: str):
     original = store.get(plan_id)
     if original is None:
         return jsonify({"error": "方案不存在或已过期，无法保存"}), 404
+    task_plan = original.get("task_decomposition") or {}
+    if isinstance(task_plan, dict) and (task_plan.get("lifecycle") or {}).get("frozen"):
+        return jsonify({"error": "TaskPlan 已冻结，不能编辑；请创建新修订版"}), 409
     payload = request.get_json(silent=True)
     if not payload:
         return jsonify({"error": "请求体必须是 JSON"}), 400
+    from api_gateway import _current_revision, _expected_revision
+
+    expected = _expected_revision(payload)
+    if expected is not None and expected != _current_revision(original):
+        return (
+            jsonify(
+                {
+                    "error": "方案已被修改，请刷新后重试",
+                    "current_revision": _current_revision(original),
+                }
+            ),
+            409,
+        )
     try:
         plan = validate_saved_plan(payload)
     except ValidationError as exc:
@@ -447,7 +555,37 @@ def api_save_plan(plan_id: str):
             jsonify({"error": exc.message, "errors": exc.errors, "hint": "请检查节点与连线是否完整。"}),
             400,
         )
-    if original.get("meta", {}).get("mock_demo"):
+    if isinstance(plan.get("task_decomposition"), dict):
+        try:
+            import taskplan_m5  # noqa: F401
+
+            from taskplan_service.taskplan_schema import validate_taskplan
+
+            validate_taskplan(plan["task_decomposition"])
+        except ValueError as exc:
+            return jsonify({"error": f"TaskPlan 契约校验失败：{exc}"}), 400
+    meta = dict(plan.get("meta") or {})
+    old_revision = _current_revision(original)
+    try:
+        next_revision = int(meta.get("revision") or old_revision + 1)
+    except (TypeError, ValueError):
+        next_revision = old_revision + 1
+    next_revision = max(old_revision + 1, next_revision)
+    meta["revision"] = next_revision
+    plan["meta"] = meta
+    # 乐观锁的事实源是 TaskPlan.revision；保存时必须同步递增，否则后续
+    # 客户端拿旧 revision 仍能覆盖新计划。
+    if isinstance(plan.get("task_decomposition"), dict):
+        task_plan = plan["task_decomposition"]
+        try:
+            task_revision = int(task_plan.get("revision") or old_revision)
+        except (TypeError, ValueError):
+            task_revision = old_revision
+        task_plan["revision"] = max(next_revision, task_revision + 1)
+        meta["revision"] = task_plan["revision"]
+        plan["task_decomposition"] = task_plan
+    # 课程演示标记以保存前的原方案为准，避免编辑保存后丢失。
+    if (original.get("meta") or {}).get("mock_demo"):
         plan["meta"]["mock_demo"] = True
         plan["meta"]["engine_label"] = COURSE_DEMO_LABEL
     store.save(plan_id, plan)

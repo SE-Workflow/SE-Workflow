@@ -159,7 +159,10 @@ class Settings:
             "mode_label": self.mode_label,
             "model": self.model,
             "base_url": self.base_url,
+            # 这两个 mask 必须使用不同键名；旧版都叫 api_key_masked，
+            # API Access Key 会覆盖 LLM Key 的展示状态。
             "api_key_masked": mask_secret(self.api_key),
+            "llm_api_key_masked": mask_secret(self.api_key),
             "temperature": self.temperature,
             "timeout": self.timeout,
             "max_retries": self.max_retries,
@@ -171,7 +174,7 @@ class Settings:
             "execution_configured": self.execution_configured,
             "execution_timeout": self.execution_timeout,
             "api_auth_enabled": bool(self.api_access_key),
-            "api_key_masked": mask_secret(self.api_access_key),
+            "api_access_key_masked": mask_secret(self.api_access_key),
             "env_file": ENV_FILE.name,
             "env_exists": ENV_FILE.exists(),
         }

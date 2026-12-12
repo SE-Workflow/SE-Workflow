@@ -10,7 +10,7 @@
 
 需求记录保存于 `data/idea2req_platform/workflows.sqlite3`，页面每 3 秒同步状态。单服务进程运行时，工作线程在人工门暂停，重启后可根据已保存快照继续当前节点。旧记录依照创建时的流程配置运行。
 
-设计获批后可在 `/tools/planner` 直接加载指定的 SRS 与 SDD，再由用户发起序图 TaskPlan。结果保留需求、设计与任务的关联，来源修订后显示过期提示。手动输入任务需求和离线 Mock 预览也可从编排工作台进入。 [六阶段使用说明](01idea2req_project/WORKFLOW.md) · [重构报告](docs/refactoring/refactoring_report.md)
+设计获批后可在 `/tools/planner` 直接加载指定的 SRS 与 SDD，再由 M5（Spec2Plan）在进程内完成任务分解与资源受限编排。结果保留需求、设计与任务的关联，来源修订后显示过期提示。手动输入任务需求和离线 Mock 预览仍可从编排工作台进入。 [六阶段使用说明](01idea2req_project/WORKFLOW.md)
 
 公共主题由 `templates/base.html` 与 `static/css/` 提供。`templates/requirements_panel.html` 与 `static/js/requirements.js` 根据 `platform_a.py` 返回的合法动作展示人工操作。
 
@@ -36,22 +36,17 @@ python app.py
 
 默认按 DeepSeek 配置（`LLM_BASE_URL=https://api.deepseek.com/v1`、`LLM_MODEL=deepseek-chat`）。如果使用其他服务商，再改这两项即可。
 
-需求分析、任务分解后端（8010，自动启动）和 Agent 编排都会复用根目录 `.env` 的 `LLM_API_KEY`。
+需求分析（模块 1）和旧版 `/analyze` 的 LLM 编排会复用根目录 `.env` 的 `LLM_API_KEY`；M5 任务分解与资源受限排期是确定性算法，不调用大模型。
 
-## 任务分解（序图 TaskPlan）
+## 任务分解与编排（M5 / Spec2Plan）
 
-- 来源：`C:\Users\Nelson\Desktop\tem-main` 的 `integrations/se_workflow_studio` + `backend`，已复制到 `integrations/se_workflow_studio/` 与 `backend/`。
-- 在需求工作页确认设计后，打开任务编排工作台，核对已加载的 SRS 与 SDD 版本，再点「开始任务分解」。完成后可在结果页查看三级 WBS、依赖图、需求与设计编号以及 TaskPlan.md。
-- 生成后走 `engine/taskplan_bridge.py`：
-  1. TaskPlan 任务 → Studio `nodes`（人时换算人天，`owner_role` 映射 Agent）；
-  2. TaskPlan 依赖 → `edges`；
-  3. TaskPlan levels → 阶段；
-  4. 继续走现有外部 HEFT 编排；
-  5. TaskPlan 快照随 plan 保存，结果页任务分解 Tab 可继续查看 WBS 和文档。
-- 后端默认自动启动：主项目调用 `ensure_backend()`，用当前 Python 启动 `uvicorn app.main:app --app-dir backend --port 8010`。已有独立后端时设置 `TASK_DECOMPOSITION_API_URL` 复用。
-- 数据：默认 `storage/workspace.db`；连接密钥在 `storage/connection.key`。`storage/` 已被 `.gitignore` 忽略。
-- 正式生成核对来源审批记录、版本、内容指纹和交付完整性。Mock 从本次批准的设计生成离线任务预览，`course-demo` 仍可打开历史课程示例。 [Idea2Req 工作流程](01idea2req_project/WORKFLOW.md)
-- 导入入口：`GET /tools/taskplan/<task_plan_id>/import` 把序图 TaskPlan 转成 Studio plan 并跳转结果页。
+- 模块位置：`05taskplan_project/`（核心包 `spec2plan/` + 应用层 `taskplan_service/`），整条链路在 Flask 进程内执行，不再启动 8010 端口，也不依赖 `requests` 或 FastAPI 后端。
+- 输入：模块 1 的设计交接（`DesignHandoff` + `RequirementsSpec`）、模块 1 的 SDD Markdown，或任意自定义设计/需求规格正文。`taskplan_service/handoff.py` 会把结构化需求、验收用例、设计模块、约束重新编排成一份可解析的规格，避免把 `DES-001` 误当成需求编号。
+- 输出：TaskPlan（WBS / 工作包 / 任务 / 依赖 / 追溯矩阵 / 文档），其中 `documents.tasks_md` 是任务分解文档，`documents.orchestration_md` 是任务编排文档。
+- 结果页：`engine/taskplan_bridge.py` 把 TaskPlan 转成 Studio `nodes` / `edges` / `stages`，排期直接采用 M5 的资源受限结果；网页编辑保存后，`engine/spec2plan_runtime.py` 会把节点送回 M5 重排并重建两份文档，需求号、验收号、设计模块和来源引用都会保留。
+- 通用输入：`taskplan_service.generate_from_spec(text)` 可直接接收任意设计/需求规格正文；没有 `FR-001` 编号时，会把带“必须/不得/应当”等规范词的条目提升为 `REQ-###` 再生成，不会补造验收证据。
+- 任务与编排：`/tools/planner` 是整合后的唯一入口，同一个输入框接受模块 1 SDD Markdown、模块 1 交接 JSON 或自定义设计规格（也可上传 `.md` / `.json`）；生成后直接进入任务工作台，继续编辑任务图、查看 Agent 排期，并下载 `tasks.md`、`orchestration.md`、`TaskPlan.json`。页面下方列出最近的任务计划，旧地址 `/tools/taskplan` 会重定向到这里。
+- 演示：`GET /tools/taskplan/course-demo/import` 仍可打开固定的课程样例（不参与真实生成）。 [Idea2Req 工作流程](01idea2req_project/WORKFLOW.md)
 
 ![任务分解面板](docs/task-decomposition.png)
 
@@ -59,9 +54,9 @@ python app.py
 
 ## 测试与质量
 
-- M6 通用契约与集成测试位于 `06testing_project/tests/`。
+- M6 通用契约与集成测试位于 `06testing_project/tests/`，直接覆盖产品实现 `engine/agent_document.py`、`agent_orchestrator` 和 `engine/execution_runtime.py`。
 - 已纳入 M2/M3/M4 参考实现：`02taskdoc_project/`、`03assignment_project/`、`04execution_project/`，供 M6 契约测试使用，后续可替换为真实实现。
-- 平台使用 `python -m unittest discover -s tests`，M1 在 `01idea2req_project` 中使用 `python -m pytest tests -q`。最近验证结果见 [重构报告](docs/refactoring/refactoring_report.md)。
+- 平台使用 `python -m unittest discover -s tests`，M1 在 `01idea2req_project` 中使用 `python -m pytest tests -q`。最近验证结果见 [测试说明](06testing_project/README.md)。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python 06testing_project/run_all.py`。
 - 完整操作步骤见 [操作流程.md](操作流程.md)；测试页面：`http://127.0.0.1:5000/testing`。
@@ -101,15 +96,16 @@ curl -X POST http://127.0.0.1:5000/api/v1/plans/analyze \
   -d '{"requirement":"我要做一个小红书","mock":true}'
 ```
 
-任务分解后端也收在主入口下，外部不需要访问 8010：
+任务分解已收在主入口内，进程内直接调用 M5，不需要额外端口：
 
 ```text
 GET  /api/v1/task-plans
 GET  /api/v1/task-plans/health
-GET  /api/v1/task-plans/<task_plan_id>
-POST /api/v1/task-plans/generate
-POST /api/v1/task-plans/import        {"task_plan_id":"..."}
-GET  /api/v1/requirements-source/...
+GET  /api/v1/task-plans/<plan_id>
+POST /api/v1/task-plans/generate       {"run_id":"...","version":1,"design_version":1}
+POST /api/v1/task-plans/import         {"task_plan": {...}}
+POST /api/v1/task-plans/<plan_id>/resequence
+GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 ```
 
 旧 `/api/...` 路径继续保留，现有页面不受影响；新接入请统一使用 `/api/v1`。
@@ -117,8 +113,8 @@ GET  /api/v1/requirements-source/...
 ## Agent 编排、编排文档与任务执行
 
 - 外部包已复制到 `agent_orchestrator/`，纯标准库、无第三方运行时依赖；来源与 MIT 许可见 `agent_orchestrator/UPSTREAM.md`。
-- 流水线阶段二默认由外部 `OrchestrationService` 接管：LLM 只提供依赖/Agent 提示，最终指派、阶段、关键路径、时间线与质量指标由 HEFT 确定性计算；失败时回退原 LLM 编排，再失败回退规则串行。
-- **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，节点仍然可点击编辑；「Agent 排期」Tab 内嵌完整 HEFT 甘特报告，也可新窗口打开。
+- 任务分解与排期分两条路：从模块 1 交接或任意设计规格进入时走 M5（`spec2plan`）的确定性分解与资源受限调度；只有首页 `/analyze` 的旧 LLM 路径仍使用外部 `agent_orchestrator`（HEFT）。两条路的快照结构统一，结果页和执行模块不需要区分来源。
+- **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，节点仍然可点击编辑；「Agent 排期」Tab 复用同一份快照，不再二次重算。
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
 - 相关代码：`engine/orchestrator_bridge.py`、`engine/agent_document.py`、`engine/execution_runtime.py`、`engine/pipeline.py`、`app.py`、`templates/result.html`、`static/js/result.js`。
@@ -194,7 +190,7 @@ EXECUTION_TIMEOUT=300
 
 ---
 
-> 输入一句需求：由**大模型完成任务分解**（或从已审批规格生成序图 TaskPlan），再由**外部 HEFT 编排引擎**完成 Agent 编排与调度，最终呈现为可编辑工作流程图 + 可编辑的 Agent 编排文档 + 可视化任务执行。
+> 输入一句需求：由**大模型完成需求与设计**（模块 1），再由**M5 / Spec2Plan** 做任务分解与资源受限编排，最终呈现为可编辑工作流程图 + 任务分解文档 + 任务编排文档 + 可视化任务执行。M5 也支持直接接收任意设计规格正文。
 
 - **方框 = 分解出来的任务**：名称、描述、所属模块、优先级、工作量、验收标准、承接 Agent。
 - **连线 + 排版 = Agent 编排结果**：依赖方向、串行 / 并行、按执行阶段分层、每个任务的承接 Agent。
@@ -214,7 +210,7 @@ EXECUTION_TIMEOUT=300
 ## 目录
 
 - [从 GitHub 下载后怎么跑](#从-github-下载后怎么跑)
-- [任务分解（序图 TaskPlan）](#任务分解序图-taskplan)
+- [任务分解与编排（M5 / Spec2Plan）](#任务分解与编排m5--spec2plan)
 - [测试与质量](#测试与质量)
 - [统一 API（给其他人接入）](#统一-api给其他人接入)
 - [Agent 编排、编排文档与任务执行](#agent-编排编排文档与任务执行)
@@ -259,18 +255,14 @@ python app.py
 
 浏览器打开 <http://127.0.0.1:5000>。
 
-`requirements.txt` 已包含 `backend/requirements.txt`（FastAPI / SQLAlchemy 等）。首次使用任务分解时，主项目会自动启动 `backend/` 到 `127.0.0.1:8010`；也可以提前运行：
-
-```powershell
-python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8010
-```
+`requirements.txt` 不再包含 FastAPI / SQLAlchemy：任务分解已改为进程内调用，首次使用也不需要再启动 8010 服务。
 
 Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并在缺少 `.env` 时提示配置。
 
 ### 不配置 Key 也能看效果
 
-- 从需求工作页启动 Mock 流程，完成需求演示后点击「继续任务分解」，进入预置课程计划。
-- 也可直接打开 `/tools/planner?task_plan=course-demo` 体验 HEFT 排期和模拟执行。这个入口不调用大模型。
+- 从需求工作页启动 Mock 流程，完成需求演示后点击「继续任务分解」，M5 会按本次审批内容在进程内生成计划。
+- 也可直接打开 `/tools/planner?task_plan=course-demo` 体验预置课程计划的排期和模拟执行。这个入口不调用大模型。
 
 ---
 
@@ -295,10 +287,6 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 | `EXECUTION_ENDPOINT` | 空 | HTTP 执行服务地址，如 `http://127.0.0.1:9100/api/execute` |
 | `EXECUTION_API_KEY` | 空 | 可选，发送 `Authorization: Bearer <key>` |
 | `EXECUTION_TIMEOUT` | `300` | 单任务执行超时（秒） |
-| `TASK_DECOMPOSITION_API_URL` | 空 | 空则自动启动 `backend/`；也可填已运行的后端地址 |
-| `STUDIO_REQUIREMENTS_SOURCE_URL` | 空 | 后端读取 Studio 已审批规格的来源地址 |
-| `DATABASE_URL` | SQLite | 序图后端数据库；默认 `storage/workspace.db` |
-| `STORAGE_DIR` | `storage/` | 序图后端数据目录 |
 
 ### 常见服务商示例
 
@@ -324,7 +312,7 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 
 ## 工作原理：任务分解 + 外部 HEFT 编排
 
-> 结果页的任务分解来自已审批的规格：`approved spec → TaskPlan → engine/taskplan_bridge.py → HEFT`。下图及本节描述 `/analyze` 和 `/api/analyze` 保留的 LLM 分解兼容流程，两条路径共用 HEFT、编排文档和执行能力。
+> 结果页的任务分解来自已审批的规格：`approved spec → M5 规格编排 → TaskPlan → engine/taskplan_bridge.py → 统一 plan`。下图及本节描述 `/analyze` 和 `/api/analyze` 保留的 LLM 分解兼容流程，它仍使用 HEFT；M5 路径复用同一套节点、文档和执行能力。
 
 ```mermaid
 flowchart LR
@@ -492,7 +480,7 @@ Mock 的数据来自 `engine/legacy/` 中保留的规则引擎：它读取 `conf
 se-workflow/
 ├── app.py                     # Flask 入口：页面 + JSON API + 方案存储
 ├── api_gateway.py             # /api/v1 统一入口 / X-API-Key / OpenAPI
-├── requirements.txt           # Flask + 序图后端（FastAPI/SQLAlchemy 等）
+├── requirements.txt           # Flask 等运行时依赖（任务分解不再需要 FastAPI）
 ├── .env.example               # 配置模板（复制为 .env）
 ├── .gitignore                 # 忽略 .env、data/ 等
 ├── start_windows.bat          # Windows 一键启动
@@ -515,7 +503,8 @@ se-workflow/
 │   ├── decompose.py           #   阶段一：任务分解
 │   ├── orchestrate.py         #   原 LLM 编排（外部引擎失败时的兜底）
 │   ├── orchestrator_bridge.py #   当前 plan ↔ 外部 agent-orchestrator 桥接
-│   ├── taskplan_bridge.py     #   序图 TaskPlan → 当前 plan / HEFT
+│   ├── taskplan_bridge.py     #   TaskPlan → 当前 plan（M5 排期优先，HEFT 仅兼容旧数据）
+│   ├── spec2plan_runtime.py   #   M5 快照回填 / 编辑后重排 / 文档重建
 │   ├── agent_document.py      #   按子 Agent 生成可编辑的编排任务文档
 │   ├── execution_runtime.py   #   可视化执行、冲突自调整、人工干预状态机
 │   ├── task_executor.py       #   模拟 / HTTP Agent 执行器适配
@@ -533,22 +522,22 @@ se-workflow/
 │   ├── visualization.py       #   后端调试用自包含 HTML 编排报告
 │   └── ...                    #   模型、DAG、指标、执行模拟、上游 TaskPlan 对接
 │
-├── backend/                   # 序图任务分解 FastAPI 后端（自动启动 8010）
-│   ├── app/                   #   API / SQLAlchemy / LLM 规划 / TaskPlan
-│   └── tests/                 #   后端单元测试
+├── 05taskplan_project/        # ★ M5 任务分解与编排（Spec2Plan）
+│   ├── spec2plan/             #   通用解析 / 分解 / 资源受限编排 / 文档渲染
+│   ├── taskplan_service/      #   交接适配、TaskPlan 组装、覆盖校验
+│   ├── schemas/               #   TaskPlan JSON Schema
+│   └── tests/                 #   服务层回归
 │
 ├── integrations/
-│   └── se_workflow_studio/    # 序图接入包：面板 / WBS / 文档 / 演示数据
+│   └── se_workflow_studio/    # Studio 接入：面板 / WBS / 文档 / 演示数据
 │       ├── templates/         #   task_decomposition_panel.html / 文档
 │       ├── static/            #   decomposition.css / .js
 │       └── fixtures/          #   course-demo TaskPlan
 │
-├── source_gateway/            # 可选的 idea2req 只读导出服务（测试/独立部署）
-│
 ├── 02taskdoc_project/         # M2 任务文档参考实现
 ├── 03assignment_project/      # M3 分配算法参考实现
 ├── 04execution_project/       # M4 执行与时间线参考实现
-├── 06testing_project/         # M6 质量门禁（409 个 pytest 用例）
+├── 06testing_project/         # M6 质量门禁（637 个 pytest 用例，4 个可选跳过）
 │
 ├── templates/
 │   ├── base.html              #   全局头部 / 导航 / 模式徽标
@@ -581,20 +570,20 @@ se-workflow/
 | 配置层 | `config/settings.py` | 读取 `.env`、类型收敛、掩码 Key、运行模式 |
 | 配置层 | `config/prompts.py` | 任务分解 Prompt 与编排兜底 Prompt（集中管理） |
 | LLM 客户端 | `engine/llm_client.py` | `/chat/completions` 调用、超时、HTTP 错误翻译 |
-| 任务分解（序图） | `integrations/se_workflow_studio/` + `backend/` | 已审批规格 → 三级 WBS / 依赖 / 追溯 / TaskPlan 文档 |
-| TaskPlan 桥接 | `engine/taskplan_bridge.py` | TaskPlan → Studio plan，并继续走 HEFT |
+| 任务分解与编排（M5） | `05taskplan_project/` | 设计规格 / 设计交接 → WBS / 依赖 / 追溯 / 资源受限排期 / 两份文档 |
+| TaskPlan 桥接 | `engine/taskplan_bridge.py` + `engine/spec2plan_runtime.py` | TaskPlan → Studio plan；M5 排期回填、编辑后重排 |
 | 旧 LLM 分解（兼容） | `engine/decompose.py` + `schema.normalize_decomposition` | 原输入页的 LLM 阶段一，保留兼容 |
 | Agent 编排 | `agent_orchestrator/` + `engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
 | 任务执行 | `engine/execution_runtime.py` + `engine/task_executor.py` | DAG 顺序执行、节点状态、真实/模拟执行器、自调整与人工干预 |
-| 测试与质量 | `06testing_project/` + `run_tests.bat` | 平台、M1 和 M6 质量门禁 |
+| 测试与质量 | `06testing_project/` + `run_tests.bat` | 平台、M1、M5 和 M6 质量门禁 |
 | 兼容兜底 | `engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
 | 计划组装 | `engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
 | 渲染视图 | `engine/render.py` + `static/js/result.js` | 服务端视图模型 + vis-network 交互图 + 文档/执行 UI |
 | 持久化 | `engine/store.py` | `data/plans/*.json` + 内存 LRU |
 | Web | `app.py` | 页面路由、API、TaskPlan 导入、文档与执行接口 |
-| 统一 API | `api_gateway.py` | `/api/v1` 别名、X-API-Key、统一响应、OpenAPI、任务后端代理 |
+| 统一 API | `api_gateway.py` | `/api/v1` 别名、X-API-Key、统一响应、OpenAPI、M5 进程内接口 |
 
 ---
 
@@ -605,18 +594,19 @@ se-workflow/
 | `*` | `/api/v1/*` | **对外统一 API**；详见上一节与 `/api/v1/openapi.json` |
 | `GET` | `/api/v1/docs` | 在线接口列表 |
 | `GET` | `/` | 工作台：阶段入口和需求记录 |
-| `GET` | `/tools/planner` | 继续已有项目、导入演示计划或接收审批规格 |
+| `GET` | `/tools/planner` | 任务与编排首页：模块 1 SDD / 自定义规格输入 + 最近计划列表 |
+| `POST` | `/tools/planner` | 生成任务计划并 302 到结果页（工作台）；支持上传 `.md` / `.json` |
 | `POST` | `/analyze` | 表单提交；`mode=llm` 或 `mode=mock`；成功 302 到结果页 |
 | `GET` | `/result/<plan_id>` | 结果页：任务分解 / 工作流程图 / 编排文档 / Agent 排期 / 执行任务 |
-| `GET` | `/result/<plan_id>/orchestration-report` | HEFT HTML 报告，可嵌入排期标签或独立打开 |
+| `GET` | `/result/<plan_id>/orchestration-report` | 编排报告 HTML，可嵌入排期标签或独立打开 |
 | `GET` | `/tools/decomposition` | 验证指定的已审批规格并打开任务生成页 |
-| `GET` | `/tools/taskplan/<task_plan_id>/import` | TaskPlan → Studio plan，跳转结果页 |
-| `GET` | `/tools/decomposition/<plan_id>/download/<fmt>` | 下载 TaskPlan JSON / Markdown |
+| `GET` | `/tools/taskplan/course-demo/import` | 打开固定的课程演示计划 |
+| `GET` | `/tools/decomposition/<plan_id>/download/<fmt>` | 下载 TaskPlan JSON / Markdown；`?doc=tasks｜orchestration` 选择文档 |
 | `GET` | `/testing` | 测试与质量面板 / 一键测试说明 |
 | `GET` | `/settings` | 配置状态 / 测试连接 / Prompt 预览 |
 | `POST` | `/api/analyze` | JSON `{ "requirement": "...", "mock": false }` → `{ plan_id, plan }` |
 | `GET` | `/api/plan/<plan_id>` | 读取方案 |
-| `GET` | `/api/plan/<plan_id>/orchestration` | 当前任务图的 HEFT 编排 JSON + 指标（调试/集成） |
+| `GET` | `/api/plan/<plan_id>/orchestration` | 当前任务图的编排快照 JSON + 指标（调试/集成） |
 | `GET` | `/api/plan/<plan_id>/document` | 读取 Agent 编排文档（不存在则生成） |
 | `PUT` | `/api/plan/<plan_id>/document` | 保存人工编辑后的文档 `{ "markdown": "..." }` |
 | `POST` | `/api/plan/<plan_id>/document/regenerate` | 按当前任务图重新生成文档 |
@@ -630,7 +620,17 @@ se-workflow/
 | `GET` | `/api/settings` | 配置状态（Key 已掩码） |
 | `GET` | `/api/health` | 健康检查 + 当前模式 / 模型 |
 
-序图任务分解后端默认运行在 `http://127.0.0.1:8010`，接口文档 `/docs`；主项目通过 `TASK_DECOMPOSITION_API_URL` 或自动启动连接。后端提供 `/api/integrations/requirements/*`（连接/同步规格）和 `/api/task-plans/*`（生成/读取/审核/文档）。
+任务分解由 M5 进程内完成，没有额外端口或服务：
+
+```text
+GET  /api/v1/task-plans/health
+GET  /api/v1/task-plans
+GET  /api/v1/task-plans/<plan_id>
+POST /api/v1/task-plans/generate
+POST /api/v1/task-plans/import
+POST /api/v1/task-plans/<plan_id>/resequence
+GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
+```
 
 错误返回统一为 JSON：
 
@@ -771,20 +771,20 @@ se-workflow/
 python -m unittest discover -s tests -v
 ```
 
-测试覆盖 264 个用例（其中外部 `agent-orchestrator` 包 196 个），另有 4 个序图后端测试：
+测试覆盖：平台与契约用例 297 项、M5 任务分解与编排 60 项、M6 质量门禁 637 项（其中 4 项为可选外部依赖跳过）。最近一次完整回归：平台 + M5 357 项通过，M6 633 项通过、4 项跳过。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
 - DAG 环移除、边端点对齐、阶段层级提示、关键路径；
 - Mock 模式（小红书 / 微信 / 专业规格）的节点、边、Agent、阶段、图例；
-- 序图 TaskPlan：→ Studio plan、18 个任务/40 条依赖、TaskPlan 快照、工作台和结果页面板；
+- M5 任务分解：真实设计交接 → 27 任务 / 13 模块 / 24 工作包、需求与验收覆盖 100%、两份文档、编辑后重排仍保留需求与设计追溯；
+- 通用规格：无需求编号时把规范条目提升为 `REQ-###`，仍输出可追溯任务与缺口标注；
 - 本地假 LLM 服务：LLM 提示 + 外部 HEFT 编排、JSON 纠错重试、外部编排失败回退、阶段一失败回退 Mock、禁止 Mock 时抛错、`response_format` 不支持时自动回退；
 - 外部编排桥接：当前 plan → TaskSpec → HEFT → legacy 结构、报告 HTML、指标快照；
 - 编排文档：按 Agent 分组生成、文档保存、任务图变更后自动更新/标记过期；
 - 任务执行：正常完成、节点状态、执行结果、连续 3 次自调整后人工干预、人工 skip/abort；
 - HTTP 执行器：请求体/鉴权头、响应规范化、HTTP 错误、真实执行成功后 3 次验收失败进入人工；
 - M6 质量门禁：状态机边界、平台 API 契约、SRS→分解→文档→分配→执行端到端；
-- M2/M3/M4 参考实现：任务文档、波次分配、执行时间线冒烟链路；
 - Flask 页面、`/api/analyze`、`/api/plan/<id>` 保存、文档/执行/报告接口、404、空输入、健康检查；
 - 方案存储的磁盘往返（服务重启后结果链接仍可打开），以及编辑保存后拖拽坐标 `x` / `y` / `pinned` 的保留；
 - Key 掩码与配置状态不泄露完整 Key。
@@ -862,8 +862,8 @@ python -m unittest discover -s tests -v
 - **同步两阶段调用**：阶段一 LLM + 阶段二外部 HEFT，没有做流式输出与后台任务队列，生成期间页面显示阶段提示；对普通需求（8–24 个任务）足够。
 - **外部编排的边界**：LLM 只给依赖/Agent 提示，最终方案由 HEFT 决定；报告与节点排期使用同一份 HEFT 快照，CPM 仅作为无资源估算单独标注，不能混读成实际排期。
 - **任务执行默认是模拟器**：默认用于验证可视化联动、结果折叠、3 次自调整与人工干预流程；配置 `EXECUTION_BACKEND=http` 后才会调用真实 Agent 执行服务，真实执行能力取决于该服务。
-- **TaskPlan 与 Studio plan 的映射**：序图 P3 优先级归并为 P2，工时按 8 人时/人天换算；TaskPlan 原始快照保存在 `plan.task_decomposition`，可回溯，不丢失来源信息。
-- **序图后端是独立进程**：默认 SQLite `storage/workspace.db`，主项目自动启动 8010；生产环境建议独立部署、加认证/HTTPS，并备份 `storage/`。
+- **TaskPlan 与 Studio plan 的映射**：TaskPlan 人时按 8 小时/人天换算；原始快照保存在 `plan.task_decomposition`，网页编辑后由 `engine/spec2plan_runtime.py` 送回 M5 重排并重建文档，需求号、验收号、设计模块和来源引用原样往返。
+- **任务分解无独立服务**：M5 在 Flask 进程内运行，数据随 `data/plans/*.json` 保存；部署时只需保证模块 1 的 `data/idea2req_platform/` 可读。
 - **单用户本地应用**：没有登录、权限与多用户并发冲突处理；请勿直接部署到公网。若要多人使用，需要增加认证、按用户隔离方案存储、CSRF 防护等。
 - **编辑以客户端为主**：前端实时重算并同步 JSON，保存时服务端再校验一次；多人同时编辑同一方案时以最后一次保存为准。
 - **LLM 输出质量取决于模型**：Prompt、校验与重试能兜住格式问题，但无法保证任务拆分一定符合业务预期；可通过编辑面板人工修正。

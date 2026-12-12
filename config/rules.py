@@ -76,7 +76,8 @@ SEVERITY_ORDER = {"P0": 0, "P1": 1, "P2": 2}
 MIN_TASKS = 8
 MAX_TASKS = 24
 
-# 单个任务的工作量边界（人天）
+# 单个任务的工作量边界（人天）；普通 LLM 输出仍按保守范围收敛。
+# 外部 TaskPlan 的精确换算通过 effort_exact 标记保留真实值，见 schema.py。
 MIN_EFFORT = 0.5
 MAX_EFFORT = 15.0
 

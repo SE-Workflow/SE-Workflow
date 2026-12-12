@@ -19,7 +19,7 @@
   <form class="task-project-switch" action="{{ url_for('planner_page') }}" method="get">
     <label for="task-project">当前项目</label><select name="plan_id" id="task-project">
       {% for project in task_projects %}<option value="{{ project.id }}" {% if project.id == plan_id %}selected{% endif %}>{{ project.title }}{{ ' · Mock' if project.demo else '' }} · {{ project.id[:6] }}</option>{% endfor %}
-    </select><button class="button" type="submit">切换项目</button><a class="button" href="/requirements">新建或继续需求</a>
+    </select><button class="button" type="submit">切换项目</button><a class="button" href="{{ url_for('planner_page') }}">导入新规格</a><a class="button" href="/requirements">新建或继续需求</a>
   </form>
   {% if plan.meta.mock_demo %}<div class="notice"><b>课程任务编排演示</b>：当前使用预置任务计划，不是本次需求实时分解的结果。可查看编排图、Agent 排期和文档，并在“执行任务”体验模拟运行。</div>{% endif %}
   <section class="result-head">
@@ -35,7 +35,7 @@
         {% if plan.meta.model %}<span class="chip muted-chip">{{ plan.meta.model }}</span>{% endif %}
         <span class="chip muted-chip">生成于 {{ plan.meta.generated_at }}</span>
         {% if plan.meta.edited %}<span class="chip edited-chip">已编辑</span>{% endif %}
-        {% if schedule_stale %}<span class="chip edited-chip">HEFT 待重算</span>{% endif %}
+        {% if schedule_stale %}<span class="chip edited-chip">排期待重算</span>{% endif %}
       </div>
     </div>
     <div class="stat-strip" id="stat-strip">
@@ -43,7 +43,7 @@
       <div class="stat-card"><span class="stat-value">{{ plan.stats.edges }}</span><span class="stat-label">依赖连线</span></div>
       <div class="stat-card"><span class="stat-value">{{ plan.stats.agents }}</span><span class="stat-label">承接 Agent</span></div>
       <div class="stat-card"><span class="stat-value">{{ plan.stats.stages }}</span><span class="stat-label">执行阶段</span></div>
-      <div class="stat-card" title="CPM 无资源估算 {{ plan.stats.cpm_makespan or plan.stats.critical_days }} 天"><span class="stat-value">{{ plan.stats.schedule_makespan if plan.stats.schedule_makespan is not none else plan.stats.critical_days }}<small>天</small></span><span class="stat-label">{{ "HEFT 工期" if plan.stats.schedule_makespan is not none else "CPM 工期（未排期）" }}</span></div>
+      <div class="stat-card" title="CPM 无资源估算 {{ plan.stats.cpm_makespan or plan.stats.critical_days }} 天"><span class="stat-value">{{ plan.stats.schedule_makespan if plan.stats.schedule_makespan is not none else plan.stats.critical_days }}<small>天</small></span><span class="stat-label">{{ "编排工期" if plan.stats.schedule_makespan is not none else "CPM 工期（未排期）" }}</span></div>
       <div class="stat-card"><span class="stat-value">{{ plan.stats.total_effort }}<small>人天</small></span><span class="stat-label">总工作量</span></div>
     </div>
   </section>
@@ -66,32 +66,32 @@
     <div class="handoff-head">
       <span class="handoff-icon" aria-hidden="true">⇄</span>
       <div>
-        <h2>模块承接链路：模块2 任务分解 → 模块3 Agent 编排</h2>
-        <p class="handoff-sub">是同一批任务：模块2 负责把需求“拆”成任务，模块3 负责把这些任务“派给 Agent、排出先后与时间”。</p>
+        <h2>模块承接链路：任务分解 → Agent 编排</h2>
+        <p class="handoff-sub">是同一批任务：任务分解负责把需求“拆”成任务，编排负责把这些任务“派给 Agent、排出先后与时间”。</p>
       </div>
     </div>
     {% if orch %}
     <div class="handoff-flow">
       <div class="handoff-step">
-        <span class="hs-tag">模块2</span>
+        <span class="hs-tag">分解</span>
         <b>任务分解</b>
         <span class="hs-meta">{{ plan.stats.nodes }} 个可执行任务</span>
       </div>
       <span class="handoff-arrow" aria-hidden="true">→</span>
       <div class="handoff-step is-active">
-        <span class="hs-tag">模块3</span>
+        <span class="hs-tag">编排</span>
         <b>Agent 编排 · {{ orch.name }}</b>
-        <span class="hs-meta">policy={{ orch.policy }} · {% if has_schedule %}HEFT 工期 {{ (orch.metrics.makespan if orch.metrics else plan.stats.schedule_makespan)|round(1) }} · 指派 {{ plan.stats.heft_assigned }}/{{ plan.stats.nodes }}{% else %}排期待重算（当前显示 CPM 估算）{% endif %}</span>
+        <span class="hs-meta">policy={{ orch.policy }} · {% if has_schedule %}{{ orch.name }} 工期 {{ (orch.metrics.makespan if orch.metrics else plan.stats.schedule_makespan)|round(1) }} · 指派 {{ plan.stats.heft_assigned }}/{{ plan.stats.nodes }}{% else %}排期待重算（当前显示 CPM 估算）{% endif %}</span>
       </div>
     </div>
     {% if has_schedule %}
-    <p class="handoff-note">下方「工作流程图」的方框就是模块2 分解出的任务；每个方框的承接 Agent、HEFT 排期与等待原因都已回填到节点。完整甘特图、资源子车道与关键链可在「Agent 排期」Tab 查看。</p>
+    <p class="handoff-note">下方「工作流程图」的方框就是分解出的任务；每个方框的承接 Agent、排期与等待原因都已回填到节点。完整甘特图、资源子车道与关键链可在「Agent 排期」Tab 查看。</p>
     {% else %}
-    <p class="handoff-note">当前方案没有可用的 HEFT 快照：下方显示 CPM 估算，保存或重新生成后会重新排期。</p>
+    <p class="handoff-note">当前方案没有可用的编排快照：下方显示 CPM 估算，保存或重新生成后会重新排期。</p>
     {% endif %}
     <p class="handoff-note"><a class="inline-link" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">打开完整编排报告 ↗</a></p>
     {% else %}
-    <p class="handoff-note">模块3 HEFT 暂不可用，当前保留模块2 的 Agent 指派；编排功能恢复后可重新生成。</p>
+    <p class="handoff-note">编排快照暂不可用，当前保留任务分解给出的 Agent 指派；重新生成或保存后会按最新任务图重排。</p>
     {% endif %}
   </section>
 
@@ -110,7 +110,7 @@
     </button>
     <button class="view-tab" role="tab" id="tab-schedule" type="button" data-view="schedule" aria-selected="false" aria-controls="pane-schedule">
       <span class="vt-icon" aria-hidden="true">▥</span>Agent 排期
-      <small class="vt-count">{{ "HEFT" if has_schedule else "CPM" }}</small>
+      <small class="vt-count">{{ (plan.meta.orchestrator.name if plan.meta.orchestrator else "排期") if has_schedule else "CPM" }}</small>
     </button>
     <button class="view-tab" role="tab" id="tab-execution" type="button" data-view="execution" aria-selected="false" aria-controls="pane-execution"><span class="vt-icon" aria-hidden="true">▶</span>执行任务</button>
   </div>
@@ -186,7 +186,7 @@
           <input type="search" id="decompose-search" class="input" placeholder="搜索任务名 / 编号 / 模块 / 描述…" aria-label="搜索分解任务">
         </div>
         <div class="toolbar-group toolbar-right">
-          <span class="decompose-hint">旧版任务清单已由序图 TaskPlan 取代。</span>
+          <span class="decompose-hint">旧版任务清单已由任务分解计划取代。</span>
         </div>
       </section>
 
@@ -230,9 +230,9 @@
     <section class="schedule-shell">
       <div class="schedule-head">
         <div>
-          <p class="eyebrow">{{ "HEFT SCHEDULE SNAPSHOT" if has_schedule else "CPM ESTIMATE · 尚无 HEFT 快照" }}</p>
+          <p class="eyebrow">{{ "SCHEDULE SNAPSHOT" if has_schedule else "CPM ESTIMATE · 尚无编排快照" }}</p>
           <h2>Agent 排期甘特</h2>
-          <p class="doc-sub">{% if has_schedule %}数据来自模块3 保存时的 HEFT 快照：同一份 plan、同一组工期，不再由前端重算 CPM。含并发子车道、等待段、截止期与关键链。{% else %}当前方案没有可用的 HEFT 快照，先显示 CPM 估算；保存或重新生成后会按最新依赖重算排期。{% endif %}</p>
+          <p class="doc-sub">{% if has_schedule %}数据来自任务编排快照：同一份 plan、同一组工期，不再由前端重算 CPM。含并发子车道、等待段、截止期与关键链。{% else %}当前方案没有可用的编排快照，先显示 CPM 估算；保存或重新生成后会按最新依赖重算排期。{% endif %}</p>
         </div>
         <a class="btn-ghost" id="schedule-open" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">新窗口打开 ↗</a>
       </div>
