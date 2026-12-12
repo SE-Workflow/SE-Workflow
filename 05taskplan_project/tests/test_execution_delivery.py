@@ -9,14 +9,20 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+MODULE_ROOT = Path(__file__).resolve().parents[1]
+for path in (ROOT, MODULE_ROOT):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
 
-import taskplan_m5  # noqa: E402,F401
+from engine.execution_runtime import ExecutionGateError, ExecutionManager  # noqa: E402
 from engine.spec2plan_runtime import resequence  # noqa: E402
 from engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
+from spec2plan.pipeline import GenerationOptions  # noqa: E402
 from taskplan_service import service  # noqa: E402
-from taskplan_service.taskplan import verify_delivery_manifest  # noqa: E402
+from taskplan_service.taskplan import (  # noqa: E402
+    approve_taskplan,
+    verify_delivery_manifest,
+)
 
 HANDOFF = {
     "workflow_id": "b" * 32,
@@ -156,6 +162,43 @@ class ExecutionDeliveryContractTests(unittest.TestCase):
         self.assertTrue(
             any("AC-FR-001-01" in item for item in rebuilt_verify["evidence_required"])
         )
+
+    def test_execution_manager_blocks_unready_taskplan_and_allows_approved(self) -> None:
+        blocked = plan_from_taskplan(
+            json.loads(json.dumps(self.bundle.task_plan)), orchestrate=False
+        )
+        with self.assertRaises(ExecutionGateError):
+            ExecutionManager().start("blocked-plan", blocked)
+
+        contract_bundle = service.generate_from_spec(
+            "# 登录规格\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n",
+            project_name="登录门禁",
+            source_name="login-gate.md",
+            options=GenerationOptions(
+                acceptance_contract={
+                    "requirements": {
+                        "FR-001": [
+                            {
+                                "text": "登录成功返回 200",
+                                "method": "Test",
+                                "commands": ["pytest tests/test_auth.py -q"],
+                                "probes": ["harness/login.ok"],
+                            }
+                        ]
+                    }
+                }
+            ),
+        )
+        approved = copy.deepcopy(contract_bundle.task_plan)
+        approve_taskplan(
+            approved,
+            reviewer="release-manager",
+            scope="预发环境单批次",
+        )
+        execution_plan = plan_from_taskplan(approved, orchestrate=False)
+        state = ExecutionManager().start("approved-plan", execution_plan)
+        self.assertEqual(state["status"], "running")
+        self.assertTrue(execution_plan["meta"]["execution_ready"])
 
 
 if __name__ == "__main__":

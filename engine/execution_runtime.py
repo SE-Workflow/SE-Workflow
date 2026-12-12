@@ -33,14 +33,62 @@ class ExecutionError(ValueError):
     """执行请求不合法。"""
 
 
+class ExecutionGateError(ExecutionError):
+    """TaskPlan 未通过执行就绪门禁。"""
+
+
+def _execution_gate_reason(plan: dict) -> str | None:
+    """检查 M5 TaskPlan 的执行门禁，避免结构通过但不可执行的计划被运行。
+
+    只对显式带 ``task_decomposition`` 的计划生效；普通 Studio 手工方案和
+    课程演示的 legacy TaskPlan 不在这里误伤。modern TaskPlan 必须带
+    ``execution_ready=true``，且不能出现零验收或未审批的阻断状态。
+    """
+    decomposition = plan.get("task_decomposition")
+    if not isinstance(decomposition, dict) or not decomposition:
+        return None
+    validation = decomposition.get("validation_result")
+    meta = plan.get("meta") if isinstance(plan.get("meta"), dict) else {}
+    if not isinstance(validation, dict):
+        if meta.get("mock_demo"):
+            return None
+        return "TaskPlan 缺少 validation_result，无法证明执行就绪。"
+    if validation.get("execution_ready") is True:
+        acceptance_total = validation.get("acceptance_total")
+        if isinstance(acceptance_total, int) and acceptance_total <= 0:
+            return "TaskPlan 的 execution_ready=true，但需求级验收总数为 0。"
+        return None
+    if "execution_ready" not in validation:
+        # 课程演示的 legacy 契约只有 passed，不带执行就绪字段；显式演示模式
+        # 才允许放行，其他 legacy 计划必须重新生成或审批。
+        return None if meta.get("mock_demo") else (
+            "TaskPlan 是旧版契约，缺少 execution_ready，必须重新生成或人工审批。"
+        )
+    if (
+        meta.get("mock_demo")
+        and meta.get("execution_gate") == "legacy"
+        and validation.get("execution_ready") is False
+        and "acceptance_total" not in validation
+        and "execution_gate" not in validation
+    ):
+        # 旧课程 TaskPlan 经 validate_taskplan 迁移后会被补上
+        # execution_ready=false；这是迁移默认值，不是真实审计结论。
+        return None
+    if validation.get("passed") is not True:
+        return "TaskPlan 结构校验未通过（passed=false）。"
+    if validation.get("execution_ready") is not True:
+        return "TaskPlan 的 validation_result.execution_ready 不为 true。"
+    return None
+
+
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _checks(acceptance: str) -> list[dict]:
     items = [item.strip() for item in re.split(r"[；;。\n]+", acceptance or "") if item.strip()]
-    if not items:
-        items = ["任务按预期完成并通过自检"]
+    # 没有验收就不生成任何默认通过项；调用方应把任务标为验收缺口，
+    # 而不是用“任务按预期完成并通过自检”制造假完成。
     return [{"item": item, "passed": True} for item in items]
 
 
@@ -59,6 +107,9 @@ class ExecutionManager:
 
     # ------------------------------------------------------------------
     def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
+        gate_reason = _execution_gate_reason(plan)
+        if gate_reason:
+            raise ExecutionGateError(f"计划未通过执行就绪门禁：{gate_reason}")
         nodes = plan.get("nodes") or []
         if not nodes:
             raise ExecutionError("当前方案没有任务节点，无法执行")
@@ -340,8 +391,8 @@ class ExecutionManager:
             return {
                 "kind": "missing_acceptance",
                 "message": "任务缺少可验证的验收标准。",
-                "fixable": True,
-                "detail": "验收标准为空，执行结果无法判定是否通过。",
+                "fixable": False,
+                "detail": "验收标准为空，执行结果无法判定是否通过；该缺口不能由运行时自动补全。",
             }
         if not task.get("description"):
             return {
@@ -418,6 +469,17 @@ class ExecutionManager:
     def _execute_task(self, task: dict, session: dict) -> dict:
         if self.executor is None:
             acceptance = task.get("acceptance") or ""
+            if not acceptance.strip():
+                return {
+                    "summary": f"「{task['name']}」未执行：缺少验收标准。",
+                    "output": "",
+                    "artifacts": [],
+                    "checks": [],
+                    "error": "任务缺少可验证的验收标准，运行时拒绝模拟通过。",
+                    "needs_human": True,
+                    "agent": task["agent_name"],
+                    "duration_ms": 0,
+                }
             return {
                 "summary": f"「{task['name']}」执行完成，已按验收标准自检。",
                 "output": f"交付物：{task['name']} 的实现与自检记录",

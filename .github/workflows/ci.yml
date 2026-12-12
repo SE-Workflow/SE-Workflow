@@ -35,3 +35,34 @@ jobs:
           ruff check 05taskplan_project
       - name: Regression (platform + M5)
         run: python -m pytest tests 05taskplan_project/tests -q
+
+  m5-standalone:
+    name: M5 installed-package regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create isolated venv and install only M5
+        run: |
+          python -m venv .m5-venv
+          . .m5-venv/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install "05taskplan_project[api,dev]"
+      - name: Run standalone tests without repository shim
+        run: |
+          . .m5-venv/bin/activate
+          cd /tmp
+          python -m pytest "$GITHUB_WORKSPACE/05taskplan_project/tests_standalone" -q
+      - name: Verify API starts without Studio modules
+        run: |
+          . .m5-venv/bin/activate
+          cd /tmp
+          python - <<'PY'
+          from taskplan_service.api import create_app
+          app = create_app(testing=True)
+          client = app.test_client()
+          assert client.get("/api/v1/health").status_code == 200
+          assert client.get("/api/v1/task-plans/health").status_code == 200
+          PY

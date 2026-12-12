@@ -333,7 +333,7 @@ def _build_tasks(spec: SpecAnalysis) -> list[tuple[WorkUnit, Task]]:
         task = Task(
             id=f"T{index:02d}",
             stable_key=unit.key,
-            title=unit.title,
+            title=_short_title(unit.title, 52),
             description=unit.description,
             workstream=unit.workstream,
             role=unit.role,
@@ -878,9 +878,9 @@ def _ensure_requirement_units(spec: SpecAnalysis) -> list[str]:
             WorkUnit(
                 key=f"fallback:unrepresented-requirement:{req.id}",
                 title=(
-                    f"实现 {req.id}：{_short_title(text, 0)}"
+                    f"实现 {req.id}：{_short_title(text, 32)}"
                     if kind == "requirement"
-                    else f"{req.id}：{_short_title(text, 0)}"
+                    else f"{req.id}：{_short_title(text, 32)}"
                 ),
                 description=description,
                 workstream=workstream,

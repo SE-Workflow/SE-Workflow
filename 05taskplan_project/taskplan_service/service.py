@@ -1057,6 +1057,68 @@ def _context_from_analysis(
     )
 
 
+def _heading_fallback_source(
+    task: Any,
+    heading_at: list[tuple[int, str, list[str]]],
+) -> tuple[int, str, list[str]] | None:
+    """为无法逐字重锚定的任务寻找真实章节标题来源。
+
+    ``heading_at`` 只包含原始设计规格中真实存在的 Markdown 标题；返回的
+    quote 一定是原文标题，不把模块 compose 出来的设计表当原文。调用方会
+    把该引用标记为 derived，审计可识别为“章节级派生来源”。
+    """
+    if not heading_at:
+        return None
+    refs = list(getattr(task, "source_refs", []) or [])
+    for ref in refs:
+        section = re.sub(r"\s+", " ", str(getattr(ref, "section", "") or "")).strip()
+        path = [
+            re.sub(r"\s+", " ", str(item or "")).strip()
+            for item in (getattr(ref, "heading_path", []) or [])
+        ]
+        if not section and not path:
+            continue
+        for heading_line, heading_title, heading_path in heading_at:
+            if section == heading_title or section in heading_path:
+                return heading_line, heading_title, heading_path
+            if path and heading_title in path:
+                return heading_line, heading_title, heading_path
+    # 有些输入（尤其模块 1 handoff）的 ref.line 仍来自原始正文；用最近
+    # 的上文标题做保守重锚，超过 120 行则不猜。
+    for ref in refs:
+        try:
+            line = int(getattr(ref, "line", 0) or 0)
+        except (TypeError, ValueError):
+            line = 0
+        if line <= 0:
+            continue
+        nearest = None
+        for heading_line, heading_title, heading_path in heading_at:
+            if heading_line <= line:
+                nearest = (heading_line, heading_title, heading_path)
+            else:
+                break
+        if nearest and line - nearest[0] <= 120:
+            return nearest
+    phrases = []
+    for value in (
+        getattr(task, "title", ""),
+        getattr(task, "description", ""),
+        " ".join(getattr(task, "requirement_ids", []) or []),
+    ):
+        for part in re.split(r"[：:|｜\n。；;—\-]", str(value or "")):
+            token = part.strip()
+            if len(token) >= 4 and not token.startswith(("设计规格第", "派生交付")):
+                phrases.append(token)
+    original_norm_headings = [(h[0], h[1], h[2], re.sub(r"\s+", " ", h[1])) for h in heading_at]
+    for phrase in sorted(set(phrases), key=len, reverse=True):
+        phrase_norm = re.sub(r"\s+", " ", phrase)
+        for heading_line, heading_title, heading_path, title_norm in original_norm_headings:
+            if phrase_norm in title_norm or title_norm in phrase_norm:
+                return heading_line, heading_title, heading_path
+    return None
+
+
 def _replace_task_sources_from_original(plan: Any, original: str) -> None:
     """把模块 1 的合成表格来源改回原始设计规格的真实行。
 
@@ -1071,15 +1133,24 @@ def _replace_task_sources_from_original(plan: Any, original: str) -> None:
     path: list[str] = []
     for index, raw in enumerate(raw_lines, start=1):
         heading = re.match(r"^(#{1,6})\s+(.+?)\s*$", raw)
-        if not heading:
+        if heading:
+            level = len(heading.group(1))
+            title = heading.group(2).strip()
+            path = path[: level - 1]
+            while len(path) < level - 1:
+                path.append("")
+            path.append(title)
+            heading_at.append((index, title, list(path)))
             continue
-        level = len(heading.group(1))
-        title = heading.group(2).strip()
-        path = path[: level - 1]
-        while len(path) < level - 1:
-            path.append("")
-        path.append(title)
-        heading_at.append((index, title, list(path)))
+        # reStructuredText / Python PEP 的章节标题：标题行 + 下一行等长
+        # 的 === / --- / ~~~ 装饰线。设计规格不只有 Markdown。
+        if index < len(raw_lines) and raw.strip():
+            underline = raw_lines[index].strip()
+            if (
+                re.fullmatch(r"[=\-~^`:#*+]{3,}", underline)
+                and len(underline) >= len(raw.strip())
+            ):
+                heading_at.append((index, raw.strip(), [raw.strip()]))
     for task in getattr(plan, "tasks", []) or []:
         refs = list(getattr(task, "source_refs", []) or [])
         if refs and all(getattr(ref, "derived", False) for ref in refs):
@@ -1154,6 +1225,28 @@ def _replace_task_sources_from_original(plan: Any, original: str) -> None:
                 if replacement:
                     break
         if not replacement:
+            heading = _heading_fallback_source(task, heading_at)
+            if heading:
+                heading_line, heading_title, heading_path = heading
+                try:
+                    from spec2plan.models import SourceRef
+
+                    task.source_refs = [
+                        SourceRef(
+                            section=heading_title,
+                            heading_path=list(heading_path),
+                            line=heading_line,
+                            quote=heading_title,
+                            derived=True,
+                        )
+                    ]
+                    tags = list(getattr(task, "tags", []) or [])
+                    if "source-heading-fallback" not in tags:
+                        tags.append("source-heading-fallback")
+                    task.tags = tags
+                    continue
+                except Exception:
+                    pass
             # 原始正文里找不到对应行时，不能把模块自己 compose 出来的
             # 设计表/需求表继续当成“规格原文”。清空来源并显式标记缺口，
             # 让校验和审计报告阻断，而不是制造虚假追溯。

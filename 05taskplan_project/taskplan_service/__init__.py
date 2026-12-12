@@ -11,11 +11,16 @@
 
 from .contracts import HandoffContext, TaskPlanBundle
 from .service import available, generate_from_handoff, generate_from_spec
-from .taskplan import refresh_delivery_manifest, verify_delivery_manifest
+from .taskplan import (
+    approve_taskplan,
+    refresh_delivery_manifest,
+    verify_delivery_manifest,
+)
 
 __all__ = [
     "HandoffContext",
     "TaskPlanBundle",
+    "approve_taskplan",
     "available",
     "generate_from_handoff",
     "generate_from_spec",

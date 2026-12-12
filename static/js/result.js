@@ -2660,6 +2660,34 @@
     element.className = `save-state ${className || ""}`.trim();
   }
 
+  async function approvePlan() {
+    const reviewer = ($("approval-reviewer")?.value || "").trim();
+    const scope = ($("approval-scope")?.value || "").trim();
+    const status = $("approval-status");
+    if (!reviewer || !scope) {
+      if (status) status.textContent = "请填写 reviewer 和 scope";
+      return;
+    }
+    try {
+      const response = await fetch(
+        `/api/plan/${encodeURIComponent(state.planId)}/approval`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reviewer, scope }),
+        }
+      );
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      if (status) status.textContent = "已放行，正在刷新…";
+      showToast("已记录人工放行，计划可进入执行", "success");
+      window.setTimeout(() => window.location.reload(), 400);
+    } catch (error) {
+      if (status) status.textContent = `放行失败：${error.message || "网络错误"}`;
+      showToast(`人工放行失败：${error.message || "网络错误"}`, "error");
+    }
+  }
+
   // ------------------------------------------------------------------
   // 任务执行
   // ------------------------------------------------------------------
@@ -3007,6 +3035,7 @@
     $("btn-add-node").addEventListener("click", addNodeAction);
     $("btn-execute").addEventListener("click", startExecution);
     $("btn-execute-stop").addEventListener("click", stopExecution);
+    if ($("btn-approve")) $("btn-approve").addEventListener("click", approvePlan);
     $("btn-human-close").addEventListener("click", closeHumanModal);
     $("btn-human-later").addEventListener("click", closeHumanModal);
     $("exec-human-modal").addEventListener("click", (event) => {

@@ -138,12 +138,25 @@ TASKPLAN_JSON_SCHEMA: dict[str, Any] = {
             "properties": {
                 "passed": {"type": "boolean"},
                 "execution_ready": {"type": "boolean"},
+                "execution_gate": {"type": "object"},
+                "approval": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "decision": {"type": "string"},
+                        "reviewer": {"type": "string"},
+                        "scope": {"type": "string"},
+                        "approved_at": {"type": "string"},
+                        "note": {"type": "string"},
+                        "basis": {"type": "string"},
+                    },
+                },
                 "audit_status": {"type": "string"},
                 "readiness_status": {"type": "string"},
                 "release_status": {"type": "string"},
                 "checks": {"type": "array"},
             },
         },
+        "approval": {"type": ["object", "null"]},
         "documents": {"type": "object"},
         "delivery": {
             "type": "object",

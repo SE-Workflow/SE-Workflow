@@ -55,6 +55,7 @@ from .taskplan_schema import (
     freeze_taskplan,
     validate_taskplan,
 )
+from .taskplan import approve_taskplan
 
 LOGGER = logging.getLogger("taskplan.api")
 API_PREFIX = "/api/v1"
@@ -102,7 +103,42 @@ def _api_key() -> str:
 
 
 def _is_loopback() -> bool:
-    return str(request.remote_addr or "") in LOOPBACK
+    """判断浏览器直连地址，不把本机反向代理误判为终端用户。
+
+    默认只信任 ``request.remote_addr``。若部署在 nginx/网关后，必须显式
+    设置 ``TASKPLAN_TRUST_PROXY=1``；可选 ``TASKPLAN_TRUSTED_PROXIES``
+    限定代理地址。收到 X-Forwarded-For 时按最左客户端地址判断，避免
+    代理把远程请求伪装成本机请求。
+    """
+    remote = str(request.remote_addr or "")
+    if remote not in LOOPBACK:
+        return False
+    forwarded_for = request.headers.get("X-Forwarded-For", "")
+    forwarded_real = request.headers.get("X-Real-IP", "")
+    client = ""
+    if forwarded_for:
+        client = forwarded_for.split(",")[0].strip()
+    elif forwarded_real:
+        client = forwarded_real.strip()
+    if not client:
+        return True
+    if str(current_app.config.get("TASKPLAN_TRUST_PROXY") or "").strip() not in {
+        "1",
+        "true",
+        "True",
+        "yes",
+    }:
+        # 未显式声明代理时，X-Forwarded-For 可能来自恶意客户端，不能放行。
+        return False
+    trusted = current_app.config.get("TASKPLAN_TRUSTED_PROXIES") or ""
+    trusted_set = {
+        item.strip()
+        for item in str(trusted).split(",")
+        if item.strip()
+    }
+    if trusted_set and remote not in trusted_set:
+        return False
+    return client in LOOPBACK
 
 
 def _error(status: int, code: str, message: str):
@@ -266,7 +302,7 @@ def _generation_options(payload: dict[str, Any], *, project_name: str) -> Genera
     ):
         if value is not None and not isinstance(value, dict):
             raise ValueError(f"{field} 必须是 JSON 对象。")
-    max_tasks = _int(payload.get("max_tasks"), "max_tasks", default=0, maximum=500)
+    max_tasks = _int(payload.get("max_tasks"), "max_tasks", default=120, maximum=500)
     return GenerationOptions(
         project=project_name,
         owner=_text(payload.get("owner"), "owner", maximum=120),
@@ -829,6 +865,45 @@ def task_plan_review(plan_id: str):
     return jsonify({"plan_id": plan_id, "advisory": advisory, "persisted": bool(payload.get("persist", True))})
 
 
+@bp.post("/task-plans/<plan_id>/approve")
+def task_plan_approve(plan_id: str):
+    payload = _payload()
+    record = _store().get_record(plan_id)
+    if record is None:
+        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
+    task_plan = record["task_plan"]
+    expected = _expected_revision(payload)
+    current = int(task_plan.get("revision") or 1)
+    if expected is not None and expected != current:
+        return _error(409, "revision_conflict", f"TaskPlan 已被修改（当前 revision={current}）。")
+    reviewer = _text(payload.get("reviewer"), "reviewer", maximum=120)
+    scope = _text(payload.get("scope"), "scope", maximum=500)
+    if not reviewer or not scope:
+        return _error(400, "approval_required", "人工放行必须提供 reviewer 和 scope。")
+    task_plan = approve_taskplan(
+        task_plan,
+        reviewer=reviewer,
+        scope=scope,
+        note=str(payload.get("note") or ""),
+        basis=str(payload.get("basis") or ""),
+    )
+    task_plan["revision"] = current + 1
+    record["task_plan"] = task_plan
+    updated = _store().update(record)
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "task_plan": updated["task_plan"],
+            "record_revision": updated["record_revision"],
+            "revision": updated["task_plan"].get("revision"),
+            "execution_ready": bool(
+                (updated["task_plan"].get("validation_result") or {}).get("execution_ready")
+            ),
+            "approval": (updated["task_plan"].get("validation_result") or {}).get("approval"),
+        }
+    )
+
+
 @bp.post("/task-plans/<plan_id>/freeze")
 def task_plan_freeze(plan_id: str):
     payload = _payload()
@@ -955,6 +1030,12 @@ def create_app(
         str(api_key)
         if api_key is not None
         else str(os.environ.get("TASKPLAN_API_KEY") or os.environ.get("API_ACCESS_KEY") or "")
+    )
+    app.config["TASKPLAN_TRUST_PROXY"] = str(
+        os.environ.get("TASKPLAN_TRUST_PROXY") or ""
+    )
+    app.config["TASKPLAN_TRUSTED_PROXIES"] = str(
+        os.environ.get("TASKPLAN_TRUSTED_PROXIES") or ""
     )
     limit = concurrency_limit
     if limit is None:

@@ -253,6 +253,14 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
     }
     task_plan_id = str(task_plan.get("plan_id") or "")
     engine = "spec2plan" if spec2plan_runtime.is_spec2plan_plan(task_plan) else "task-decomposition"
+    validation = task_plan.get("validation_result") if isinstance(task_plan.get("validation_result"), dict) else {}
+    execution_ready = validation.get("execution_ready")
+    if execution_ready is True:
+        execution_gate = "ready"
+    elif execution_ready is False:
+        execution_gate = "blocked"
+    else:
+        execution_gate = "legacy" if validation else "missing"
     meta = {
         "engine": engine,
         "model": "spec2plan" if engine == "spec2plan" else "序图 TaskPlan",
@@ -262,6 +270,14 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
         "task_plan_version": task_plan.get("plan_version"),
         "source_project_id": task_plan.get("source_project_id") or source.get("project_id"),
         "source_requirement_version": task_plan.get("source_requirement_version"),
+        "execution_ready": execution_ready,
+        "execution_gate": execution_gate,
+        "acceptance_total": validation.get("acceptance_total"),
+        "acceptance_covered": validation.get("acceptance_covered"),
+        "audit_status": validation.get("audit_status"),
+        "release_status": validation.get("release_status"),
+        "readiness_status": validation.get("readiness_status"),
+        "approval": validation.get("approval"),
     }
     warnings = list((task_plan.get("validation_result") or {}).get("issues") or [])
     plan = finalize_plan(

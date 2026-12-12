@@ -282,11 +282,23 @@ class UpstreamValidation:
     uncovered_acceptance: list[str] = field(default_factory=list)
     requirement_coverage: float = 0.0
     task_completeness: float = 0.0
+    # M5 执行门禁字段。legacy TaskPlan 可能没有这些字段，所以用 None
+    # 区分“旧契约未提供”和“明确阻断”，避免误伤旧版最小 TaskPlan。
+    execution_ready: bool | None = None
+    acceptance_total: int | None = None
+    acceptance_covered: int | None = None
+    audit_status: str = ""
+    release_status: str = ""
+    readiness_status: str = ""
+    approval: dict[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, raw: Any) -> "UpstreamValidation | None":
         if not isinstance(raw, dict):
             return None
+        execution_ready = raw.get("execution_ready")
+        if not isinstance(execution_ready, bool):
+            execution_ready = None
         return cls(
             passed=bool(raw.get("passed", False)),
             issues=_as_str_list(raw.get("issues")),
@@ -296,6 +308,13 @@ class UpstreamValidation:
             uncovered_acceptance=_as_str_list(raw.get("uncovered_acceptance")),
             requirement_coverage=_as_float(raw.get("requirement_coverage")),
             task_completeness=_as_float(raw.get("task_completeness")),
+            execution_ready=execution_ready,
+            acceptance_total=_optional_int(raw.get("acceptance_total")),
+            acceptance_covered=_optional_int(raw.get("acceptance_covered")),
+            audit_status=str(raw.get("audit_status") or ""),
+            release_status=str(raw.get("release_status") or ""),
+            readiness_status=str(raw.get("readiness_status") or ""),
+            approval=raw.get("approval") if isinstance(raw.get("approval"), dict) else None,
         )
 
     def to_dict(self) -> dict:
@@ -725,6 +744,10 @@ class OrchestrationCoverage:
     acceptance_refs_carried: int = 0
     missing_requirement_refs: list[str] = field(default_factory=list)
     missing_acceptance_refs: list[str] = field(default_factory=list)
+    upstream_execution_ready: bool | None = None
+    upstream_acceptance_total: int | None = None
+    upstream_acceptance_covered: int | None = None
+    gate_issues: list[str] = field(default_factory=list)
     passed: bool = False
     issues: list[str] = field(default_factory=list)
 
@@ -785,6 +808,38 @@ def verify_orchestration_coverage(
             "以下验收编号未随指派保留：" + "、".join(missing_acceptance)
         )
 
+    gate_issues: list[str] = []
+    validation = plan.validation_result
+    if validation is not None:
+        if validation.passed is not True:
+            gate_issues.append("上游 TaskPlan 的结构校验 passed=false。")
+        if validation.execution_ready is False:
+            gate_issues.append("上游 TaskPlan 未通过执行就绪门禁（execution_ready=false）。")
+        elif validation.execution_ready is True and validation.acceptance_total == 0:
+            gate_issues.append("上游 TaskPlan 标记可执行，但需求级验收总数为 0。")
+        if validation.acceptance_total is not None and validation.acceptance_total <= 0:
+            gate_issues.append("上游 TaskPlan 没有需求级验收，不能证明任务可验收。")
+        elif (
+            validation.acceptance_total is not None
+            and validation.acceptance_covered is not None
+            and validation.acceptance_covered < validation.acceptance_total
+        ):
+            gate_issues.append(
+                "上游 TaskPlan 验收未覆盖："
+                f"{validation.acceptance_covered}/{validation.acceptance_total}。"
+            )
+        if (
+            validation.acceptance_total is not None
+            and validation.acceptance_total > 0
+            and expected_acceptance
+            and not actual_acceptance
+        ):
+            gate_issues.append("上游验收未以 acceptance_ids 绑定到任务，编排侧无验收可承接。")
+        if validation.audit_status == "blocked" or validation.release_status == "blocked":
+            gate_issues.append("上游审计/发布门禁 blocked。")
+    if gate_issues:
+        issues.extend(gate_issues)
+
     return OrchestrationCoverage(
         upstream_task_count=len(upstream_ids),
         # 这里是实际被编排的集合，不再无条件等于上游任务总数。
@@ -798,6 +853,10 @@ def verify_orchestration_coverage(
         acceptance_refs_carried=len(actual_acceptance & expected_acceptance),
         missing_requirement_refs=missing_requirements,
         missing_acceptance_refs=missing_acceptance,
+        upstream_execution_ready=validation.execution_ready if validation else None,
+        upstream_acceptance_total=validation.acceptance_total if validation else None,
+        upstream_acceptance_covered=validation.acceptance_covered if validation else None,
+        gate_issues=gate_issues,
         passed=not issues,
         issues=issues,
     )
@@ -894,6 +953,16 @@ def _as_float(value: Any) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _optional_int(value: Any) -> int | None:
+    """保留“字段不存在”与“0”的区别，用于下游不应误伤 legacy 计划。"""
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _is_int(value: Any) -> bool:

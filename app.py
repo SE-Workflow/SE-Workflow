@@ -57,7 +57,12 @@ from engine.llm_client import LLMClient, LLMError
 from engine.schema import COURSE_DEMO_LABEL
 from engine.taskplan_bridge import plan_from_taskplan
 from engine.agent_document import generate_agent_document
-from engine.execution_runtime import EXECUTION_MANAGER, ExecutionError, configure_execution_manager
+from engine.execution_runtime import (
+    EXECUTION_MANAGER,
+    ExecutionError,
+    ExecutionGateError,
+    configure_execution_manager,
+)
 from engine.orchestrator_bridge import (
     ExternalOrchestrationError,
     ensure_schedule_snapshot,
@@ -664,6 +669,55 @@ def api_execution_state(plan_id: str):
     return jsonify(state)
 
 
+@app.post("/api/plan/<plan_id>/approval")
+def api_plan_approval(plan_id: str):
+    """人工放行 conditional 的 M5 TaskPlan，记录 reviewer/scope/时间。"""
+    plan = store.get(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    task_plan = plan.get("task_decomposition")
+    if not isinstance(task_plan, dict):
+        return jsonify({"error": "当前方案没有 TaskPlan 编排快照"}), 400
+    payload = request.get_json(silent=True) or {}
+    reviewer = str(payload.get("reviewer") or "").strip()
+    scope = str(payload.get("scope") or "").strip()
+    if not reviewer or not scope:
+        return jsonify({"error": "人工放行必须提供 reviewer 和 scope"}), 400
+    try:
+        from taskplan_service.taskplan import approve_taskplan
+
+        approve_taskplan(
+            task_plan,
+            reviewer=reviewer,
+            scope=scope,
+            note=str(payload.get("note") or ""),
+            basis=str(payload.get("basis") or ""),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc), "code": "approval_rejected"}), 400
+    validation = task_plan.get("validation_result") or {}
+    plan["task_decomposition"] = task_plan
+    meta = dict(plan.get("meta") or {})
+    meta.update(
+        {
+            "execution_ready": True,
+            "execution_gate": "approved",
+            "approval": validation.get("approval"),
+        }
+    )
+    plan["meta"] = meta
+    store.save(plan_id, plan)
+    EXECUTION_MANAGER.clear(plan_id)
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "execution_ready": True,
+            "approval": validation.get("approval"),
+            "task_plan": task_plan,
+        }
+    )
+
+
 @app.post("/api/plan/<plan_id>/execution/start")
 def api_execution_start(plan_id: str):
     plan = store.get(plan_id)
@@ -684,6 +738,14 @@ def api_execution_start(plan_id: str):
     configure_execution_manager(settings)
     try:
         state = EXECUTION_MANAGER.start(plan_id, plan, inject_conflict=inject_conflict)
+    except ExecutionGateError as exc:
+        return jsonify(
+            {
+                "error": "计划未通过执行就绪门禁",
+                "detail": str(exc),
+                "code": "plan_not_execution_ready",
+            }
+        ), 409
     except ExecutionError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify(state)

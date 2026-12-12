@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+MODULE_ROOT = Path(__file__).resolve().parents[1] / "05taskplan_project"
+if str(MODULE_ROOT) not in sys.path:
+    sys.path.insert(0, str(MODULE_ROOT))
+
 import app as app_module
 from engine.taskplan_bridge import plan_from_taskplan
 from engine.orchestrator_bridge import ExternalOrchestrationError
+from taskplan_service import service
 
 FIXTURE = (
     Path(__file__).resolve().parent.parent
@@ -177,6 +183,56 @@ class TaskDecompositionPanelTests(unittest.TestCase):
             self.assertEqual(state['status'],'completed')
         with patch('app.load_settings',return_value=replace(load_settings(),execution_backend='http',execution_endpoint='http://unused.invalid')):
             self.assertEqual(self.client.post(f'/api/plan/{plan_id}/execution/start',json={}).status_code,400)
+
+    def test_blocked_m5_plan_cannot_start_and_returns_409(self):
+        from spec2plan.pipeline import GenerationOptions
+
+        bundle = service.generate_from_spec(
+            "# 登录规格\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n",
+            project_name="登录门禁",
+            source_name="login-gate.md",
+            options=GenerationOptions(
+                acceptance_contract={
+                    "requirements": {
+                        "FR-001": [
+                            {
+                                "text": "登录成功返回 200",
+                                "method": "Test",
+                                "commands": ["pytest tests/test_auth.py -q"],
+                                "probes": ["harness/login.ok"],
+                            }
+                        ]
+                    }
+                }
+            ),
+        )
+        plan = plan_from_taskplan(bundle.task_plan, orchestrate=False)
+        plan_id = "blocked-m5-plan"
+        app_module.store.save(plan_id, plan)
+        from dataclasses import replace
+        from config import load_settings
+
+        with patch(
+            'app.load_settings',
+            return_value=replace(load_settings(), execution_backend='simulated'),
+        ):
+            response = self.client.post(
+                f'/api/plan/{plan_id}/execution/start', json={}
+            )
+            self.assertEqual(response.status_code, 409)
+            payload = response.get_json()
+            self.assertEqual(payload.get("code"), "plan_not_execution_ready")
+
+            approved = self.client.post(
+                f'/api/plan/{plan_id}/approval',
+                json={'reviewer': 'qa-lead', 'scope': '预发环境'},
+            )
+            self.assertEqual(approved.status_code, 200, approved.get_json())
+            self.assertTrue(approved.get_json().get('execution_ready'))
+            started = self.client.post(
+                f'/api/plan/{plan_id}/execution/start', json={}
+            )
+            self.assertEqual(started.status_code, 200, started.get_json())
 
 
 if __name__ == "__main__":

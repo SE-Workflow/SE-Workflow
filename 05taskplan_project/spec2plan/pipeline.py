@@ -38,7 +38,8 @@ class GenerationOptions:
     owner: str = ""
     approver: str = ""
     granularity: str = "medium"
-    max_tasks: int = 0
+    # 大型规格的默认硬预算；显式传 0 表示不限制（CLI/API 可覆盖）。
+    max_tasks: int = 120
     agents: list[Agent] | list[dict[str, Any]] | None = None
     baseline_keys: set[str] | None = None
     baseline_label: str = ""

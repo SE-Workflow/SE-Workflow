@@ -19,9 +19,8 @@
 ## Python 用法
 
 ```python
-import taskplan_m5
 from spec2plan.pipeline import GenerationOptions
-from taskplan_service import service
+from taskplan_service import service, approve_taskplan
 
 bundle = service.generate_from_handoff(
     handoff=handoff_dict,      # 可为 None（仅需求规格）
@@ -54,6 +53,16 @@ options = GenerationOptions(
 )
 bundle = service.generate_from_spec(
     open("design.md", encoding="utf-8").read(), options=options
+)
+
+# 结构通过但审计/就绪为 conditional 时，必须显式人工放行才能进入执行。
+# reviewer / scope / approved_at 会写入 validation_result.approval，
+# 同时刷新 delivery 清单；结构未通过或 release blocked 时拒绝放行。
+approve_taskplan(
+    bundle.task_plan,
+    reviewer="release-manager",
+    scope="预发环境第一批次",
+    note="conditional 审计项已在评审会确认",
 )
 ```
 
@@ -108,7 +117,7 @@ pip install -e "05taskplan_project[api]"
 spec2plan-api
 ```
 
-默认监听 `127.0.0.1:8020`，数据写到 `05taskplan_project/data/taskplans`，模型配置写到 `SPEC2PLAN_SETTINGS_DIR` 或 `~/.spec2plan`。可复制 `05taskplan_project/api.env.example` 为 `.env`；启动时会读取当前目录或模块目录下的 `.env`。
+默认监听 `127.0.0.1:8020`，数据写到 `~/.spec2plan/taskplans`（可用 `TASKPLAN_DATA_DIR` 覆盖），模型配置写到 `SPEC2PLAN_SETTINGS_DIR` 或 `~/.spec2plan`。可复制 `05taskplan_project/api.env.example` 为 `.env`；启动时会读取当前目录或模块目录下的 `.env`。
 
 ### 关键环境变量
 
@@ -116,7 +125,9 @@ spec2plan-api
 |---|---|
 | `TASKPLAN_API_HOST` / `TASKPLAN_API_PORT` | 监听地址与端口，默认 `127.0.0.1:8020` |
 | `TASKPLAN_API_KEY` | API Key；设置后所有非公开接口要求 `X-API-Key`。未设置时只接受本机请求 |
-| `TASKPLAN_DATA_DIR` | TaskPlan 存储目录 |
+| `TASKPLAN_TRUST_PROXY` | 置 `1` 才信任 `X-Forwarded-For` / `X-Real-IP`；默认不信任，避免本机反向代理把远程请求伪装成本机 |
+| `TASKPLAN_TRUSTED_PROXIES` | 可信代理地址列表（逗号分隔，如 `127.0.0.1`）；配合 `TASKPLAN_TRUST_PROXY=1` 使用 |
+| `TASKPLAN_DATA_DIR` | TaskPlan 存储目录，默认 `~/.spec2plan/taskplans` |
 | `SPEC2PLAN_SETTINGS_DIR` | 模型 Provider/密钥/路由配置目录 |
 | `TASKPLAN_MAX_CONCURRENT` | 同时生成数，默认 2；超过返回 429 |
 | `LOG_LEVEL` | 日志级别 |
@@ -138,6 +149,7 @@ spec2plan-api
 | `GET` | `/api/v1/task-plans/<plan_id>/documents/json` | 下载原始 TaskPlan JSON（不套 envelope） |
 | `GET` | `/api/v1/task-plans/<plan_id>/documents/md?doc=tasks\|orchestration` | 下载原始任务分解/编排 Markdown |
 | `POST` | `/api/v1/task-plans/<plan_id>/freeze` | 冻结计划；支持 `If-Match` 或请求体 `revision` 乐观锁 |
+| `POST` | `/api/v1/task-plans/<plan_id>/approve` | 人工放行 conditional 计划；请求体需 `reviewer`、`scope`，可选 `note`、`basis`、`revision` |
 | `GET` | `/api/v1/task-plans/<plan_id>/advisories` | 读取模型 advisory 记录 |
 | `POST` | `/api/v1/task-plans/<plan_id>/review` | 对已保存计划执行模型复核；`persist=true` 默认保存 advisory |
 | `POST` | `/api/v1/spec-insights` | 规格理解提案：歧义、候选需求、验收缺口；可传 `plan_id` 绑定已保存计划 |
@@ -169,6 +181,20 @@ POST /api/v1/task-plans/from-spec
 ```
 
 `model_review=true` 会在确定性计划生成后调用 `plan_review`；模型不可用或返回非法 JSON 时，计划仍成功返回，响应里的 `advisory.status=failed` 和 `warnings` 会显式记录失败，不会把模型失败伪装成通过。
+
+人工放行示例：
+
+```json
+POST /api/v1/task-plans/<plan_id>/approve
+{
+  "reviewer": "release-manager",
+  "scope": "预发环境第一批次",
+  "note": "conditional 审计项已在评审会逐条确认",
+  "basis": "评审记录 CR-2026-012"
+}
+```
+
+只有 `passed=true`、`release_status=ready`、且审计/就绪不是 blocked 的计划可放行；放行后 `validation_result.execution_ready=true`，并保留原审计分数和 approval 证据。
 
 ### Provider 与用途路由
 

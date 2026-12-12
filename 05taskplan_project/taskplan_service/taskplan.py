@@ -85,11 +85,11 @@ def _clean(value: object) -> str:
     return " ".join(str(value or "").split()).strip()
 
 
-def _short_title(title: str, *, limit: int = 0) -> str:
+def _short_title(title: str, *, limit: int = 56) -> str:
     """标题里只保留“做什么”，把验收正文留在描述里。
 
-    默认不截断：任务标题是执行者识别工作的主键，不能在 60/72 字符处
-    静默改义；界面如需省略由 CSS/表格列宽处理，而不是改数据。
+    TaskPlan 的标题是下游派工索引，默认压到 56 字符以内；完整需求文本
+    仍保留在 description、requirement_ids 和 source_refs，不会因标题省略而丢失。
     """
     text = _clean(title)
     for marker in ("；验收：", "; 验收：", "；验证：", "；测试报告"):
@@ -372,6 +372,20 @@ def _orchestration_payload(plan: Any) -> dict:
     return {
         "engine": "spec2plan",
         "policy": "spec2plan-resource-aware",
+        "parallelization": {
+            "policy": "resource-aware",
+            "dependency_strategy": "semantic-prerequisites-only",
+            "wave_count": len(list(plan.execution_waves or [])),
+            "max_parallelism": max(
+                (
+                    len(list(wave.get("tasks") or []))
+                    for wave in (plan.execution_waves or [])
+                    if isinstance(wave, dict)
+                ),
+                default=1,
+            ),
+            "note": "依赖只表达真实写域/契约/验证前置，不以线性顺序替代可并行工作。",
+        },
         "generated_at": plan.generated_at,
         "assignments": assignments,
         "critical_path": list(plan.critical_path),
@@ -781,6 +795,71 @@ def refresh_delivery_manifest(task_plan: dict[str, Any]) -> dict[str, Any]:
     return task_plan
 
 
+def approve_taskplan(
+    task_plan: dict[str, Any],
+    *,
+    reviewer: str,
+    scope: str,
+    note: str = "",
+    basis: str = "",
+) -> dict[str, Any]:
+    """记录人工放行，把“结构通过但审计/就绪 conditional”的计划转为可执行。
+
+    放行不是绕过结构门禁：只有 ``passed=true``、``release_status=ready`` 且
+    审计/就绪不是 blocked 的计划才能审批。审批记录 reviewer、scope、
+    timestamp 与依据，并写入 validation_result 和 delivery 清单。
+    """
+    reviewer = str(reviewer or "").strip()
+    scope = str(scope or "").strip()
+    if not reviewer:
+        raise ValueError("人工放行必须记录 reviewer。")
+    if not scope:
+        raise ValueError("人工放行必须记录 scope（放行范围/批次/风险接受范围）。")
+    validation = task_plan.get("validation_result")
+    if not isinstance(validation, dict):
+        raise ValueError("TaskPlan 缺少 validation_result，不能人工放行。")
+    if validation.get("passed") is not True:
+        raise ValueError("TaskPlan 结构校验未通过，不能人工放行。")
+    if str(validation.get("release_status") or "") != "ready":
+        raise ValueError("发布基线未 ready，不能人工放行。")
+    audit_status = str(validation.get("audit_status") or "")
+    readiness_status = str(validation.get("readiness_status") or "")
+    if audit_status == "blocked" or readiness_status == "blocked":
+        raise ValueError("审计或规格就绪为 blocked，不能由人工绕过。")
+    if int(validation.get("acceptance_total") or 0) <= 0:
+        raise ValueError("TaskPlan 没有需求级验收，不能人工放行。")
+    approved_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    approval = {
+        "decision": "approved",
+        "reviewer": reviewer,
+        "scope": scope,
+        "approved_at": approved_at,
+        "note": str(note or "").strip(),
+        "basis": str(basis or "").strip(),
+        "previous_execution_ready": bool(validation.get("execution_ready")),
+        "audit_status": audit_status,
+        "readiness_status": readiness_status,
+        "release_status": "ready",
+    }
+    validation = dict(validation)
+    validation["approval"] = approval
+    validation["execution_ready"] = True
+    gate = dict(validation.get("execution_gate") or {})
+    gate.update(
+        {
+            "ready": True,
+            "approved_by_human": True,
+            "requires_human_approval": False,
+            "approval_scope": scope,
+        }
+    )
+    validation["execution_gate"] = gate
+    task_plan["validation_result"] = validation
+    task_plan["approval"] = approval
+    task_plan["updated_at"] = approved_at
+    return refresh_delivery_manifest(task_plan)
+
+
 def verify_delivery_manifest(task_plan: dict[str, Any]) -> dict[str, Any]:
     """校验交付三件套的哈希、版本和完整性；只做完整性校验。
 
@@ -985,6 +1064,8 @@ def _validate(
     plan: Any,
     tasks: list[dict],
     acceptance_index: dict[str, list[dict[str, str]]],
+    *,
+    approval: dict[str, Any] | None = None,
 ) -> dict:
     requirement_ids = [item.requirement_id for item in context.requirements]
     # 来源必须回到原始输入。``compose_spec`` 会重新拼装设计章节，若拿它
@@ -1200,11 +1281,23 @@ def _validate(
         and acceptance_coverage == 100.0
         and not requirements_without_acceptance
     )
+    approved_by_human = bool(
+        isinstance(approval, dict)
+        and str(approval.get("decision") or "") == "approved"
+        and str(approval.get("reviewer") or "").strip()
+        and str(approval.get("scope") or "").strip()
+        and str(approval.get("approved_at") or "").strip()
+    )
     execution_ready = bool(
         passed
-        and audit_status == "ready"
         and release_status == "ready"
-        and readiness_status in {"ready", "approved"}
+        and (
+            (
+                audit_status == "ready"
+                and readiness_status in {"ready", "approved"}
+            )
+            or approved_by_human
+        )
     )
 
     checks = [
@@ -1278,6 +1371,17 @@ def _validate(
         "passed": bool(passed),
         "structural_passed": bool(passed),
         "execution_ready": execution_ready,
+        "execution_gate": {
+            "ready": bool(execution_ready),
+            "requires_human_approval": bool(
+                passed
+                and release_status == "ready"
+                and audit_status != "ready"
+                and readiness_status not in {"ready", "approved"}
+            ),
+            "approved_by_human": approved_by_human,
+        },
+        "approval": approval,
         "score": round(score, 1),
         "audit_status": audit_status,
         "audit_score": audit_score,

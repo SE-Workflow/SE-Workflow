@@ -59,8 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-tasks",
         type=int,
-        default=0,
-        help="任务数上限；0 表示不设上限（推荐），正数只在可合并范围内生效，不会截断追溯链",
+        default=120,
+        help="任务数硬预算；默认 120，0 表示不设上限；超出时按相邻工作单元合并，保留需求/验收/来源",
     )
     parser.add_argument("--agents", default="", help="可选 agents.json，自定义角色/效率/技能")
     parser.add_argument(

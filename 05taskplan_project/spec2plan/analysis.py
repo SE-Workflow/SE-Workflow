@@ -1316,11 +1316,11 @@ def _requirement_task_title(req_id: str, kind: str, text: str) -> str:
             flags=re.IGNORECASE,
         )
         clause = re.sub(r"^[^\w\u4e00-\u9fff]+", "", clause)
-        candidate = _short_title(clause, 0)
+        candidate = _short_title(clause, 32)
         words = re.findall(r"[A-Za-z0-9]+", candidate)
         if len(candidate) >= 12 and (len(words) >= 2 or not words):
             summary = candidate
-    summary = _short_title(summary, 0)
+    summary = _short_title(summary, 32)
     prefixes = {
         "test": "验证",
         "docs": "文档更新",
@@ -2733,6 +2733,96 @@ def _derived_delivery_units(
     return docs, release
 
 
+def _merge_work_units(left: WorkUnit, right: WorkUnit) -> WorkUnit:
+    """预算兜底合并两个工作单元，保留需求、验收和来源，不截断追溯。"""
+    tags = list(dict.fromkeys(list(left.tags) + list(right.tags) + ["budget-merged"]))
+    return WorkUnit(
+        key=f"budget:{left.key}+{right.key}",
+        title=_short_title(f"{left.title}；{right.title}", 52),
+        description=(left.description.rstrip() + "\n" + right.description.rstrip()).strip(),
+        workstream=left.workstream,
+        role=left.role,
+        kind=left.kind,
+        priority=left.priority if left.priority == "P0" or right.priority != "P0" else right.priority,
+        effort=round(min(10.0, float(left.effort) + float(right.effort)), 1),
+        sources=list(
+            {
+                (source.section, tuple(source.heading_path), source.line, source.quote, source.derived): source
+                for source in (list(left.sources) + list(right.sources))
+            }.values()
+        ),
+        requirement_ids=list(
+            dict.fromkeys(list(left.requirement_ids) + list(right.requirement_ids))
+        ),
+        symbols=list(dict.fromkeys(list(left.symbols) + list(right.symbols))),
+        item_count=int(left.item_count or 0) + int(right.item_count or 0),
+        section_key=left.section_key or right.section_key,
+        section_uid=left.section_uid or right.section_uid,
+        section_line=min(
+            [line for line in (left.section_line, right.section_line) if line > 0],
+            default=0,
+        ),
+        sequence_group=left.sequence_group or right.sequence_group,
+        tags=tags,
+        acceptance=list(dict.fromkeys(list(left.acceptance) + list(right.acceptance))),
+        phase=left.phase,
+        milestone=left.milestone or right.milestone,
+        quality_gate=left.quality_gate or right.quality_gate,
+        estimate_basis=(
+            f"预算合并：{left.key} + {right.key}；保留需求、验收和来源。"
+        ),
+        estimate_confidence="low",
+        risk_note=(left.risk_note or right.risk_note),
+        scope_paths=list(dict.fromkeys(list(left.scope_paths) + list(right.scope_paths))),
+        verification_method=left.verification_method or right.verification_method,
+        verification_statement=left.verification_statement or right.verification_statement,
+        verification_environment=(
+            left.verification_environment or right.verification_environment
+        ),
+        verification_commands=list(
+            dict.fromkeys(list(left.verification_commands) + list(right.verification_commands))
+        ),
+        verification_probes=list(
+            dict.fromkeys(list(left.verification_probes) + list(right.verification_probes))
+        ),
+        evidence_required=list(
+            dict.fromkeys(list(left.evidence_required) + list(right.evidence_required))
+        ),
+    )
+
+
+def _enforce_hard_budget(units: list[WorkUnit], max_tasks: int) -> list[WorkUnit]:
+    """按最大任务数硬性合并相邻工作单元；返回不超过预算的列表。
+
+    只合并相邻/同类单元，优先保留章节和阶段边界；需求 ID、验收、来源全部
+    并集，绝不为了预算丢需求。达到预算后停止，避免把整张规格压成一个
+    不可执行的大任务。
+    """
+    merged = list(units)
+    while max_tasks > 0 and len(merged) > max_tasks:
+        best: tuple[int, int, int] | None = None
+        for index in range(len(merged) - 1):
+            left, right = merged[index], merged[index + 1]
+            same_kind = left.kind == right.kind
+            same_phase = left.phase == right.phase
+            score = (
+                0 if same_kind and same_phase else
+                1 if same_kind else
+                2 if same_phase else
+                3
+            )
+            candidate = (score, left.item_count + right.item_count, index)
+            if best is None or candidate < best:
+                best = candidate
+        if best is None:
+            break
+        index = best[2]
+        merged[index : index + 2] = [
+            _merge_work_units(merged[index], merged[index + 1])
+        ]
+    return merged
+
+
 def _coalesce(units: list[WorkUnit], max_tasks: int) -> tuple[list[WorkUnit], list[str]]:
     warnings: list[str] = []
     requirement_units = [unit for unit in units if unit.kind == "requirement"]
@@ -2801,8 +2891,17 @@ def _coalesce(units: list[WorkUnit], max_tasks: int) -> tuple[list[WorkUnit], li
             non_verification_units + requirement_groups + merged_verification
         )
     if len(merged_units) > max_tasks:
-        # 任务预算不能以丢弃需求或验证为代价。低于可执行下限时保留完整计划，
-        # 让评审者提高预算或人工拆分，而不是静默截断追溯链。
+        # 任务预算不能以丢弃需求或验证为代价。先对相邻工作单元做硬预算
+        # 合并（保留全部 requirement_ids / acceptance / sources），仍超限时
+        # 才提示提高预算，而不是静默截断追溯链。
+        before_budget = len(merged_units)
+        merged_units = _enforce_hard_budget(merged_units, max_tasks)
+        if len(merged_units) < before_budget:
+            warnings.append(
+                f"工作单元 {len(units)} 个，超过 max_tasks={max_tasks}；"
+                f"已按硬预算合并到 {len(merged_units)} 个，需求、验收和来源保持并集。"
+            )
+    if len(merged_units) > max_tasks:
         warnings.append(
             f"工作单元 {len(units)} 个，按章节/验证方法合并后仍为 {len(merged_units)} 个，"
             f"超过上限 {max_tasks}；为保证追溯完整未截断任务，请提高 --max-tasks 或人工评审。"

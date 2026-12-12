@@ -45,7 +45,9 @@ def _default_data_dir() -> Path:
     configured = str(os.environ.get("TASKPLAN_DATA_DIR") or "").strip()
     if configured:
         return Path(configured).expanduser()
-    return Path(__file__).resolve().parents[1] / "data" / "taskplans"
+    # 安装为 wheel / 只读站点包时，包目录内的 data 不可写；默认落到用户
+    # 数据目录，同时允许 TASKPLAN_DATA_DIR 显式覆盖。
+    return Path.home() / ".spec2plan" / "taskplans"
 
 
 class TaskPlanStore:

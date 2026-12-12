@@ -15,11 +15,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import taskplan_m5  # noqa: E402,F401
 from taskplan_service.api import BODY_LIMIT, create_app  # noqa: E402
 
 SPEC_TEXT = (
@@ -133,6 +132,51 @@ class StandaloneApiTests(unittest.TestCase):
         self.assertIn("/model-providers", openapi.get_json()["paths"])
         docs = self.client.get("/api/v1/docs")
         self.assertIn("Spec2Plan M5 API", docs.get_data(as_text=True))
+
+    def test_manual_approval_turns_conditional_plan_executable(self) -> None:
+        contract = {
+            "requirements": {
+                "FR-001": [
+                    {
+                        "text": "登录成功返回 200 且包含会话 Cookie",
+                        "method": "Test",
+                        "commands": ["pytest tests/test_auth.py -q"],
+                        "probes": ["harness/login.ok"],
+                    }
+                ],
+                "FR-002": [
+                    {
+                        "text": "审计日志包含用户、时间、结果",
+                        "method": "Test",
+                        "commands": ["pytest tests/test_audit.py -q"],
+                        "probes": ["harness/audit.ok"],
+                    }
+                ],
+            }
+        }
+        response = self.client.post(
+            "/api/v1/task-plans/from-spec",
+            json={"spec_text": SPEC_TEXT, "acceptance_contract": contract},
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        task_plan = response.get_json()["data"]["task_plan"]
+        plan_id = task_plan["plan_id"]
+        validation = task_plan["validation_result"]
+        self.assertTrue(validation["passed"])
+        self.assertFalse(validation["execution_ready"])
+        approved = self.client.post(
+            f"/api/v1/task-plans/{plan_id}/approve",
+            json={
+                "reviewer": "qa-lead",
+                "scope": "内部预发环境",
+                "note": "审计条件项已人工确认",
+            },
+        )
+        self.assertEqual(approved.status_code, 200, approved.get_json())
+        body = approved.get_json()["data"]
+        self.assertTrue(body["execution_ready"])
+        self.assertEqual(body["approval"]["reviewer"], "qa-lead")
+        self.assertTrue(body["task_plan"]["validation_result"]["execution_ready"])
 
     def test_spec_alias_and_filename_are_accepted(self) -> None:
         response = self.client.post(
@@ -272,6 +316,31 @@ class StandaloneApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.get_json()["code"], "auth_required")
+
+    def test_forwarded_remote_is_not_treated_as_loopback_without_trust(self) -> None:
+        proxy_app = create_app(
+            testing=False,
+            api_key="",
+            data_dir=self.base / "proxy-data",
+            settings_dir=self.base / "proxy-settings",
+        )
+        client = proxy_app.test_client()
+        response = client.get(
+            "/api/v1/model-providers",
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            headers={"X-Forwarded-For": "10.1.2.3"},
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.get_json()["code"], "auth_required")
+
+        proxy_app.config["TASKPLAN_TRUST_PROXY"] = "1"
+        proxy_app.config["TASKPLAN_TRUSTED_PROXIES"] = "127.0.0.1"
+        trusted = client.get(
+            "/api/v1/model-providers",
+            environ_base={"REMOTE_ADDR": "127.0.0.1"},
+            headers={"X-Forwarded-For": "127.0.0.1"},
+        )
+        self.assertEqual(trusted.status_code, 200)
 
     def test_generation_busy_returns_429(self) -> None:
         slots = self.app.extensions["taskplan_api"]["generation_slots"]

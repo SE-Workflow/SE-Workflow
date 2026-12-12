@@ -253,8 +253,19 @@
         <button class="btn-ghost" type="button" data-trace-view="graph">返回任务详情</button>
       </div>
       {% set demo_blocked = settings.execution_backend == 'http' and plan.meta.mock_demo %}
+      {% set taskplan_validation = (plan.get('task_decomposition') or {}).get('validation_result', {}) %}
+      {% set execution_ready = taskplan_validation.get('execution_ready', true) %}
+      {% set execution_gate_blocked = taskplan_validation and not execution_ready %}
       {% if demo_blocked %}
       <p class="notice"><b>此任务是课程演示。</b> 当前配置为外部 Agent 执行。请在配置中将执行方式改为模拟，重启后即可运行课程演示。</p>
+      {% elif execution_gate_blocked %}
+      <p class="notice"><b>计划未通过执行就绪门禁。</b> 结构校验或审计/发布门禁未达到执行基线，开始时会被服务端拒绝（409）。请先关闭缺口，或记录 reviewer / scope 做人工放行。</p>
+      <div class="toolbar-group">
+        <input class="input" id="approval-reviewer" placeholder="reviewer" aria-label="reviewer">
+        <input class="input" id="approval-scope" placeholder="scope（放行范围）" aria-label="scope">
+        <button class="btn-mini" type="button" id="btn-approve">人工放行</button>
+        <span class="muted" id="approval-status" role="status"></span>
+      </div>
       {% elif settings.execution_backend == 'http' %}
       <p class="notice"><b>当前选择：外部 Agent 执行</b>。每项任务会发送给你配置的执行服务，实际开发能力和交付物由该服务提供。接入接口不代表真实开发已经验收通过。</p>
       {% else %}
@@ -262,7 +273,7 @@
       {% endif %}
       <ol class="execution-guide"><li>先在“工作流程图”中检查任务依赖和负责人。</li><li>点击下方“开始执行”，查看进度；需要你决定时会暂停提示。</li><li>完成后展开任务查看结果，也可下载本次执行记录。</li></ol>
     <div class="toolbar-group exec-toolbar-group">
-      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if demo_blocked %}disabled{% endif %}>▶ 开始执行</button>
+      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if demo_blocked or execution_gate_blocked %}disabled{% endif %}>▶ 开始执行</button>
       <button class="btn-mini" type="button" id="btn-execute-stop" hidden>■ 停止</button>
       <label class="switch exec-demo-switch" title="演示连续自我调整与人工干预" {% if settings.execution_backend == 'http' %}hidden{% endif %}>
         <input type="checkbox" id="exec-inject-conflict"> 模拟冲突

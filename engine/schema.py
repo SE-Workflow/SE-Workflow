@@ -767,6 +767,31 @@ def _normalize_meta(meta: dict | None) -> dict:
         "task_plan_version": meta.get("task_plan_version"),
         "source_project_id": _text(meta.get("source_project_id"), 80),
         "source_requirement_version": _text(meta.get("source_requirement_version"), 40),
+        "execution_ready": (
+            bool(meta.get("execution_ready"))
+            if isinstance(meta.get("execution_ready"), bool)
+            else None
+        ),
+        "execution_gate": _text(meta.get("execution_gate"), 40),
+        "acceptance_total": (
+            int(meta.get("acceptance_total"))
+            if isinstance(meta.get("acceptance_total"), (int, float))
+            and not isinstance(meta.get("acceptance_total"), bool)
+            else None
+        ),
+        "acceptance_covered": (
+            int(meta.get("acceptance_covered"))
+            if isinstance(meta.get("acceptance_covered"), (int, float))
+            and not isinstance(meta.get("acceptance_covered"), bool)
+            else None
+        ),
+        "audit_status": _text(meta.get("audit_status"), 40),
+        "release_status": _text(meta.get("release_status"), 40),
+        "readiness_status": _text(meta.get("readiness_status"), 40),
+        "approval": (
+            dict(meta.get("approval") or {})
+            if isinstance(meta.get("approval"), dict) else {}
+        ),
         "orchestrator": dict(meta.get("orchestrator") or {}) if isinstance(meta.get("orchestrator"), dict) else {},
         "orchestration_config": (
             dict(meta.get("orchestration_config") or {})

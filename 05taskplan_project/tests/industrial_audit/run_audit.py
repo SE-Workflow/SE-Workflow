@@ -23,8 +23,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO))
-import taskplan_m5  # noqa: E402
+MODULE_ROOT = Path(__file__).resolve().parents[2]
+for path in (REPO, MODULE_ROOT):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from taskplan_service import service  # noqa: E402
 
 CORPUS = ROOT / "tests" / "fixtures" / "industrial_specs"
 SOURCES = CORPUS / "sources.json"
@@ -187,7 +191,7 @@ def analyze_one(row: dict) -> dict:
         "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
     }
     try:
-        bundle = taskplan_m5.generate_from_spec(
+        bundle = service.generate_from_spec(
             text,
             source_name=row["file"],
             project_name=row["title"],
