@@ -212,9 +212,24 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         from dataclasses import replace
         from config import load_settings
 
+        # 模拟执行只验证任务/依赖结构：conditional 计划可以直接演示。
         with patch(
             'app.load_settings',
             return_value=replace(load_settings(), execution_backend='simulated'),
+        ):
+            simulated = self.client.post(
+                f'/api/plan/{plan_id}/execution/start', json={}
+            )
+            self.assertEqual(simulated.status_code, 200, simulated.get_json())
+
+        # 真实 HTTP 执行必须通过就绪门禁：未放行 409，人工放行后 200。
+        with patch(
+            'app.load_settings',
+            return_value=replace(
+                load_settings(),
+                execution_backend='http',
+                execution_endpoint='http://unused.invalid',
+            ),
         ):
             response = self.client.post(
                 f'/api/plan/{plan_id}/execution/start', json={}
@@ -233,6 +248,84 @@ class TaskDecompositionPanelTests(unittest.TestCase):
                 f'/api/plan/{plan_id}/execution/start', json={}
             )
             self.assertEqual(started.status_code, 200, started.get_json())
+
+    def test_structure_failed_plan_cannot_start_even_if_execution_ready_true(self):
+        from spec2plan.pipeline import GenerationOptions
+
+        bundle = service.generate_from_spec(
+            "# 登录规格\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n",
+            project_name="结构门禁",
+            source_name="structure-gate.md",
+            options=GenerationOptions(
+                acceptance_contract={
+                    "requirements": {
+                        "FR-001": [{"text": "登录成功返回 200", "method": "Test"}]
+                    }
+                }
+            ),
+        )
+        plan = plan_from_taskplan(bundle.task_plan, orchestrate=False)
+        validation = plan["task_decomposition"]["validation_result"]
+        validation["passed"] = False
+        validation["execution_ready"] = True
+        plan_id = "structure-failed-plan"
+        app_module.store.save(plan_id, plan)
+        from dataclasses import replace
+        from config import load_settings
+
+        for backend, endpoint in (
+            ('simulated', ''),
+            ('http', 'http://unused.invalid'),
+        ):
+            with patch(
+                'app.load_settings',
+                return_value=replace(
+                    load_settings(),
+                    execution_backend=backend,
+                    execution_endpoint=endpoint,
+                ),
+            ):
+                response = self.client.post(
+                    f'/api/plan/{plan_id}/execution/start', json={}
+                )
+                self.assertEqual(response.status_code, 409, (backend, response.get_json()))
+                self.assertIn('passed=false', response.get_json().get('detail', ''))
+
+    def test_save_without_task_decomposition_keeps_snapshot_and_versions_in_sync(self):
+        resp = self.client.post(
+            '/tools/planner/from-spec',
+            data={'spec_text': '# 规格\n\n## 需求\n\n### REQ-001 登录\n系统必须支持登录。\n验收：登录成功返回令牌。\n'},
+        )
+        self.assertEqual(resp.status_code, 302)
+        import re as _re
+        plan_id = _re.search(r'/result/([^/?#]+)', resp.headers['Location']).group(1)
+        before = self.client.get(f'/api/v1/task-plans/{plan_id}').get_json()['data']
+        plan = self.client.get(f'/api/plan/{plan_id}').get_json()['plan']
+        old_revision = int(before.get('revision') or 1)
+        plan['nodes'][0]['name'] = '编辑后的任务标题'
+        plan.pop('task_decomposition', None)  # 旧前端只回传图字段
+        saved = self.client.put(f'/api/plan/{plan_id}', json={'plan': plan})
+        self.assertEqual(saved.status_code, 200, saved.get_json())
+        after = self.client.get(f'/api/v1/task-plans/{plan_id}').get_json()['data']
+        self.assertEqual(int(after['revision']), old_revision + 1)
+        self.assertEqual(
+            int(saved.get_json()['plan']['meta']['revision']), int(after['revision'])
+        )
+        self.assertIn('编辑后的任务标题', [t.get('title') for t in after['tasks']])
+
+    def test_legacy_snapshot_id_alias_and_removed_source_endpoints(self):
+        # snapshot_id 是 run_id 的历史别名：格式错误时错误信息一致，
+        # 合法但不存在的 run 返回 409/404 而不是“run_id 必填”。
+        resp = self.client.post('/api/v1/task-plans/generate', json={'snapshot_id': 'not-hex'})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn('run_id', resp.get_json()['error'])
+        legacy = self.client.post('/api/task-plans/generate', json={'snapshot_id': 'not-hex'})
+        self.assertEqual(legacy.status_code, 400)
+        gone = self.client.post('/api/integrations/requirements/connect', json={})
+        self.assertEqual(gone.status_code, 410)
+        self.assertEqual(gone.get_json().get('code'), 'legacy_requirements_source_removed')
+        snapshots = self.client.get('/api/snapshots')
+        self.assertEqual(snapshots.status_code, 410)
 
 
 if __name__ == "__main__":

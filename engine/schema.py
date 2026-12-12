@@ -1385,23 +1385,21 @@ def rebuild_plan(plan: dict) -> dict:
     )
     if plan.get("meta", {}).get("orchestration_summary"):
         rebuilt["meta"]["orchestration_summary"] = plan["meta"]["orchestration_summary"]
+    if isinstance(plan.get("task_decomposition"), dict) and not meta.get("mock_demo"):
+        rebuilt["task_decomposition"] = plan["task_decomposition"]
+        # 只要带 M5 TaskPlan 快照，保存就必须回到 M5 重排并同步快照版本；
+        # 不能按 engine 标签猜测，也不能失败后静默保留旧快照——否则平台
+        # 显示第 2 版而统一 API 仍返回第 1 版。课程演示 legacy 快照除外。
+        try:
+            from .spec2plan_runtime import resequence
+
+            return resequence(rebuilt)
+        except Exception as exc:  # noqa: BLE001 - 保存失败必须显式，不允许版本分叉
+            raise ValidationError(
+                f"编辑后 TaskPlan 重排失败，保存已中止（平台与 API 版本保持一致）：{str(exc)[:300]}"
+            ) from exc
     if isinstance(plan.get("task_decomposition"), dict):
         rebuilt["task_decomposition"] = plan["task_decomposition"]
-        # M5（spec2plan）计划：排期必须回到 M5 重算，不能落到 HEFT 的容量口径。
-        task_plan = plan["task_decomposition"]
-        engine = str(
-            (task_plan.get("orchestration") or {}).get("engine")
-            or (plan.get("meta") or {}).get("engine")
-        )
-        if engine == "spec2plan":
-            try:
-                from .spec2plan_runtime import resequence
-
-                return resequence(rebuilt)
-            except Exception as exc:  # noqa: BLE001 - 失败时保留图指标并显式告警
-                rebuilt.setdefault("warnings", []).append(
-                    f"Spec2Plan 重排失败，已保留图指标：{str(exc)[:200]}"
-                )
 
     # 保存后重算 HEFT，而不是只重算 CPM：
     # 否则用户改完图，页面显示的仍是生成时的旧排期，甘特图与节点时间对不上。

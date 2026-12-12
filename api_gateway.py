@@ -41,8 +41,21 @@ def _is_loopback() -> bool:
     return str(request.remote_addr or "") in _LOOPBACK
 
 
+_LEGACY_API_PREFIXES = (
+    "/api/task-plans",
+    "/api/integrations/requirements",
+    "/api/snapshots",
+)
+
+
+def _is_external_api() -> bool:
+    """统一 API 与旧 backend 兼容入口都按外部 API 对待（鉴权/限流/日志）。"""
+    path = request.path
+    return path.startswith("/api/v1") or path.startswith(_LEGACY_API_PREFIXES)
+
+
 def _body_too_large():
-    if not request.path.startswith("/api/v1"):
+    if not _is_external_api():
         return None
     if request.method == "OPTIONS":
         return None
@@ -53,7 +66,7 @@ def _body_too_large():
 
 def _log_api_request(response):
     """结构化访问日志：只记录路径、状态、耗时与请求 ID，不记录请求体/Key。"""
-    if not request.path.startswith("/api/v1"):
+    if not _is_external_api():
         return response
     started = getattr(g, "api_started", None)
     elapsed = (time.monotonic() - started) * 1000 if started else -1.0
@@ -69,6 +82,35 @@ def _log_api_request(response):
         elapsed,
     )
     return response
+
+
+def _legacy_requirements_source_gone(**_kwargs):
+    """旧外部需求源连接接口已移除；给出明确迁移路径而不是 404。"""
+    return jsonify(
+        {
+            "error": "外部需求源连接 backend 已移除（410 Gone）。",
+            "code": "legacy_requirements_source_removed",
+            "migration": {
+                "需求运行": "/api/v1/requirements/runs",
+                "已审批规格生成 TaskPlan": "/api/v1/task-plans/generate（run_id，兼容 snapshot_id）",
+                "自定义规格直接生成": "/api/v1/task-plans/from-spec",
+            },
+        }
+    ), 410
+
+
+def _legacy_snapshots_gone(**_kwargs):
+    """旧快照接口由需求运行产物替代。"""
+    return jsonify(
+        {
+            "error": "旧快照接口已移除（410 Gone）。",
+            "code": "legacy_snapshots_removed",
+            "migration": {
+                "规格产物": "/api/v1/requirements/runs/<run_id>/artifacts",
+                "规格下载": "/api/v1/requirements/runs/<run_id>/spec.json",
+            },
+        }
+    ), 410
 
 
 def install_api_v1(app, remember) -> None:
@@ -108,13 +150,56 @@ def install_api_v1(app, remember) -> None:
         if view is not None:
             app.add_url_rule(rule, name, view, methods=methods)
 
+    # 旧 backend（FastAPI /api/task-plans）兼容入口：同一进程、同一
+    # PlanStore，返回原始 JSON（不套 v1 envelope），避免组内旧调用方 404。
+    legacy_aliases = [
+        ("/api/task-plans/generate", "legacy_task_plans_generate", "api_v1.task_plans_generate", ["POST"]),
+        ("/api/task-plans/import", "legacy_task_plans_import", "api_v1.task_plans_import", ["POST"]),
+        ("/api/task-plans", "legacy_task_plans_catalog", "api_v1.task_plans_catalog", ["GET"]),
+        ("/api/task-plans/<plan_id>", "legacy_task_plans_read", "api_v1.task_plans_read", ["GET"]),
+        ("/api/task-plans/<plan_id>/documents/<fmt>", "legacy_task_plans_document", "api_v1.task_plans_document", ["GET"]),
+        ("/api/task-plans/<plan_id>/resequence", "legacy_task_plans_resequence", "api_v1.task_plans_resequence", ["POST"]),
+        ("/api/task-plans/<plan_id>/freeze", "legacy_task_plans_freeze", "api_v1.task_plans_freeze", ["POST"]),
+    ]
+    for rule, name, endpoint, methods in legacy_aliases:
+        view = app.view_functions.get(endpoint)
+        if view is not None:
+            app.add_url_rule(rule, name, view, methods=methods)
+
+    # 外部需求源连接 backend 已随 M5 集成移除；保留显式迁移入口，
+    # 返回 410 + 新路径指引，而不是让旧调用方拿到含糊的 404。
+    app.add_url_rule(
+        "/api/integrations/requirements/<path:_rest>",
+        "legacy_requirements_source_gone",
+        _legacy_requirements_source_gone,
+        methods=["GET", "POST", "PUT", "DELETE"],
+    )
+    app.add_url_rule(
+        "/api/integrations/requirements",
+        "legacy_requirements_source_root_gone",
+        _legacy_requirements_source_gone,
+        methods=["GET", "POST"],
+    )
+    app.add_url_rule(
+        "/api/snapshots",
+        "legacy_snapshots_gone",
+        _legacy_snapshots_gone,
+        methods=["GET"],
+    )
+    app.add_url_rule(
+        "/api/snapshots/<path:_rest>",
+        "legacy_snapshots_rest_gone",
+        _legacy_snapshots_gone,
+        methods=["GET"],
+    )
+
     app.before_request(_authenticate)
     app.before_request(_body_too_large)
     app.after_request(_envelope)
 
 
 def _authenticate():
-    if not request.path.startswith("/api/v1"):
+    if not _is_external_api():
         return None
     g.api_started = time.monotonic()
     g.api_request_id = request.headers.get("X-Request-ID") or uuid4().hex
@@ -487,7 +572,8 @@ def task_plans_generate():
     from integrations.se_workflow_studio.source import approved_spec, design_bundle
 
     payload = request.get_json(silent=True) or {}
-    run_id = str(payload.get("run_id") or "")
+    # 兼容旧 backend 调用方：snapshot_id 是 run_id 的历史别名。
+    run_id = str(payload.get("run_id") or payload.get("snapshot_id") or "")
     version = str(payload.get("version") or "latest-approved")
     design_version = payload.get("design_version")
     acceptance_contract = payload.get("acceptance_contract")

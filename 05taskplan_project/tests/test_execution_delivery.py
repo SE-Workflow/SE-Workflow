@@ -167,8 +167,12 @@ class ExecutionDeliveryContractTests(unittest.TestCase):
         blocked = plan_from_taskplan(
             json.loads(json.dumps(self.bundle.task_plan)), orchestrate=False
         )
+        # 模拟执行只验证结构：conditional 计划可以演示推进。
+        simulated_state = ExecutionManager().start("simulated-plan", blocked)
+        self.assertEqual(simulated_state["status"], "running")
+        # 真实 HTTP 执行（executor 非 None）必须通过就绪门禁。
         with self.assertRaises(ExecutionGateError):
-            ExecutionManager().start("blocked-plan", blocked)
+            ExecutionManager(executor=object()).start("blocked-plan", blocked)
 
         contract_bundle = service.generate_from_spec(
             "# 登录规格\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n",

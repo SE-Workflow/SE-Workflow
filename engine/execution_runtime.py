@@ -37,12 +37,20 @@ class ExecutionGateError(ExecutionError):
     """TaskPlan 未通过执行就绪门禁。"""
 
 
-def _execution_gate_reason(plan: dict) -> str | None:
+def _execution_gate_reason(plan: dict, *, simulated: bool = False) -> str | None:
     """检查 M5 TaskPlan 的执行门禁，避免结构通过但不可执行的计划被运行。
 
     只对显式带 ``task_decomposition`` 的计划生效；普通 Studio 手工方案和
-    课程演示的 legacy TaskPlan 不在这里误伤。modern TaskPlan 必须带
-    ``execution_ready=true``，且不能出现零验收或未审批的阻断状态。
+    课程演示的 legacy TaskPlan 不在这里误伤。
+
+    两种模式：
+    - 模拟执行（simulated=True）：只检查结构有效性（validation 存在、
+      passed 不为 false），不要求审计/发布/验收就绪；用于演示与依赖验证。
+    - 真实 HTTP 执行：必须 ``execution_ready=true``，且不能出现零验收或
+      未审批的阻断状态。
+
+    结构校验优先于任何就绪字段：``passed=false`` 的计划即使带
+    ``execution_ready=true`` 也不允许执行。
     """
     decomposition = plan.get("task_decomposition")
     if not isinstance(decomposition, dict) or not decomposition:
@@ -53,6 +61,10 @@ def _execution_gate_reason(plan: dict) -> str | None:
         if meta.get("mock_demo"):
             return None
         return "TaskPlan 缺少 validation_result，无法证明执行就绪。"
+    if validation.get("passed") is False:
+        return "TaskPlan 结构校验未通过（passed=false）。"
+    if simulated:
+        return None
     if validation.get("execution_ready") is True:
         acceptance_total = validation.get("acceptance_total")
         if isinstance(acceptance_total, int) and acceptance_total <= 0:
@@ -107,19 +119,26 @@ class ExecutionManager:
 
     # ------------------------------------------------------------------
     def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
-        gate_reason = _execution_gate_reason(plan)
+        # 模拟执行（executor=None）只验证结构；真实 HTTP 执行走完整就绪门禁。
+        simulated = self.executor is None
+        gate_reason = _execution_gate_reason(plan, simulated=simulated)
         if gate_reason:
             raise ExecutionGateError(f"计划未通过执行就绪门禁：{gate_reason}")
         nodes = plan.get("nodes") or []
         if not nodes:
             raise ExecutionError("当前方案没有任务节点，无法执行")
         ids = [str(node.get("id")) for node in nodes if node.get("id")]
+        if len(set(ids)) != len(ids):
+            raise ExecutionError("任务节点 ID 重复，无法建立唯一执行顺序；请先修正任务图。")
         edges = [
             {"from": edge.get("from"), "to": edge.get("to")}
             for edge in (plan.get("edges") or [])
             if edge.get("from") in ids and edge.get("to") in ids
         ]
-        order = topological_order(ids, edges) or ids
+        order = topological_order(ids, edges)
+        if order is None:
+            # 依赖有环时不能按 id 顺序“假装执行”；显式拒绝并提示修图。
+            raise ExecutionError("任务依赖存在环，无法按依赖顺序执行；请先在工作流程图中断开循环依赖。")
         predecessors: dict[str, list[str]] = {item: [] for item in ids}
         for edge in edges:
             predecessors[edge["to"]].append(edge["from"])

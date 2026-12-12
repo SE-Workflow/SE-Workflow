@@ -540,6 +540,24 @@ def api_save_plan(plan_id: str):
     payload = request.get_json(silent=True)
     if not payload:
         return jsonify({"error": "请求体必须是 JSON"}), 400
+    # 前端/外部调用方可能只回传 nodes/edges 等图字段；TaskPlan 快照必须
+    # 以服务端当前版本为准继承，否则保存后统一 API 会读到旧版或直接 404。
+    payload_plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else payload
+    if (
+        isinstance(payload_plan, dict)
+        and not isinstance(payload_plan.get("task_decomposition"), dict)
+        and isinstance(task_plan, dict)
+        and task_plan
+    ):
+        payload_plan["task_decomposition"] = task_plan
+    # 课程演示标记以服务端为准：前端可能丢弃 meta.mock_demo，重建时
+    # 仍要按演示契约处理，避免 legacy 快照被当成现代计划强制重排。
+    if isinstance(payload_plan, dict) and (original.get("meta") or {}).get("mock_demo"):
+        payload_meta = payload_plan.get("meta")
+        if not isinstance(payload_meta, dict):
+            payload_meta = {}
+            payload_plan["meta"] = payload_meta
+        payload_meta["mock_demo"] = True
     from api_gateway import _current_revision, _expected_revision
 
     expected = _expected_revision(payload)
@@ -586,7 +604,9 @@ def api_save_plan(plan_id: str):
             task_revision = int(task_plan.get("revision") or old_revision)
         except (TypeError, ValueError):
             task_revision = old_revision
-        task_plan["revision"] = max(next_revision, task_revision + 1)
+        # resequence 已把 TaskPlan.revision 递增过时不再二次递增，
+        # 保证一次保存只前进一个修订号，平台与统一 API 版本一致。
+        task_plan["revision"] = max(next_revision, task_revision)
         meta["revision"] = task_plan["revision"]
         plan["task_decomposition"] = task_plan
     # 课程演示标记以保存前的原方案为准，避免编辑保存后丢失。

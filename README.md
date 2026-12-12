@@ -110,6 +110,13 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 
 旧 `/api/...` 路径继续保留，现有页面不受影响；新接入请统一使用 `/api/v1`。
 
+旧 backend（FastAPI）调用方兼容：
+
+- `POST /api/task-plans/generate`、`GET /api/task-plans[/<plan_id>]` 等旧路径映射到同一进程、同一 PlanStore，返回原始 JSON（不套 v1 envelope）。
+- `generate` 同时接受 `run_id` 与历史别名 `snapshot_id`。
+- 外部需求源连接接口（`/api/integrations/requirements/*`、`/api/snapshots*`）已随旧 backend 移除，保留显式迁移入口：返回 `410 Gone` 与新路径指引，不再是含糊的 404。
+- 兼容入口与 `/api/v1` 一样受 API Key / 请求体上限约束。
+
 ## Agent 编排、编排文档与任务执行
 
 - 外部包已复制到 `agent_orchestrator/`，纯标准库、无第三方运行时依赖；来源与 MIT 许可见 `agent_orchestrator/UPSTREAM.md`。
@@ -117,6 +124,7 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 - **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，节点仍然可点击编辑；「Agent 排期」Tab 复用同一份快照，不再二次重算。
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
+- **执行门禁分两种模式**：模拟执行只检查任务与依赖结构（节点唯一、无环、结构校验未失败），conditional 计划也可以演示推进；真实 HTTP 执行必须 `validation_result.execution_ready=true`（零验收、审计/发布 blocked 会被 409 拒绝），可先通过结果页或 `/api/plan/<id>/approval` 记录 reviewer/scope 人工放行。`passed=false` 的计划在两种模式下都不允许执行。
 - 相关代码：`engine/orchestrator_bridge.py`、`engine/agent_document.py`、`engine/execution_runtime.py`、`engine/pipeline.py`、`app.py`、`templates/result.html`、`static/js/result.js`。
 - API：`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
 
@@ -771,7 +779,7 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 python -m unittest discover -s tests -v
 ```
 
-测试覆盖：平台与契约用例 297 项、M5 任务分解与编排 60 项、M6 质量门禁 637 项（其中 4 项为可选外部依赖跳过）。最近一次完整回归：平台 + M5 357 项通过，M6 633 项通过、4 项跳过。
+测试覆盖：平台与契约用例、M5 任务分解与编排、M6 质量门禁 637 项（其中 4 项为可选外部依赖跳过）。最近一次完整回归：平台 + M5 365 项通过，M6 633 项通过、4 项跳过。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；

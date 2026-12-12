@@ -256,10 +256,19 @@
       {% set taskplan_validation = (plan.get('task_decomposition') or {}).get('validation_result', {}) %}
       {% set execution_ready = taskplan_validation.get('execution_ready', true) %}
       {% set execution_gate_blocked = taskplan_validation and not execution_ready %}
+      {% set http_gate_blocked = execution_gate_blocked and settings.execution_backend == 'http' %}
       {% if demo_blocked %}
       <p class="notice"><b>此任务是课程演示。</b> 当前配置为外部 Agent 执行。请在配置中将执行方式改为模拟，重启后即可运行课程演示。</p>
+      {% elif http_gate_blocked %}
+      <p class="notice"><b>计划未通过执行就绪门禁。</b> 真实 HTTP 执行要求结构校验、审计/发布门禁达到执行基线，开始时会被服务端拒绝（409）。请先关闭缺口，或记录 reviewer / scope 做人工放行；也可切换为模拟执行先验证任务与依赖。</p>
+      <div class="toolbar-group">
+        <input class="input" id="approval-reviewer" placeholder="reviewer" aria-label="reviewer">
+        <input class="input" id="approval-scope" placeholder="scope（放行范围）" aria-label="scope">
+        <button class="btn-mini" type="button" id="btn-approve">人工放行</button>
+        <span class="muted" id="approval-status" role="status"></span>
+      </div>
       {% elif execution_gate_blocked %}
-      <p class="notice"><b>计划未通过执行就绪门禁。</b> 结构校验或审计/发布门禁未达到执行基线，开始时会被服务端拒绝（409）。请先关闭缺口，或记录 reviewer / scope 做人工放行。</p>
+      <p class="notice"><b>当前选择：模拟执行。</b> 计划尚未通过审计/发布就绪门禁，模拟执行只验证任务与依赖结构，不代表可真实交付；切换为外部 Agent 执行前需先关闭缺口或人工放行。</p>
       <div class="toolbar-group">
         <input class="input" id="approval-reviewer" placeholder="reviewer" aria-label="reviewer">
         <input class="input" id="approval-scope" placeholder="scope（放行范围）" aria-label="scope">
@@ -273,7 +282,7 @@
       {% endif %}
       <ol class="execution-guide"><li>先在“工作流程图”中检查任务依赖和负责人。</li><li>点击下方“开始执行”，查看进度；需要你决定时会暂停提示。</li><li>完成后展开任务查看结果，也可下载本次执行记录。</li></ol>
     <div class="toolbar-group exec-toolbar-group">
-      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if demo_blocked or execution_gate_blocked %}disabled{% endif %}>▶ 开始执行</button>
+      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if demo_blocked or http_gate_blocked %}disabled{% endif %}>▶ 开始执行</button>
       <button class="btn-mini" type="button" id="btn-execute-stop" hidden>■ 停止</button>
       <label class="switch exec-demo-switch" title="演示连续自我调整与人工干预" {% if settings.execution_backend == 'http' %}hidden{% endif %}>
         <input type="checkbox" id="exec-inject-conflict"> 模拟冲突
