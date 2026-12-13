@@ -4,10 +4,41 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}SE Workflow Studio · 任务分解 + Agent 编排{% endblock %}</title>
-  <meta name="description" content="从已审批规格生成序图 TaskPlan，或由大模型完成任务分解；外部 HEFT 引擎完成 Agent 编排与调度，产出可编辑工作流程图、Agent 编排文档和可视化任务执行。">
+  <meta name="description" content="从已审批设计规格确定性生成任务分解计划，完成 Agent 指派与资源受限排期，产出可编辑工作流程图、任务分解文档、任务编排文档和可视化任务执行。">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%E2%97%88%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace.css') }}">
+  <script>
+  // 统一 API 鉴权配套：同源 /api/ 请求自动携带浏览器本地保存的 X-API-Key；
+  // 收到 401 时提示输入一次并重试。Key 只存在操作者浏览器 localStorage，
+  // 不进入页面 HTML、日志或 URL。
+  (function () {
+    var nativeFetch = window.fetch.bind(window);
+    function storedKey() {
+      try { return localStorage.getItem('se_api_key') || ''; } catch (e) { return ''; }
+    }
+    window.fetch = function (input, init) {
+      var url = typeof input === 'string' ? input : (input && input.url) || '';
+      var isApi = url.indexOf('/api/') === 0 || url.indexOf(location.origin + '/api/') === 0;
+      init = init || {};
+      var headers = new Headers(init.headers || (typeof input !== 'string' && input.headers) || {});
+      if (isApi) {
+        var key = storedKey();
+        if (key && !headers.has('X-API-Key')) headers.set('X-API-Key', key);
+      }
+      var options = Object.assign({}, init, { headers: headers });
+      return nativeFetch(input, options).then(function (response) {
+        if (!isApi || response.status !== 401 || options.__keyRetried) return response;
+        var entered = window.prompt('该接口需要 API Key（X-API-Key）。请输入服务端配置的 Key：');
+        if (!entered || !entered.trim()) return response;
+        try { localStorage.setItem('se_api_key', entered.trim()); } catch (e) { /* 隐私模式忽略 */ }
+        var retryHeaders = new Headers(headers);
+        retryHeaders.set('X-API-Key', entered.trim());
+        return nativeFetch(input, Object.assign({}, options, { headers: retryHeaders, __keyRetried: true }));
+      });
+    };
+  })();
+  </script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <header class="site-header">
@@ -18,7 +49,7 @@
     <nav class="site-nav" aria-label="主导航">
       <a class="nav-link {% if request.endpoint == 'index' %}active{% endif %}" href="{{ url_for('index') }}">工作台</a>
       <a class="nav-link {% if request.endpoint == 'requirements.page' %}active{% endif %}" href="/requirements">需求与规格</a>
-      <a class="nav-link {% if request.endpoint in ['planner_page', 'result', 'decomposition.page', 'decomposition.generate'] %}active{% endif %}" href="{{ url_for('planner_page') }}">任务与编排</a>
+      <a class="nav-link {% if request.endpoint in ['planner_page', 'planner_generate', 'result', 'decomposition.page', 'decomposition.generate', 'taskplan_console.page', 'taskplan_console.generate'] %}active{% endif %}" href="{{ url_for('planner_page') }}">任务与编排</a>
       <a class="nav-link {% if request.endpoint == 'testing_page' %}active{% endif %}" href="{{ url_for('testing_page') }}">测试与质量</a>
       <a class="nav-link {% if request.endpoint == 'settings_page' %}active{% endif %}" href="{{ url_for('settings_page') }}">设置</a>
       {% if settings is defined and settings %}

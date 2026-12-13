@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spec2plan"
+version = "0.7.0"
+description = "把设计规格确定性分解为任务分解文档与任务编排文档，供下游多 Agent 执行"
+requires-python = ">=3.10"
+dependencies = [
+  "beautifulsoup4>=4.12",
+]
+
+[project.optional-dependencies]
+documents = [
+  "pypdf>=4.0",
+  "python-docx>=1.1",
+]
+model-review = [
+  "cryptography>=42",
+]
+api = [
+  "Flask>=3.0,<4.0",
+  "cryptography>=42",
+  "python-dotenv>=1.0,<2.0",
+]
+dev = [
+  "pytest>=7.4",
+  "pytest-cov>=4.1",
+  "jsonschema>=4.20",
+  "ruff>=0.6",
+  "cryptography>=42",
+]
+all = [
+  "cryptography>=42",
+  "pypdf>=4.0",
+  "python-docx>=1.1",
+]
+
+[project.scripts]
+spec2plan = "spec2plan.cli:main"
+spec2plan-api = "taskplan_service.api:main"
+
+[tool.setuptools.packages.find]
+include = ["spec2plan*", "taskplan_service*"]
+
+[tool.setuptools.data-files]
+"share/spec2plan/schemas" = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+  "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+# 先建立最低工程门禁：语法错误、未定义名称、明显未使用导入/变量。
+# 更严格的风格规则可在团队约定后逐步启用。
+select = ["E9", "F"]
+
+[tool.coverage.run]
+source = ["spec2plan"]
+
+[tool.coverage.report]
+show_missing = true
+# 覆盖率棘轮基线：2026-12-13 实测平台+M5 合并 64%（cli/文档IO/可选插件
+# 尚未覆盖）。门禁先锁 60% 防止回退，随测试补齐逐步上调；不要直接改回
+# 未经验证的高阈值导致 CI 形同虚设或恒红。
+fail_under = 60

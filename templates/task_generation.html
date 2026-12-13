@@ -8,7 +8,7 @@
   <div class="stage-tabs"><span class="stage-tab active">任务分解</span><span class="stage-tab">工作流程图 · 等待生成</span><span class="stage-tab">编排文档 · 等待生成</span></div>
   <section class="panel"><div class="box-body">
     <h2 id="generation-title">生成任务计划</h2>
-    <p id="generation-status" role="status">{% if handoff and handoff.run_mode == 'mock' %}Mock 将根据这份设计生成离线任务预览和 HEFT 排期。{% else %}提交时调用模型生成任务计划，再计算 HEFT 排期。{% endif %}</p>
+    <p id="generation-status" role="status">{% if handoff and handoff.run_mode == 'mock' %}Mock 将根据这份设计在本地生成任务分解与编排（不调用模型）。{% else %}提交时在进程内完成 Spec2Plan 任务分解与资源受限排期，不调用大模型。{% endif %}</p>
     {% if handoff %}
     <details><summary>设计模块与需求编号</summary><ul>
       {% for module in handoff.design_modules %}<li>{{ module.design_id }} · {{ module.name }} · {{ module.requirement_ids|join('、') }}</li>{% endfor %}

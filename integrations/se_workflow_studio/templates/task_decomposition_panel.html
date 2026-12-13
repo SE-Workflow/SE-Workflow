@@ -1,7 +1,7 @@
 {% set task_plan = task_decomposition.plan %}
 {% set panel_endpoint = 'planner_page' if decomposition_origin == 'planner' else 'index' %}
 <section class="panel task-decomposition-panel" id="task-decomposition" aria-labelledby="task-decomposition-title">
-  <div class="box-head"><h2 id="task-decomposition-title">任务分解</h2><a class="button" href="{{ url_for('planner_page', manual=1) }}">手动输入需求</a></div>
+  <div class="box-head"><h2 id="task-decomposition-title">任务分解</h2><a class="button" href="{{ url_for('planner_page') }}">导入新规格</a></div>
   <div class="box-body">
     {% if task_decomposition.error %}
     <div class="notice" role="alert" tabindex="-1" {% if focus_decomposition %}data-decomposition-focus{% endif %}>{{ task_decomposition.error }}</div>
@@ -39,12 +39,12 @@
         <h3 id="decomposition-result-title">{{ '智能课程管理系统' if task_decomposition.is_demo else task_plan.source.project_name }} · V{{ task_plan.source_requirement_version }}</h3>
         <span class="pill">{{ 'Mock 演示结果' if task_decomposition.is_demo else {'draft':'草稿','reviewed':'已审核','changes_requested':'待修改','published':'已发布'}.get(task_plan.status, task_plan.status) }}</span>
       </div>
-      <p class="muted">{{ '对应 V1 的 11 项演示需求，已通过序图完整度与追溯校验。' if task_decomposition.is_demo else task_plan.summary }}</p>
+      <p class="muted">{{ '对应 V1 的 11 项演示需求，已通过 Spec2Plan 完整度与追溯校验。' if task_decomposition.is_demo else task_plan.summary }}</p>
       {% if task_decomposition.is_demo %}
       <div class="notice">这是预置的课程管理任务计划，用于体验后续步骤，不是根据本次需求规格实时生成的结果。继续编排不调用大模型。</div>
       {% if decomposition_origin != 'result' %}
       <div class="hero-actions demo-orchestrate">
-        <a class="button primary" href="{{ url_for('taskplan_import', task_plan_id='course-demo') }}">用模块3 HEFT 编排此计划 →</a>
+        <a class="button primary" href="{{ url_for('taskplan_import', task_plan_id='course-demo') }}">打开任务编排演示 →</a>
       </div>
       {% endif %}
       {% endif %}
@@ -56,7 +56,12 @@
       </div>
       {% if task_plan.dependencies.critical_path %}<p>关键路径 {{ task_plan.dependencies.critical_path | join(' → ') }} · {{ task_plan.dependencies.critical_hours | round(1) }} 人时</p>{% endif %}
       {% if not task_plan.validation_result.passed %}
-      <div class="notice"><b>校验待处理</b><ul>{% for issue in task_plan.validation_result.issues %}<li>{{ issue }}</li>{% endfor %}</ul></div>
+      <div class="notice"><b>结构校验待处理</b><ul>{% for issue in task_plan.validation_result.issues %}<li>{{ issue }}</li>{% endfor %}</ul></div>
+      {% elif not task_plan.validation_result.execution_ready %}
+      <div class="notice"><b>未达到执行/发布基线</b>
+        <p>{{ task_plan.validation_result.guidance }}</p>
+        <p>审计 {{ task_plan.validation_result.audit_status or '未执行' }}{% if task_plan.validation_result.audit_score is not none %}（{{ task_plan.validation_result.audit_score }}）{% endif %} · 发布 {{ task_plan.validation_result.release_status or '未执行' }} · 规格就绪 {{ task_plan.validation_result.readiness_status or '未执行' }}</p>
+      </div>
       {% endif %}
       <nav class="decomposition-view-nav" aria-label="任务计划视图">
         <a href="#decomposition-wbs">WBS 任务树</a>

@@ -15,7 +15,8 @@
       <p class="muted">需求 V{{ task_plan.source_requirement_version }} · 计划 V{{ task_plan.plan_version }} / R{{ task_plan.revision }}</p>
     </div>
     <div class="decomposition-actions">
-      <a class="button primary" href="{{ url_for('decomposition.download', plan_id=task_decomposition.plan_id, fmt='md', revision=task_plan.revision) }}">下载 TaskPlan.md</a>
+      <a class="button primary" href="{{ url_for('decomposition.download', plan_id=task_decomposition.plan_id, fmt='md', doc='tasks') }}">下载任务分解文档</a>
+      <a class="button" href="{{ url_for('decomposition.download', plan_id=task_decomposition.plan_id, fmt='md', doc='orchestration') }}">下载任务编排文档</a>
       <a class="button" href="{{ url_for('decomposition.download', plan_id=task_decomposition.plan_id, fmt='json') }}">下载 JSON</a>
     </div>
   </header>

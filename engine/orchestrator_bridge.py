@@ -451,6 +451,20 @@ def ensure_schedule_snapshot(plan: dict) -> dict:
     snapshot = plan.get("orchestration")
     if isinstance(snapshot, dict) and snapshot and not snapshot.get("stale"):
         return plan
+    task_plan = plan.get("task_decomposition") or {}
+    if str((task_plan.get("orchestration") or {}).get("engine") or (plan.get("meta") or {}).get("engine")) == "spec2plan":
+        # 任务分解来自 M5 时，重排也必须回到 M5：HEFT 的写域/容量口径与它不同，
+        # 混用会让同一张任务图出现两套稳定但互相矛盾的排期。
+        try:
+            from .spec2plan_runtime import resequence
+
+            return resequence(plan)
+        except Exception as exc:  # noqa: BLE001 - 保留旧快照并显式标 stale
+            LOGGER.warning("Spec2Plan 重排失败（plan=%s）：%s", plan.get("id"), str(exc)[:200])
+            if isinstance(snapshot, dict):
+                snapshot["stale"] = True
+                snapshot["stale_reason"] = f"Spec2Plan 重排失败：{str(exc)[:180]}"
+            return plan
     try:
         apply_schedule_to_plan(plan, orchestrate_from_plan(plan, prefer_snapshot=False))
     except Exception as exc:  # noqa: BLE001 - 兼容旧数据，失败只告警

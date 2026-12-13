@@ -125,17 +125,19 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertIn('task_generation.js',destination.get_data(as_text=True))
         self.assertIn(f'value="{run_id}:{version}"', destination.get_data(as_text=True))
 
-        fixture = Path(__file__).resolve().parents[1] / 'integrations/se_workflow_studio/fixtures/course-demo/TaskPlan.json'
-        taskplan = json.loads(fixture.read_text(encoding='utf-8'))
-        with patch('integrations.se_workflow_studio.ensure_backend'), patch('integrations.se_workflow_studio.studio_connection',return_value='connection'), patch('integrations.se_workflow_studio.call', side_effect=[{'id':'snapshot'},taskplan]) as call:
-            generated = self.client.post('/tools/planner/decomposition', data={'source':f'{run_id}:{version}', 'request_id':'a'*32})
-            self.assertEqual(generated.status_code,303)
-            self.assertEqual(call.call_args_list[0].kwargs['body']['project_id'],run_id)
-            self.assertEqual(call.call_args_list[0].kwargs['body']['version'],str(version))
-        with patch('app.ensure_task_decomposition_backend'), patch('app.task_decomposition_call',return_value=taskplan):
-            result_page = self.client.get(generated.headers['Location'],follow_redirects=True)
-            self.assertEqual(result_page.status_code,200)
-            self.assertIn('btn-execute',result_page.get_data(as_text=True))
+        generated = self.client.post('/tools/planner/decomposition', data={'source':f'{run_id}:{version}', 'request_id':'a'*32})
+        self.assertEqual(generated.status_code,303, generated.get_data(as_text=True)[:400])
+        location = generated.headers['Location']
+        self.assertIn('/result/', location)
+        result_page = self.client.get(location, follow_redirects=True)
+        self.assertEqual(result_page.status_code,200)
+        self.assertIn('btn-execute',result_page.get_data(as_text=True))
+        plan_id = location.split('#',1)[0].rstrip('/').split('/')[-1]
+        from app import store
+        plan = store.get(plan_id)
+        self.assertEqual(plan['meta']['engine'], 'spec2plan')
+        self.assertTrue(plan['task_decomposition']['validation_result']['passed'])
+        self.assertEqual(plan['task_decomposition']['validation_result']['requirement_coverage'], 100.0)
 
         state = platform_a.store().load(run_id)
         state.specs[-1].overview.core_value += ' approval-time modification'

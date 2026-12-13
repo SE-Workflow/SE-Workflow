@@ -20,7 +20,7 @@
       <h2>{{ settings.mode_label }}</h2>
       <p>
         {% if settings.configured %}
-        已检测到 <code>LLM_API_KEY</code>，生成时会真实调用 <b>{{ settings.model }}</b>；任务分解与编排提示的 JSON 解析失败会自动纠错，最终编排由外部 HEFT 引擎确定性计算。
+        已检测到 <code>LLM_API_KEY</code>，生成时会真实调用 <b>{{ settings.model }}</b>；任务分解与编排（M5 / Spec2Plan）为确定性算法，不调用模型。
         {% else %}
         未检测到 <code>LLM_API_KEY</code>。当前会自动使用 Mock 规则演示；配置 Key 后重启即可切换为真实 LLM。
         {% endif %}
@@ -37,7 +37,7 @@
         <div><dt>运行模式</dt><dd>{{ settings.mode_label }}</dd></div>
         <div><dt>模型名</dt><dd><code>{{ settings.model or '未设置' }}</code></dd></div>
         <div><dt>Base URL</dt><dd><code>{{ settings.base_url or '未设置' }}</code></dd></div>
-        <div><dt>API Key</dt><dd><code>{{ settings.api_key_masked or '未配置' }}</code><span class="muted-inline">仅掩码显示</span></dd></div>
+        <div><dt>API Key</dt><dd><code>{{ settings.llm_api_key_masked or '未配置' }}</code><span class="muted-inline">仅掩码显示</span></dd></div>
         <div><dt>Temperature</dt><dd>{{ settings.temperature }}</dd></div>
         <div><dt>超时 / 重试</dt><dd>{{ settings.timeout }} 秒 · {{ settings.max_retries }} 次纠错</dd></div>
         <div><dt>允许 Mock</dt><dd>{{ '是' if settings.allow_mock else '否' }}</dd></div>
@@ -106,7 +106,7 @@ LLM_MODEL=deepseek-chat</pre>
       <li><code>engine/schema.py</code><span>JSON 归一化、校验、计划组装</span></li>
       <li><code>engine/graph.py</code><span>DAG 分层、CPM 关键路径、并行分组</span></li>
       <li><code>engine/mock.py</code><span>无 Key 时的规则兜底</span></li>
-      <li><code>engine/orchestrator_bridge.py</code><span>当前 plan ↔ 外部 HEFT 编排引擎</span></li>
+      <li><code>engine/taskplan_bridge.py</code><span>TaskPlan ↔ 当前 plan（M5 排期优先）</span></li>
       <li><code>agent_orchestrator/</code><span>外部 Agent 编排引擎 v1.2.0（HEFT / 报告）</span></li>
       <li><code>engine/task_executor.py</code><span>任务执行：内置模拟 / HTTP Agent 执行器</span></li>
       <li><code>EXECUTION_BACKEND</code><span>当前：{{ settings.execution_backend }}；HTTP endpoint：{{ settings.execution_endpoint or '未配置' }}</span></li>

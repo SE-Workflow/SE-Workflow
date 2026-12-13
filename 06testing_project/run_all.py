@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SUITES = [
     ("平台与 V5 引擎", ROOT / "tests", "平台与 V5 引擎"),
     ("M1 idea2req", ROOT / "01idea2req_project" / "tests", "M1 需求分析"),
+    ("M5 任务分解与编排", ROOT / "05taskplan_project" / "tests", "M5 任务分解与编排"),
     ("M6 测试模块", ROOT / "06testing_project" / "tests", "M6 测试模块"),
 ]
 TEMPLATE = ROOT / "templates" / "testing.html"

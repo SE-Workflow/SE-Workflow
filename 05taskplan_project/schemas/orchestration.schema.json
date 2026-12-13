@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/spec2plan/orchestration.schema.json",
+  "title": "Orchestration plan payload",
+  "type": "object",
+  "required": [
+    "project",
+    "spec_title",
+    "generated_at",
+    "tasks",
+    "agents",
+    "assignments",
+    "edges",
+    "makespan",
+    "critical_path",
+    "critical_length",
+    "metrics",
+    "assumptions",
+    "warnings",
+    "context",
+    "risks",
+    "quality_gates",
+    "readiness",
+    "audit",
+    "execution_waves",
+    "schema_version",
+    "input_digest",
+    "document_control"
+  ],
+  "properties": {
+    "project": {"type": "string"},
+    "spec_title": {"type": "string"},
+    "generated_at": {"type": "string"},
+    "tasks": {"type": "array", "items": {"type": "object"}},
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "role", "skills", "efficiency", "capacity", "color"],
+        "properties": {
+          "id": {"type": "string"},
+          "name": {"type": "string"},
+          "role": {"type": "string"},
+          "skills": {"type": "array", "items": {"type": "string"}},
+          "efficiency": {"type": "number", "exclusiveMinimum": 0},
+          "capacity": {"type": "integer", "minimum": 1},
+          "color": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "assignments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["task_id", "agent_id", "start", "finish", "duration"],
+        "properties": {
+          "task_id": {"type": "string"},
+          "agent_id": {"type": "string"},
+          "start": {"type": "number", "minimum": 0},
+          "finish": {"type": "number", "minimum": 0},
+          "duration": {"type": "number", "minimum": 0}
+        },
+        "additionalProperties": false
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "target", "kind"],
+        "properties": {
+          "source": {"type": "string"},
+          "target": {"type": "string"},
+          "kind": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "makespan": {"type": "number", "minimum": 0},
+    "critical_path": {"type": "array", "items": {"type": "string"}},
+    "critical_length": {"type": "number", "minimum": 0},
+    "metrics": {"type": "object"},
+    "assumptions": {"type": "array", "items": {"type": "string"}},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "context": {"type": "object"},
+    "risks": {"type": "array", "items": {"type": "object"}},
+    "quality_gates": {"type": "array", "items": {"type": "object"}},
+    "readiness": {"type": "object"},
+    "audit": {
+      "type": "object",
+      "properties": {
+        "release_baseline": {
+          "type": "object",
+          "required": [
+            "status",
+            "label",
+            "blockers",
+            "requirements_total",
+            "verification_tasks",
+            "verification_tasks_with_evidence"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["ready", "conditional", "blocked", "undetermined"]
+            },
+            "label": {"type": "string"},
+            "blockers": {"type": "array", "items": {"type": "string"}},
+            "requirements_total": {"type": "integer", "minimum": 0},
+            "verification_tasks": {"type": "integer", "minimum": 0},
+            "verification_tasks_with_evidence": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "execution_waves": {"type": "array", "items": {"type": "object"}},
+    "topology": {"type": "object"},
+    "schema_version": {"type": "string"},
+    "input_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "document_control": {
+      "type": "object",
+      "required": [
+        "doc_type",
+        "schema_version",
+        "spec_version",
+        "source_status",
+        "source_encoding",
+        "input_digest",
+        "generated_at",
+        "status"
+      ],
+      "properties": {
+        "doc_type": {"type": "string"},
+        "schema_version": {"type": "string"},
+        "spec_version": {"type": "string"},
+        "source_status": {"type": "string"},
+        "source_encoding": {"type": "string"},
+        "input_digest": {"type": "string"},
+        "generated_at": {"type": "string"},
+        "status": {"type": "string"},
+        "approval_status": {
+          "type": "string",
+          "enum": ["missing", "partial", "pending", "approved", "rejected"]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

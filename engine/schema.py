@@ -62,14 +62,24 @@ def _text(value: Any, limit: int = 500, default: str = "") -> str:
     return text[:limit] if text else default
 
 
-def _as_float(value: Any, default: float, *, minimum: float, maximum: float) -> float:
+def _as_float(
+    value: Any, default: float, *, minimum: float, maximum: float, digits: int = 2
+) -> float:
     try:
         number = float(value)
     except (TypeError, ValueError):
         return default
     if number != number:  # NaN
         return default
-    return round(min(maximum, max(minimum, number)), 2)
+    return round(min(maximum, max(minimum, number)), digits)
+
+
+def _effort_bounds(raw: dict | None) -> tuple[float, float, int]:
+    """TaskPlan 精确换算不套 LLM 的保守上下限；普通输出仍按配置收敛。"""
+    raw = raw if isinstance(raw, dict) else {}
+    if bool(raw.get("effort_exact")):
+        return 0.0001, 1000.0, 4
+    return MIN_EFFORT, MAX_EFFORT, 2
 
 
 def _optional_float(value: Any, *, limit: float = 1_000_000.0) -> float | None:
@@ -109,6 +119,41 @@ def _as_str_list(value: Any) -> list[str]:
         if text and text not in result:
             result.append(text[:40])
     return result
+
+
+def _as_str_map(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key)[:40]: str(item)[:40] for key, item in value.items() if str(item).strip()}
+
+
+def _as_ref_list(value: Any) -> list[dict]:
+    """来源引用（章节/行号/原文），限制条数与长度，避免快照膨胀。"""
+    if isinstance(value, str):
+        value = [{"section": value}]
+    if not isinstance(value, (list, tuple)):
+        return []
+    refs: list[dict] = []
+    for item in value[:12]:
+        if isinstance(item, str):
+            refs.append({"section": item[:160], "line": 1, "quote": ""})
+        elif isinstance(item, dict):
+            section = str(item.get("section") or item.get("path") or "")[:160]
+            if not section:
+                continue
+            try:
+                line = int(item.get("line") or 1)
+            except (TypeError, ValueError):
+                line = 1
+            refs.append(
+                {
+                    "section": section,
+                    "heading_path": [str(part)[:80] for part in item.get("heading_path") or []][:6],
+                    "line": max(1, line),
+                    "quote": str(item.get("quote") or "")[:240],
+                }
+            )
+    return refs
 
 
 def _as_resource_map(value: Any) -> dict[str, float]:
@@ -258,9 +303,11 @@ def _normalize_task(raw: dict, index: int, warnings: list[str]) -> dict | None:
         "effort": _as_float(
             _first(raw, ["effort", "effort_days", "estimate", "estimated_effort", "days"]),
             2.0,
-            minimum=MIN_EFFORT,
-            maximum=MAX_EFFORT,
+            minimum=_effort_bounds(raw)[0],
+            maximum=_effort_bounds(raw)[1],
+            digits=_effort_bounds(raw)[2],
         ),
+        "effort_exact": bool(raw.get("effort_exact")),
         "agent": agent_id,
         "acceptance": acceptance,
         # ---- 调度输入：任务分解即使暂时不产出，也要原样保留，避免接缝丢字段
@@ -710,11 +757,41 @@ def _normalize_meta(meta: dict | None) -> dict:
         "prompt_version": str(meta.get("prompt_version") or PROMPT_VERSION),
         "edited": bool(meta.get("edited")),
         "edited_at": _text(meta.get("edited_at"), 40),
+        "revision": int(meta.get("revision") or 1),
+        "lifecycle": (
+            dict(meta.get("lifecycle"))
+            if isinstance(meta.get("lifecycle"), dict) else {}
+        ),
         "plan_id": _text(meta.get("plan_id"), 40),
         "task_plan_id": _text(meta.get("task_plan_id"), 40),
         "task_plan_version": meta.get("task_plan_version"),
         "source_project_id": _text(meta.get("source_project_id"), 80),
         "source_requirement_version": _text(meta.get("source_requirement_version"), 40),
+        "execution_ready": (
+            bool(meta.get("execution_ready"))
+            if isinstance(meta.get("execution_ready"), bool)
+            else None
+        ),
+        "execution_gate": _text(meta.get("execution_gate"), 40),
+        "acceptance_total": (
+            int(meta.get("acceptance_total"))
+            if isinstance(meta.get("acceptance_total"), (int, float))
+            and not isinstance(meta.get("acceptance_total"), bool)
+            else None
+        ),
+        "acceptance_covered": (
+            int(meta.get("acceptance_covered"))
+            if isinstance(meta.get("acceptance_covered"), (int, float))
+            and not isinstance(meta.get("acceptance_covered"), bool)
+            else None
+        ),
+        "audit_status": _text(meta.get("audit_status"), 40),
+        "release_status": _text(meta.get("release_status"), 40),
+        "readiness_status": _text(meta.get("readiness_status"), 40),
+        "approval": (
+            dict(meta.get("approval") or {})
+            if isinstance(meta.get("approval"), dict) else {}
+        ),
         "orchestrator": dict(meta.get("orchestrator") or {}) if isinstance(meta.get("orchestrator"), dict) else {},
         "orchestration_config": (
             dict(meta.get("orchestration_config") or {})
@@ -788,12 +865,20 @@ def finalize_plan(
         clean_nodes.append(
             {
                 "id": node_id,
+                "stable_key": _text(node.get("stable_key"), 120),
                 "name": _text(node.get("name"), 60, f"任务 {index + 1}"),
                 "description": _text(node.get("description"), 600, "暂无描述"),
                 "module": _text(node.get("module"), 40, "通用"),
                 "priority": _normalize_priority(node.get("priority")),
-                "effort": _as_float(node.get("effort"), 2.0, minimum=MIN_EFFORT, maximum=MAX_EFFORT),
-                "acceptance": _text(node.get("acceptance"), 300, "通过验收用例，文档更新。"),
+                "effort": _as_float(
+                    node.get("effort"),
+                    2.0,
+                    minimum=_effort_bounds(node)[0],
+                    maximum=_effort_bounds(node)[1],
+                    digits=_effort_bounds(node)[2],
+                ),
+                "effort_exact": bool(node.get("effort_exact")),
+                "acceptance": _text(node.get("acceptance"), 300),
                 "agent": agent_meta["agent"],
                 "agent_name": agent_meta["agent_name"],
                 "agent_color": agent_meta["agent_color"],
@@ -827,6 +912,27 @@ def finalize_plan(
                 "requirement_ids": _as_str_list(
                     assignment.get("requirement_ids") or node.get("requirement_ids")
                 ),
+                # ---- 上游追溯字段：编辑/重排/审计必须完整往返，不能只剩需求号
+                "support_requirement_ids": _as_str_list(node.get("support_requirement_ids")),
+                "verification_gap_requirement_ids": _as_str_list(
+                    node.get("verification_gap_requirement_ids")
+                ),
+                "verification_gap": bool(node.get("verification_gap")),
+                "requirement_roles": _as_str_map(node.get("requirement_roles")),
+                "engine_role": _text(node.get("engine_role"), 60),
+                "phase": _text(node.get("phase"), 30),
+                "tags": _as_str_list(node.get("tags")),
+                "quality_gate": _text(node.get("quality_gate"), 120),
+                "source_refs": _as_ref_list(node.get("source_refs")),
+                "verification_method": _text(node.get("verification_method"), 60),
+                "verification_statement": _text(node.get("verification_statement"), 400),
+                "verification_environment": _text(node.get("verification_environment"), 200),
+                "verification_commands": _as_str_list(node.get("verification_commands")),
+                "verification_probes": _as_str_list(node.get("verification_probes")),
+                "evidence_required": _as_str_list(node.get("evidence_required")),
+                "scope_paths": _as_str_list(node.get("scope_paths")),
+                "scope_known": bool(node.get("scope_known")),
+                "write_scope": _text(node.get("write_scope"), 500),
                 "design_ids": _as_str_list(node.get("design_ids")),
                 "acceptance_ids": _as_str_list(
                     assignment.get("acceptance_ids") or node.get("acceptance_ids")
@@ -836,7 +942,7 @@ def finalize_plan(
                 "steps": _as_str_list(node.get("steps")),
                 "inputs": _as_str_list(node.get("inputs")),
                 "outputs": _as_str_list(node.get("outputs")),
-                # ---- HEFT 真实排期（不是 CPM 估算）
+                # ---- 资源受限列表调度真实排期（不是 CPM 估算）
                 "scheduled_start": _optional_number(assignment.get("start")),
                 "scheduled_finish": _optional_number(assignment.get("finish")),
                 "scheduled_duration": _optional_number(assignment.get("duration")),
@@ -987,8 +1093,7 @@ def finalize_plan(
             stage_peak = 0
         stage_waiting = sum(
             1 for node in scheduled_members
-            if node.get("wait_kind")
-            and node.get("scheduled_start") is not None
+            if node.get("scheduled_start") is not None
             and node.get("data_ready") is not None
             and node["scheduled_start"] > node["data_ready"] + 1e-6
         )
@@ -1112,8 +1217,7 @@ def finalize_plan(
         "heft_assigned": len(scheduled_nodes),
         "waiting_nodes": sum(
             1 for node in clean_nodes
-            if node.get("wait_kind")
-            and node.get("scheduled_start") is not None
+            if node.get("scheduled_start") is not None
             and node.get("data_ready") is not None
             and node["scheduled_start"] > node["data_ready"] + 1e-6
         ),
@@ -1281,6 +1385,19 @@ def rebuild_plan(plan: dict) -> dict:
     )
     if plan.get("meta", {}).get("orchestration_summary"):
         rebuilt["meta"]["orchestration_summary"] = plan["meta"]["orchestration_summary"]
+    if isinstance(plan.get("task_decomposition"), dict) and not meta.get("mock_demo"):
+        rebuilt["task_decomposition"] = plan["task_decomposition"]
+        # 只要带 M5 TaskPlan 快照，保存就必须回到 M5 重排并同步快照版本；
+        # 不能按 engine 标签猜测，也不能失败后静默保留旧快照——否则平台
+        # 显示第 2 版而统一 API 仍返回第 1 版。课程演示 legacy 快照除外。
+        try:
+            from .spec2plan_runtime import resequence
+
+            return resequence(rebuilt)
+        except Exception as exc:  # noqa: BLE001 - 保存失败必须显式，不允许版本分叉
+            raise ValidationError(
+                f"编辑后 TaskPlan 重排失败，保存已中止（平台与 API 版本保持一致）：{str(exc)[:300]}"
+            ) from exc
     if isinstance(plan.get("task_decomposition"), dict):
         rebuilt["task_decomposition"] = plan["task_decomposition"]
 

@@ -33,14 +33,74 @@ class ExecutionError(ValueError):
     """执行请求不合法。"""
 
 
+class ExecutionGateError(ExecutionError):
+    """TaskPlan 未通过执行就绪门禁。"""
+
+
+def _execution_gate_reason(plan: dict, *, simulated: bool = False) -> str | None:
+    """检查 M5 TaskPlan 的执行门禁，避免结构通过但不可执行的计划被运行。
+
+    只对显式带 ``task_decomposition`` 的计划生效；普通 Studio 手工方案和
+    课程演示的 legacy TaskPlan 不在这里误伤。
+
+    两种模式：
+    - 模拟执行（simulated=True）：只检查结构有效性（validation 存在、
+      passed 不为 false），不要求审计/发布/验收就绪；用于演示与依赖验证。
+    - 真实 HTTP 执行：必须 ``execution_ready=true``，且不能出现零验收或
+      未审批的阻断状态。
+
+    结构校验优先于任何就绪字段：``passed=false`` 的计划即使带
+    ``execution_ready=true`` 也不允许执行。
+    """
+    decomposition = plan.get("task_decomposition")
+    if not isinstance(decomposition, dict) or not decomposition:
+        return None
+    validation = decomposition.get("validation_result")
+    meta = plan.get("meta") if isinstance(plan.get("meta"), dict) else {}
+    if not isinstance(validation, dict):
+        if meta.get("mock_demo"):
+            return None
+        return "TaskPlan 缺少 validation_result，无法证明执行就绪。"
+    if validation.get("passed") is False:
+        return "TaskPlan 结构校验未通过（passed=false）。"
+    if simulated:
+        return None
+    if validation.get("execution_ready") is True:
+        acceptance_total = validation.get("acceptance_total")
+        if isinstance(acceptance_total, int) and acceptance_total <= 0:
+            return "TaskPlan 的 execution_ready=true，但需求级验收总数为 0。"
+        return None
+    if "execution_ready" not in validation:
+        # 课程演示的 legacy 契约只有 passed，不带执行就绪字段；显式演示模式
+        # 才允许放行，其他 legacy 计划必须重新生成或审批。
+        return None if meta.get("mock_demo") else (
+            "TaskPlan 是旧版契约，缺少 execution_ready，必须重新生成或人工审批。"
+        )
+    if (
+        meta.get("mock_demo")
+        and meta.get("execution_gate") == "legacy"
+        and validation.get("execution_ready") is False
+        and "acceptance_total" not in validation
+        and "execution_gate" not in validation
+    ):
+        # 旧课程 TaskPlan 经 validate_taskplan 迁移后会被补上
+        # execution_ready=false；这是迁移默认值，不是真实审计结论。
+        return None
+    if validation.get("passed") is not True:
+        return "TaskPlan 结构校验未通过（passed=false）。"
+    if validation.get("execution_ready") is not True:
+        return "TaskPlan 的 validation_result.execution_ready 不为 true。"
+    return None
+
+
 def _now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _checks(acceptance: str) -> list[dict]:
     items = [item.strip() for item in re.split(r"[；;。\n]+", acceptance or "") if item.strip()]
-    if not items:
-        items = ["任务按预期完成并通过自检"]
+    # 没有验收就不生成任何默认通过项；调用方应把任务标为验收缺口，
+    # 而不是用“任务按预期完成并通过自检”制造假完成。
     return [{"item": item, "passed": True} for item in items]
 
 
@@ -59,16 +119,26 @@ class ExecutionManager:
 
     # ------------------------------------------------------------------
     def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
+        # 模拟执行（executor=None）只验证结构；真实 HTTP 执行走完整就绪门禁。
+        simulated = self.executor is None
+        gate_reason = _execution_gate_reason(plan, simulated=simulated)
+        if gate_reason:
+            raise ExecutionGateError(f"计划未通过执行就绪门禁：{gate_reason}")
         nodes = plan.get("nodes") or []
         if not nodes:
             raise ExecutionError("当前方案没有任务节点，无法执行")
         ids = [str(node.get("id")) for node in nodes if node.get("id")]
+        if len(set(ids)) != len(ids):
+            raise ExecutionError("任务节点 ID 重复，无法建立唯一执行顺序；请先修正任务图。")
         edges = [
             {"from": edge.get("from"), "to": edge.get("to")}
             for edge in (plan.get("edges") or [])
             if edge.get("from") in ids and edge.get("to") in ids
         ]
-        order = topological_order(ids, edges) or ids
+        order = topological_order(ids, edges)
+        if order is None:
+            # 依赖有环时不能按 id 顺序“假装执行”；显式拒绝并提示修图。
+            raise ExecutionError("任务依赖存在环，无法按依赖顺序执行；请先在工作流程图中断开循环依赖。")
         predecessors: dict[str, list[str]] = {item: [] for item in ids}
         for edge in edges:
             predecessors[edge["to"]].append(edge["from"])
@@ -113,8 +183,28 @@ class ExecutionManager:
             "inject_conflict": bool(inject_conflict),
             "conflict_task": order[0] if inject_conflict and order else None,
             "summary": {"total": len(tasks), "completed": 0, "failed": 0, "blocked": 0},
+            # 执行模式必须显式落盘：模拟推进只证明结构/依赖可推进，
+            # 不构成验收证据；HTTP 执行才携带外部执行服务的自检结果。
+            "execution_mode": "simulated" if simulated else "http",
+            "executor_endpoint": (
+                "" if simulated else str(getattr(self.executor, "endpoint", "") or "")
+            ),
+            "acceptance_gaps": [
+                task_id
+                for task_id, task in tasks.items()
+                if not str(task.get("acceptance") or "").strip()
+            ],
         }
-        self._event(session, "执行开始", f"共 {len(tasks)} 个任务，按依赖顺序推进。")
+        self._event(
+            session,
+            "执行开始",
+            f"共 {len(tasks)} 个任务，按依赖顺序推进。"
+            + (
+                "模拟执行：仅验证结构与依赖推进，不产生验收证据。"
+                if simulated
+                else "真实执行：由外部执行服务返回自检与证据。"
+            ),
+        )
         with self._lock:
             self._sessions[plan_id] = session
         return copy.deepcopy(session)
@@ -336,12 +426,12 @@ class ExecutionManager:
                 "detail": "当前任务的验收口径与前置任务产出不一致，可能造成返工。",
             }
 
-        if not task.get("acceptance"):
+        if not task.get("acceptance") and session.get("execution_mode") != "simulated":
             return {
                 "kind": "missing_acceptance",
                 "message": "任务缺少可验证的验收标准。",
-                "fixable": True,
-                "detail": "验收标准为空，执行结果无法判定是否通过。",
+                "fixable": False,
+                "detail": "验收标准为空，执行结果无法判定是否通过；该缺口不能由运行时自动补全。",
             }
         if not task.get("description"):
             return {
@@ -418,22 +508,39 @@ class ExecutionManager:
     def _execute_task(self, task: dict, session: dict) -> dict:
         if self.executor is None:
             acceptance = task.get("acceptance") or ""
+            if not acceptance.strip():
+                # 模拟模式零验收：只做结构推进，显式标未验证，不伪造自检项，
+                # 也不把整场演示卡死在人工干预；缺口记录在 session.acceptance_gaps。
+                return {
+                    "summary": f"「{task['name']}」模拟推进（仅结构）：无验收契约，未做验收自检。",
+                    "output": "",
+                    "artifacts": [],
+                    "checks": [],
+                    "error": "",
+                    "needs_human": False,
+                    "agent": task["agent_name"],
+                    "duration_ms": 0,
+                    "mode": "simulated",
+                    "verified": False,
+                }
             return {
-                "summary": f"「{task['name']}」执行完成，已按验收标准自检。",
-                "output": f"交付物：{task['name']} 的实现与自检记录",
+                "summary": f"「{task['name']}」模拟推进：按验收语句生成自检项（非真实执行证据）。",
+                "output": f"交付物：{task['name']} 的实现与自检记录（模拟）",
                 "artifacts": [],
                 "checks": _checks(acceptance),
                 "error": "",
                 "needs_human": False,
                 "agent": task["agent_name"],
                 "duration_ms": 420,
+                "mode": "simulated",
+                "verified": False,
             }
 
         upstream = {
             parent_id: session["tasks"].get(parent_id, {}).get("result")
             for parent_id in session["predecessors"].get(task["id"], [])
         }
-        return self.executor.execute(
+        result = self.executor.execute(
             task,
             {
                 "run_id": session.get("run_id", ""),
@@ -442,6 +549,11 @@ class ExecutionManager:
                 "upstream_results": upstream,
             },
         )
+        result.setdefault("mode", "http")
+        result.setdefault(
+            "verified", not result.get("error") and not result.get("needs_human")
+        )
+        return result
 
     def _finalize(self, session: dict) -> None:
         statuses = [task["status"] for task in session["tasks"].values()]
@@ -455,6 +567,12 @@ class ExecutionManager:
             "skipped": skipped,
             "failed": failed,
             "blocked": blocked,
+            "unverified": sum(
+                1
+                for task in session["tasks"].values()
+                if task["status"] == "completed"
+                and not (task.get("result") or {}).get("verified")
+            ),
         }
         if failed:
             session["status"] = "failed"

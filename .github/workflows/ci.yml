@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }} regression
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install locked runtime
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.lock
+          python -m pip install -r 01idea2req_project/requirements.txt
+      - name: Compile
+        run: python -m compileall -q app.py api_gateway.py engine integrations 05taskplan_project
+      - name: Lint M5
+        run: |
+          python -m pip install ruff==0.17.6
+          ruff check 05taskplan_project
+      - name: Lint platform integration surface
+        run: ruff check --select E9,F app.py api_gateway.py engine integrations config agent_orchestrator
+      - name: Regression (platform + M5) with coverage ratchet
+        run: python -m pytest tests 05taskplan_project/tests -q --cov=spec2plan --cov-fail-under=60 --cov-report=term-missing
+
+  m5-standalone:
+    name: M5 installed-package regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create isolated venv and install only M5
+        run: |
+          python -m venv .m5-venv
+          . .m5-venv/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install "./05taskplan_project[api,dev]"
+          python -m pip install "pytest==9.2.0" "pytest-cov==7.1.0" "jsonschema==4.23.0" "ruff==0.17.6"
+      - name: Run standalone tests without repository shim
+        run: |
+          . .m5-venv/bin/activate
+          cd /tmp
+          python -m pytest "$GITHUB_WORKSPACE/05taskplan_project/tests_standalone" -q
+      - name: Verify API starts without Studio modules
+        run: |
+          . .m5-venv/bin/activate
+          cd /tmp
+          python - <<'PY'
+          from taskplan_service.api import create_app
+          app = create_app(testing=True)
+          client = app.test_client()
+          assert client.get("/api/v1/health").status_code == 200
+          assert client.get("/api/v1/task-plans/health").status_code == 200
+          PY

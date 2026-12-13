@@ -1,0 +1,266 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/spec2plan/tasks.schema.json",
+  "title": "Task decomposition payload",
+  "type": "object",
+  "required": [
+    "project",
+    "spec_title",
+    "generated_at",
+    "schema_version",
+    "document_control",
+    "input_digest",
+    "readiness",
+    "audit",
+    "execution_waves",
+    "tasks",
+    "warnings"
+  ],
+  "properties": {
+    "project": {"type": "string"},
+    "spec_title": {"type": "string"},
+    "generated_at": {"type": "string"},
+    "schema_version": {"type": "string"},
+    "document_control": {"$ref": "#/$defs/document_control"},
+    "input_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "readiness": {"type": "object"},
+    "audit": {
+      "type": "object",
+      "properties": {
+        "release_baseline": {"$ref": "#/$defs/release_baseline"}
+      },
+      "additionalProperties": true
+    },
+    "execution_waves": {"type": "array", "items": {"type": "object"}},
+    "requirements": {"type": "array", "items": {"type": "object"}},
+    "traceability": {"$ref": "#/$defs/traceability"},
+    "tasks": {"type": "array", "items": {"$ref": "#/$defs/task"}},
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "release_baseline": {
+      "type": "object",
+      "required": [
+        "status",
+        "label",
+        "blockers",
+        "requirements_total",
+        "verification_tasks",
+        "verification_tasks_with_evidence"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["ready", "conditional", "blocked", "undetermined"]
+        },
+        "label": {"type": "string"},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "requirements_total": {"type": "integer", "minimum": 0},
+        "verification_tasks": {"type": "integer", "minimum": 0},
+        "verification_tasks_with_evidence": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": true
+    },
+    "traceability": {
+      "type": "object",
+      "required": ["requirements", "summary", "gaps"],
+      "properties": {
+        "requirements": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/requirement_trace"}
+        },
+        "summary": {
+          "type": "object",
+          "required": [
+            "requirement_count",
+            "mapped_count",
+            "pending_verification_count",
+            "only_verification_count",
+            "unassigned_count",
+            "executable_verification_count"
+          ],
+          "properties": {
+            "requirement_count": {"type": "integer", "minimum": 0},
+            "mapped_count": {"type": "integer", "minimum": 0},
+            "pending_verification_count": {"type": "integer", "minimum": 0},
+            "only_verification_count": {"type": "integer", "minimum": 0},
+            "unassigned_count": {"type": "integer", "minimum": 0},
+            "executable_verification_count": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": true
+        },
+        "gaps": {
+          "type": "object",
+          "required": [
+            "unassigned_requirement_ids",
+            "pending_verification_ids",
+            "missing_command_ids"
+          ],
+          "properties": {
+            "unassigned_requirement_ids": {"type": "array", "items": {"type": "string"}},
+            "pending_verification_ids": {"type": "array", "items": {"type": "string"}},
+            "missing_command_ids": {"type": "array", "items": {"type": "string"}}
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "requirement_trace": {
+      "type": "object",
+      "required": [
+        "id",
+        "text",
+        "section",
+        "workstream",
+        "explicit",
+        "verification_method",
+        "verification_statement",
+        "design_task_ids",
+        "implementation_task_ids",
+        "verification_task_ids",
+        "verification_gap_task_ids",
+        "candidate_test_ids",
+        "verification_contract",
+        "status"
+      ],
+      "properties": {
+        "id": {"type": "string"},
+        "text": {"type": "string"},
+        "section": {"type": "string"},
+        "workstream": {"type": "string"},
+        "explicit": {"type": "boolean"},
+        "verification_method": {"type": "string"},
+        "verification_statement": {"type": "string"},
+        "design_task_ids": {"type": "array", "items": {"type": "string"}},
+        "implementation_task_ids": {"type": "array", "items": {"type": "string"}},
+        "verification_task_ids": {"type": "array", "items": {"type": "string"}},
+        "verification_gap_task_ids": {"type": "array", "items": {"type": "string"}},
+        "candidate_test_ids": {"type": "array", "items": {"type": "string"}},
+        "verification_contract": {
+          "type": "string",
+          "enum": ["可执行", "可执行（未执行）", "待补命令/探针", "已安排补齐", "无"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["已映射", "待补验证", "仅验证/缺实现", "未分配"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "document_control": {
+      "type": "object",
+      "required": [
+        "doc_type",
+        "schema_version",
+        "spec_version",
+        "source_status",
+        "source_encoding",
+        "input_digest",
+        "generated_at",
+        "status",
+        "approval_status"
+      ],
+      "properties": {
+        "doc_type": {"type": "string"},
+        "schema_version": {"type": "string"},
+        "spec_version": {"type": "string"},
+        "source_status": {"type": "string"},
+        "source_encoding": {"type": "string"},
+        "input_digest": {"type": "string"},
+        "generated_at": {"type": "string"},
+        "status": {"type": "string"},
+        "approval_status": {"type": "string", "enum": ["missing", "partial", "pending", "approved", "rejected"]}
+      },
+      "additionalProperties": false
+    },
+    "source_ref": {
+      "type": "object",
+      "required": ["section", "heading_path", "line", "quote"],
+      "properties": {
+        "section": {"type": "string"},
+        "heading_path": {"type": "array", "items": {"type": "string"}},
+        "line": {"type": "integer", "minimum": 1},
+        "quote": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "task": {
+      "type": "object",
+      "required": [
+        "id",
+        "stable_key",
+        "title",
+        "description",
+        "workstream",
+        "role",
+        "effort",
+        "priority",
+        "depends_on",
+        "acceptance",
+        "deliverable",
+        "source_refs",
+        "tags",
+        "requirement_ids",
+        "phase",
+        "milestone",
+        "quality_gate",
+        "risk",
+        "estimate_basis",
+        "estimate_confidence",
+        "estimate_low",
+        "estimate_high",
+        "dependency_rationale",
+        "scope_paths",
+        "scope_known",
+        "input_contract",
+        "output_contract",
+        "planning_rationale",
+        "verification_method",
+        "verification_statement",
+        "verification_environment",
+        "verification_commands",
+        "verification_probes",
+        "evidence_required"
+      ],
+      "properties": {
+        "id": {"type": "string", "pattern": "^T\\d+$"},
+        "stable_key": {"type": "string", "minLength": 1},
+        "title": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 20},
+        "workstream": {"type": "string"},
+        "role": {"type": "string"},
+        "effort": {"type": "number", "exclusiveMinimum": 0},
+        "priority": {"type": "string", "enum": ["P0", "P1", "P2"]},
+        "depends_on": {"type": "array", "items": {"type": "string"}},
+        "acceptance": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "deliverable": {"type": "string"},
+        "source_refs": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_ref"}},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "requirement_ids": {"type": "array", "items": {"type": "string"}},
+        "phase": {"type": "string", "enum": ["design", "implementation", "verification", "delivery"]},
+        "milestone": {"type": "string"},
+        "quality_gate": {"type": "string"},
+        "risk": {"type": "string"},
+        "estimate_basis": {"type": "string"},
+        "estimate_confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "estimate_low": {"type": "number", "minimum": 0},
+        "estimate_high": {"type": "number", "minimum": 0},
+        "dependency_rationale": {"type": "object", "additionalProperties": {"type": "string"}},
+        "scope_paths": {"type": "array", "items": {"type": "string"}},
+        "scope_known": {"type": "boolean"},
+        "input_contract": {"type": "array", "items": {"type": "string"}},
+        "output_contract": {"type": "array", "items": {"type": "string"}},
+        "planning_rationale": {"type": "string"},
+        "verification_method": {"type": "string"},
+        "verification_statement": {"type": "string"},
+        "verification_environment": {"type": "string"},
+        "verification_commands": {"type": "array", "items": {"type": "string"}},
+        "verification_probes": {"type": "array", "items": {"type": "string"}},
+        "evidence_required": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    }
+  }
+}
