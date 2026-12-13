@@ -2,6 +2,11 @@
 
 钉住对外契约：错误码映射（404/409/500）、输入边界、人工节点动作与版本语义、
 事件增量、导出一致性，以及后台失败不泄露上游异常内容。
+
+⚠️ 本文件由 `legacy_contract_settings` 夹具把 `workflow.mode` 强制改为
+`lightweight`，覆盖的是兼容链路；出厂配置是 `core`，其转移图、人工节点数量与
+工件绑定规则都不同。core 链路由 `test_platform_core_flow.py` 覆盖，
+两个文件缺一不可，只看本文件全绿不代表生产配置可用。
 """
 import io
 import json
