@@ -33,8 +33,10 @@ jobs:
         run: |
           python -m pip install ruff==0.17.6
           ruff check 05taskplan_project
-      - name: Regression (platform + M5)
-        run: python -m pytest tests 05taskplan_project/tests -q
+      - name: Lint platform integration surface
+        run: ruff check --select E9,F app.py api_gateway.py engine integrations config agent_orchestrator
+      - name: Regression (platform + M5) with coverage ratchet
+        run: python -m pytest tests 05taskplan_project/tests -q --cov=spec2plan --cov-fail-under=60 --cov-report=term-missing
 
   m5-standalone:
     name: M5 installed-package regression
@@ -50,6 +52,7 @@ jobs:
           . .m5-venv/bin/activate
           python -m pip install --upgrade pip
           python -m pip install "./05taskplan_project[api,dev]"
+          python -m pip install "pytest==9.2.0" "pytest-cov==7.1.0" "jsonschema==4.23.0" "ruff==0.17.6"
       - name: Run standalone tests without repository shim
         run: |
           . .m5-venv/bin/activate

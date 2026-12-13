@@ -275,6 +275,17 @@ def freeze_taskplan(task_plan: dict[str, Any], *, note: str = "") -> dict[str, A
     lifecycle = dict(task_plan.get("lifecycle") or {})
     if lifecycle.get("frozen"):
         return task_plan
+    # 冻结结论必须服务端重算：随包携带的 validation_result 可能伪造或过期；
+    # 仅保留服务端已记录的人工放行，其余结论一律重新计算。
+    from .taskplan import recompute_validation
+
+    existing_approval = (task_plan.get("validation_result") or {}).get("approval")
+    recompute_validation(
+        task_plan,
+        approval=existing_approval if isinstance(existing_approval, dict) else None,
+        note="冻结重算：审计结论以服务端重算为准",
+    )
+    lifecycle = dict(task_plan.get("lifecycle") or {})
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     lifecycle.update(
         {

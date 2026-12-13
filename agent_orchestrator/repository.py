@@ -14,7 +14,6 @@ import re
 import tempfile
 import threading
 from abc import ABC, abstractmethod
-from typing import Optional
 
 from .exceptions import PlanNotFoundError, RepositoryError
 from .models import OrchestrationPlan

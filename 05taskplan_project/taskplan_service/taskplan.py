@@ -795,6 +795,197 @@ def refresh_delivery_manifest(task_plan: dict[str, Any]) -> dict[str, Any]:
     return task_plan
 
 
+def gate_meta_fields(validation: dict[str, Any] | None) -> dict[str, Any]:
+    """门禁字段的唯一写点：meta 与 validation_result 必须同源同值。
+
+    桥接、编辑重排、人工放行、导入重算都经由此函数写 meta，避免
+    “validation 说 blocked、meta 说 ready” 的双账本。
+    """
+    validation = validation if isinstance(validation, dict) else {}
+    ready = validation.get("execution_ready")
+    if ready is True:
+        gate = "ready"
+    elif ready is False:
+        gate = "blocked"
+    else:
+        gate = "legacy" if validation else "missing"
+    approval = validation.get("approval")
+    if (
+        isinstance(approval, dict)
+        and approval.get("decision") == "approved"
+        and ready is True
+    ):
+        gate = "approved"
+    return {
+        "execution_ready": ready,
+        "execution_gate": gate,
+        "acceptance_total": int(validation.get("acceptance_total") or 0),
+        "acceptance_covered": int(validation.get("acceptance_covered") or 0),
+        "audit_status": validation.get("audit_status"),
+        "release_status": validation.get("release_status"),
+        "readiness_status": validation.get("readiness_status"),
+        "approval": approval if isinstance(approval, dict) else None,
+    }
+
+
+def _task_model_from_dict(item: dict[str, Any], module_titles: dict[str, str]):
+    """把 TaskPlan 任务字典还原成 spec2plan Task，供服务端重算审计使用。"""
+    from spec2plan.models import SourceRef, Task
+
+    refs = []
+    for ref in item.get("source_refs") or []:
+        if not isinstance(ref, dict):
+            continue
+        quote = str(ref.get("quote") or "").strip()
+        if not quote:
+            continue
+        refs.append(
+            SourceRef(
+                section=str(ref.get("section") or ""),
+                heading_path=list(ref.get("heading_path") or []),
+                line=int(ref.get("line") or 0),
+                quote=quote,
+                derived=bool(ref.get("derived")),
+            )
+        )
+    acceptance = [
+        str(value)
+        for value in (item.get("acceptance_criteria") or item.get("completion_criteria") or [])
+        if str(value).strip()
+    ]
+    return Task(
+        id=str(item["task_id"]),
+        title=str(item.get("full_title") or item.get("title") or item["task_id"]),
+        description=str(item.get("description") or ""),
+        workstream=module_titles.get(str(item.get("module_id")), str(item.get("module_id") or "核心实现")),
+        role=str(item.get("engine_role") or "core-engineer"),
+        effort=float(item.get("estimated_effort_days") or item.get("effort_days") or 1.0),
+        priority=str(item.get("priority") or "P1"),
+        stable_key=str(item.get("stable_key") or ""),
+        depends_on=[str(value) for value in item.get("dependencies") or []],
+        acceptance=acceptance,
+        deliverable=str((item.get("deliverables") or [""])[0]),
+        source_refs=refs,
+        tags=list(item.get("tags") or []),
+        requirement_ids=list(item.get("requirement_ids") or []),
+        support_requirement_ids=list(item.get("support_requirement_ids") or []),
+        verification_gap_requirement_ids=list(item.get("verification_gap_requirement_ids") or []),
+        verification_gap=bool(item.get("verification_gap")),
+        phase=str(item.get("phase") or "implementation"),
+        quality_gate=str(item.get("quality_gate") or ""),
+        input_contract=list(item.get("inputs") or []),
+        output_contract=list(item.get("outputs") or []),
+        verification_method=str(item.get("verification_method") or ""),
+        verification_statement=str(item.get("verification_statement") or ""),
+        verification_environment=str(item.get("verification_environment") or ""),
+        verification_commands=list(item.get("verification_commands") or []),
+        verification_probes=list(item.get("verification_probes") or []),
+        evidence_required=list(item.get("evidence_required") or []),
+        scope_paths=list(item.get("scope_paths") or []),
+        scope_known=bool(item.get("scope_known")),
+    )
+
+
+def recompute_validation(
+    task_plan: dict[str, Any],
+    *,
+    approval: dict[str, Any] | None = None,
+    note: str = "",
+) -> dict[str, Any]:
+    """服务端重算审计结论；客户端随包携带的 validation_result 一律不采信。
+
+    导入/冻结等入口拿到的是外部 JSON，其 ``execution_ready``、``approval``
+    可能是伪造或过期的。这里用任务与 source.context 重新跑编排与校验，
+    把结论写回 validation_result / meta / delivery，并可选记录 lifecycle。
+    ``approval`` 只允许传入服务端已记录的人工放行（如冻结保留），导入传 None。
+    """
+    from spec2plan.orchestrate import orchestrate
+
+    from .handoff import context_from_payload
+
+    context_payload = ((task_plan.get("source") or {}).get("context")) or {}
+    if not isinstance(context_payload, dict) or not context_payload:
+        raise ValueError("导入/重算需要 source.context（模块 1 交接上下文）；缺失时无法服务端复核审计。")
+    context = context_from_payload(context_payload)
+    module_titles = {
+        str(module.get("module_id")): str(module.get("title") or module.get("module_id"))
+        for module in task_plan.get("modules") or []
+        if isinstance(module, dict)
+    }
+    models = [
+        _task_model_from_dict(item, module_titles)
+        for item in task_plan.get("tasks") or []
+        if isinstance(item, dict) and str(item.get("task_id") or "").strip()
+    ]
+    if not models:
+        raise ValueError("TaskPlan 没有可复核的任务，不能重算审计。")
+    audit_context = dict(context_payload)
+    audit_context["requirements"] = [
+        {
+            "id": requirement.requirement_id,
+            "requirement_id": requirement.requirement_id,
+            "title": requirement.name,
+            "name": requirement.name,
+            "text": requirement.description,
+            "description": requirement.description,
+            "kind": requirement.kind,
+            "priority": requirement.priority,
+            "module": requirement.module,
+            "acceptance": list(requirement.acceptance),
+        }
+        for requirement in context.requirements
+    ]
+    audit_context["requirements_context"] = (
+        list(context_payload.get("requirements_context") or [])
+        or audit_context["requirements"]
+    )
+    audit_context["document_control"] = dict(
+        audit_context.get("document_control")
+        or {
+            "spec_version": context.source_spec_version,
+            "source_status": context.source_status,
+            "source_encoding": context.source_encoding,
+        }
+    )
+    audit_context["source_sha256"] = context.source_sha256
+    audit_context["source_file"] = context.source_file
+    meta = task_plan.get("meta") if isinstance(task_plan.get("meta"), dict) else {}
+    readiness = dict(meta.get("readiness") or {}) or dict(context_payload.get("readiness") or {})
+    result = orchestrate(
+        project=str(context.project_name or task_plan.get("source_project_id") or "项目"),
+        spec_title=str((task_plan.get("source") or {}).get("document_id") or "设计规格"),
+        tasks=models,
+        agents=None,
+        context=audit_context,
+        input_digest=str(meta.get("input_digest") or context.design_digest or ""),
+        readiness=readiness or None,
+    )
+    validation = _validate(
+        context,
+        result,
+        list(task_plan.get("tasks") or []),
+        context.acceptance_index(),
+        approval=approval,
+    )
+    task_plan["validation_result"] = validation
+    task_plan["approval"] = validation.get("approval")
+    task_plan.setdefault("meta", {}).update(gate_meta_fields(validation))
+    if note:
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        lifecycle = dict(task_plan.get("lifecycle") or {})
+        lifecycle["transitions"] = list(lifecycle.get("transitions") or []) + [
+            {
+                "state": str(lifecycle.get("state") or task_plan.get("status") or "draft"),
+                "at": now,
+                "note": note,
+            }
+        ]
+        task_plan["lifecycle"] = lifecycle
+    task_plan["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    refresh_delivery_manifest(task_plan)
+    return validation
+
+
 def approve_taskplan(
     task_plan: dict[str, Any],
     *,
@@ -815,6 +1006,9 @@ def approve_taskplan(
         raise ValueError("人工放行必须记录 reviewer。")
     if not scope:
         raise ValueError("人工放行必须记录 scope（放行范围/批次/风险接受范围）。")
+    lifecycle = dict(task_plan.get("lifecycle") or {})
+    if lifecycle.get("frozen"):
+        raise ValueError("计划已冻结，人工放行不能修改冻结修订版；请先创建新修订版。")
     validation = task_plan.get("validation_result")
     if not isinstance(validation, dict):
         raise ValueError("TaskPlan 缺少 validation_result，不能人工放行。")
@@ -857,7 +1051,91 @@ def approve_taskplan(
     task_plan["validation_result"] = validation
     task_plan["approval"] = approval
     task_plan["updated_at"] = approved_at
+    # 放行是一次修订：revision 必须前进，乐观锁与下游缓存才能感知变化。
+    task_plan["revision"] = int(task_plan.get("revision") or 1) + 1
+    task_plan.setdefault("meta", {}).update(gate_meta_fields(validation))
+    lifecycle = dict(task_plan.get("lifecycle") or {})
+    lifecycle["transitions"] = list(lifecycle.get("transitions") or []) + [
+        {
+            "state": str(lifecycle.get("state") or task_plan.get("status") or "draft"),
+            "at": approved_at,
+            "kind": "approval",
+            "decision": "approved",
+            "reviewer": reviewer,
+            "scope": scope,
+            "note": f"人工放行：reviewer={reviewer}；scope={scope}"
+            + (f"；basis={str(basis).strip()}" if str(basis or "").strip() else ""),
+        }
+    ]
+    task_plan["lifecycle"] = lifecycle
     return refresh_delivery_manifest(task_plan)
+
+
+def audit_imported_taskplan(task_plan: dict[str, Any]) -> dict[str, Any]:
+    """导入入口的服务端审计：有 context 就重算；无 context 显式降级 legacy。
+
+    客户端随包携带的 validation_result/approval 一律不采信。缺少
+    source.context 的老快照无法复核，只能标记为未验证且禁止执行，
+    而不是沿用客户端自述的“通过/可执行”。
+    """
+    try:
+        context_payload = ((task_plan.get("source") or {}).get("context")) or {}
+        if context_payload and (
+            context_payload.get("requirements")
+            or context_payload.get("requirements_context")
+        ):
+            return recompute_validation(
+                task_plan,
+                approval=None,
+                note="导入重算：客户端审计结论与人工放行不采信，如需放行请在服务端重新审批",
+            )
+    except ValueError as exc:
+        if "source.context" not in str(exc) and "没有需求条目" not in str(exc):
+            raise
+    validation = {
+        "passed": False,
+        "execution_ready": False,
+        "audit_status": "unverified",
+        "release_status": "blocked",
+        "readiness_status": "unknown",
+        "acceptance_total": 0,
+        "acceptance_covered": 0,
+        "checks": [],
+        "issues": [
+            "导入计划缺少 source.context，服务端无法复核审计；作为 legacy 快照保留，禁止直接执行。"
+        ],
+        "legacy_unverified": True,
+    }
+    task_plan["validation_result"] = validation
+    task_plan["approval"] = None
+    task_plan.setdefault("meta", {}).update(gate_meta_fields(validation))
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lifecycle = dict(task_plan.get("lifecycle") or {})
+    lifecycle["transitions"] = list(lifecycle.get("transitions") or []) + [
+        {
+            "state": str(lifecycle.get("state") or task_plan.get("status") or "draft"),
+            "at": now,
+            "note": "导入降级：缺少 source.context，标记 legacy 未验证，禁止直接执行",
+        }
+    ]
+    task_plan["lifecycle"] = lifecycle
+    task_plan["updated_at"] = now
+    refresh_delivery_manifest(task_plan)
+    return validation
+
+
+def approval_history(task_plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """人工放行/失效的审计 trail：只取 lifecycle 中 kind=approval 的记录。"""
+    lifecycle = (
+        task_plan.get("lifecycle")
+        if isinstance(task_plan.get("lifecycle"), dict)
+        else {}
+    )
+    return [
+        dict(item)
+        for item in lifecycle.get("transitions") or []
+        if isinstance(item, dict) and item.get("kind") == "approval"
+    ]
 
 
 def verify_delivery_manifest(task_plan: dict[str, Any]) -> dict[str, Any]:

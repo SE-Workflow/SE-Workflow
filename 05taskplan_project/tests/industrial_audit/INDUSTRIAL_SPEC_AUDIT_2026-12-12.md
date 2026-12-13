@@ -108,3 +108,25 @@ cd D:\SE\SE-Workflow
 - **可以确认修复的**：虚假来源、合成章节、派生说明冒充原文、半句需求、问句需求、标题静默截断、编辑后来源丢失、执行门禁、`passed` 与审计/发布脱节、下游覆盖假阳性、条件计划人工放行、独立部署与代理鉴权、大型计划硬预算。
 - **不能确认的**：57 份真实规格“可执行”。它们没有验收契约，`execution_ready=false` 是正确结果；要让真实工业规格进入执行，需要补充逐需求验收映射，而不是继续调生成规则。
 - **下一步建议**：在 Web/API 增加“验收契约”输入（需求 ID → 验收语句/命令/探针），并保留当前 blocked 门禁；同时把设计单元原始来源贯穿到 compose，以关闭剩余 3 个无来源任务。
+
+## 2026-12-13 工业级加固复核
+
+本轮按 P0→P1→P2 清单完成加固（导入/冻结服务端重算、保存锚定服务端 context、
+meta 门禁同源、审批 revision/frozen/审计 trail、节点编辑不被基线回退、代理感知鉴权与
+Web 数据接口鉴权、模拟执行显式未验证、存储锁内乐观锁、硬预算亲和合并与并行化指标、
+CI 根集成面 lint 与覆盖率棘轮），并重跑同一语料复核：
+
+- 57/57 生成成功、0 失败；**1,007 任务、389 需求、无来源 3、引文问题 1**，与 12-12
+  修复后基线完全一致——加固没有改变语料上的追溯与预算结论。
+- 57/57 仍 `acceptance_total=0`、`execution_ready=false`、audit blocked：零验收是输入
+  缺口，门禁保持阻断，符合“不补造验收”的既定原则。
+- 新增编排指标：`serialized_waves` / `parallelizable_waves` 与并行化策略警告进入
+  orchestration metrics；硬预算合并改为需求亲和优先（同需求集合 > 同工作流同阶段 >
+  同类同阶段 > 同类 > 同阶段），跨需求合并显式计数并警告。
+- 回归口径更新：平台 + M5 **387 passed**（含新增加固回归 17 + 5），覆盖率
+  `--cov=spec2plan` 实测 **64.42%**，CI 棘轮 `--cov-fail-under=60`；M6 **633 passed,
+  4 skipped**；独立包 **3 passed**；`ruff` 双面与 `compileall` 通过。
+- 新增加固不变量测试：`tests/test_hardening_regressions.py`（平台侧 17 项）与
+  `05taskplan_project/tests/test_hardening_api.py`（独立 API 侧 5 项），覆盖导入伪造、
+  保存篡改、meta 同步、审批 revision/frozen/trail、验收编辑保留、并发 CAS、代理与 Web
+  鉴权、模拟执行语义、legacy 契约。

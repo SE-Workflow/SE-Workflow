@@ -55,7 +55,7 @@ from .taskplan_schema import (
     freeze_taskplan,
     validate_taskplan,
 )
-from .taskplan import approve_taskplan
+from .taskplan import approval_history, approve_taskplan, audit_imported_taskplan
 
 LOGGER = logging.getLogger("taskplan.api")
 API_PREFIX = "/api/v1"
@@ -733,6 +733,8 @@ def task_plan_import():
         return _error(400, "invalid_task_plan", "请求体需要包含 task_plan 对象。")
     plan = copy.deepcopy(task_plan)
     validate_taskplan(plan)
+    # 导入不采信客户端审计结论/人工放行：服务端重算后再落库。
+    audit_imported_taskplan(plan)
     record = _store().create(plan, spec_text=str(payload.get("spec_text") or ""))
     return jsonify(
         {
@@ -836,6 +838,22 @@ def task_plan_advisories(plan_id: str):
     return jsonify({"plan_id": plan_id, "advisories": _store().get_advisories(plan_id)})
 
 
+@bp.get("/task-plans/<plan_id>/approvals")
+def task_plan_approvals(plan_id: str):
+    """人工放行审计 trail：当前放行结论 + 历史批准/失效记录。"""
+    plan = _store().get_plan(plan_id)
+    if plan is None:
+        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "revision": plan.get("revision"),
+            "approval": (plan.get("validation_result") or {}).get("approval"),
+            "history": approval_history(plan),
+        }
+    )
+
+
 @bp.post("/task-plans/<plan_id>/review")
 def task_plan_review(plan_id: str):
     payload = _payload()
@@ -889,7 +907,7 @@ def task_plan_approve(plan_id: str):
     )
     task_plan["revision"] = current + 1
     record["task_plan"] = task_plan
-    updated = _store().update(record)
+    updated = _store().update(record, expected_record_revision=record.get("record_revision"))
     return jsonify(
         {
             "plan_id": plan_id,
@@ -920,7 +938,7 @@ def task_plan_freeze(plan_id: str):
     freeze_taskplan(task_plan, note=_text(payload.get("note") or "API 冻结", "note", maximum=500))
     task_plan["revision"] = current + 1
     record["task_plan"] = task_plan
-    updated = _store().update(record)
+    updated = _store().update(record, expected_record_revision=record.get("record_revision"))
     return jsonify(
         {
             "plan_id": plan_id,

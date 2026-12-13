@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 
-from . import ranks as rank_module
 from .critical import schedule_critical_chain
 from .dag import DAG
 from .exceptions import NoFeasibleAgentError

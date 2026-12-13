@@ -436,6 +436,12 @@ def orchestrate(
         makespan + contingency_days / max(average_parallelism, 1.0)
         if makespan else 0.0
     )
+    if serialized_wave_ids:
+        warnings.append(
+            f"并行化策略：{len(serialized_wave_ids)} 个波次因写域未知/重叠被安全串行化，"
+            f"当前 avg_parallelism={round(average_parallelism, 2)}；"
+            "为任务补齐 scope_paths 并确认写域互斥后重新编排，可释放并行度。"
+        )
 
     metrics = {
         "task_count": len(tasks),
@@ -444,6 +450,12 @@ def orchestrate(
         "total_effort": round(total_effort, 3),
         "makespan": round(makespan, 3),
         "avg_parallelism": round(average_parallelism, 3),
+        "serialized_waves": len(serialized_wave_ids),
+        "parallelizable_waves": sum(
+            1
+            for wave in waves
+            if wave.get("parallelizable") and len(wave.get("tasks") or []) >= 2
+        ),
         "critical_path_length": round(critical_length, 3),
         "resource_wait": round(makespan - critical_length, 3),
         "agent_utilization": utilization,

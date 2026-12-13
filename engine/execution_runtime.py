@@ -183,8 +183,28 @@ class ExecutionManager:
             "inject_conflict": bool(inject_conflict),
             "conflict_task": order[0] if inject_conflict and order else None,
             "summary": {"total": len(tasks), "completed": 0, "failed": 0, "blocked": 0},
+            # 执行模式必须显式落盘：模拟推进只证明结构/依赖可推进，
+            # 不构成验收证据；HTTP 执行才携带外部执行服务的自检结果。
+            "execution_mode": "simulated" if simulated else "http",
+            "executor_endpoint": (
+                "" if simulated else str(getattr(self.executor, "endpoint", "") or "")
+            ),
+            "acceptance_gaps": [
+                task_id
+                for task_id, task in tasks.items()
+                if not str(task.get("acceptance") or "").strip()
+            ],
         }
-        self._event(session, "执行开始", f"共 {len(tasks)} 个任务，按依赖顺序推进。")
+        self._event(
+            session,
+            "执行开始",
+            f"共 {len(tasks)} 个任务，按依赖顺序推进。"
+            + (
+                "模拟执行：仅验证结构与依赖推进，不产生验收证据。"
+                if simulated
+                else "真实执行：由外部执行服务返回自检与证据。"
+            ),
+        )
         with self._lock:
             self._sessions[plan_id] = session
         return copy.deepcopy(session)
@@ -406,7 +426,7 @@ class ExecutionManager:
                 "detail": "当前任务的验收口径与前置任务产出不一致，可能造成返工。",
             }
 
-        if not task.get("acceptance"):
+        if not task.get("acceptance") and session.get("execution_mode") != "simulated":
             return {
                 "kind": "missing_acceptance",
                 "message": "任务缺少可验证的验收标准。",
@@ -489,32 +509,38 @@ class ExecutionManager:
         if self.executor is None:
             acceptance = task.get("acceptance") or ""
             if not acceptance.strip():
+                # 模拟模式零验收：只做结构推进，显式标未验证，不伪造自检项，
+                # 也不把整场演示卡死在人工干预；缺口记录在 session.acceptance_gaps。
                 return {
-                    "summary": f"「{task['name']}」未执行：缺少验收标准。",
+                    "summary": f"「{task['name']}」模拟推进（仅结构）：无验收契约，未做验收自检。",
                     "output": "",
                     "artifacts": [],
                     "checks": [],
-                    "error": "任务缺少可验证的验收标准，运行时拒绝模拟通过。",
-                    "needs_human": True,
+                    "error": "",
+                    "needs_human": False,
                     "agent": task["agent_name"],
                     "duration_ms": 0,
+                    "mode": "simulated",
+                    "verified": False,
                 }
             return {
-                "summary": f"「{task['name']}」执行完成，已按验收标准自检。",
-                "output": f"交付物：{task['name']} 的实现与自检记录",
+                "summary": f"「{task['name']}」模拟推进：按验收语句生成自检项（非真实执行证据）。",
+                "output": f"交付物：{task['name']} 的实现与自检记录（模拟）",
                 "artifacts": [],
                 "checks": _checks(acceptance),
                 "error": "",
                 "needs_human": False,
                 "agent": task["agent_name"],
                 "duration_ms": 420,
+                "mode": "simulated",
+                "verified": False,
             }
 
         upstream = {
             parent_id: session["tasks"].get(parent_id, {}).get("result")
             for parent_id in session["predecessors"].get(task["id"], [])
         }
-        return self.executor.execute(
+        result = self.executor.execute(
             task,
             {
                 "run_id": session.get("run_id", ""),
@@ -523,6 +549,11 @@ class ExecutionManager:
                 "upstream_results": upstream,
             },
         )
+        result.setdefault("mode", "http")
+        result.setdefault(
+            "verified", not result.get("error") and not result.get("needs_human")
+        )
+        return result
 
     def _finalize(self, session: dict) -> None:
         statuses = [task["status"] for task in session["tasks"].values()]
@@ -536,6 +567,12 @@ class ExecutionManager:
             "skipped": skipped,
             "failed": failed,
             "blocked": blocked,
+            "unverified": sum(
+                1
+                for task in session["tasks"].values()
+                if task["status"] == "completed"
+                and not (task.get("result") or {}).get("verified")
+            ),
         }
         if failed:
             session["status"] = "failed"

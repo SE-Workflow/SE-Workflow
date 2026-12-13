@@ -32,7 +32,6 @@ def _stage_name(phase: int, level: int) -> str:
 def _from_legacy(legacy: dict) -> tuple[dict, dict]:
     profile = legacy["profile"]
     modules = legacy["modules"][:MAX_TASKS]
-    module_ids = {module["id"] for module in modules}
     module_by_id = {module["id"]: module for module in modules}
 
     tree_by_id = {node["id"]: node for node in legacy.get("tree", [])}

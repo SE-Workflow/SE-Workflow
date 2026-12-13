@@ -2791,36 +2791,54 @@ def _merge_work_units(left: WorkUnit, right: WorkUnit) -> WorkUnit:
     )
 
 
-def _enforce_hard_budget(units: list[WorkUnit], max_tasks: int) -> list[WorkUnit]:
-    """按最大任务数硬性合并相邻工作单元；返回不超过预算的列表。
+def _enforce_hard_budget(units: list[WorkUnit], max_tasks: int) -> tuple[list[WorkUnit], list[str]]:
+    """按最大任务数硬性合并工作单元；返回不超过预算的列表与合并警告。
 
-    只合并相邻/同类单元，优先保留章节和阶段边界；需求 ID、验收、来源全部
-    并集，绝不为了预算丢需求。达到预算后停止，避免把整张规格压成一个
-    不可执行的大任务。
+    合并优先级：同需求集合 > 同工作流同阶段 > 同类同阶段 > 同类 > 同阶段。
+    需求 ID、验收、来源全部并集，绝不为了预算丢需求；跨需求合并会被计数
+    并显式警告（budget-merged 标签），评审时需逐需求核对验收责任。
     """
     merged = list(units)
+    cross_requirement_merges = 0
     while max_tasks > 0 and len(merged) > max_tasks:
         best: tuple[int, int, int] | None = None
         for index in range(len(merged) - 1):
             left, right = merged[index], merged[index + 1]
+            left_reqs = set(left.requirement_ids)
+            right_reqs = set(right.requirement_ids)
+            same_reqs = bool(left_reqs) and left_reqs == right_reqs
+            same_stream = (
+                left.workstream == right.workstream and left.phase == right.phase
+            )
             same_kind = left.kind == right.kind
             same_phase = left.phase == right.phase
-            score = (
-                0 if same_kind and same_phase else
-                1 if same_kind else
-                2 if same_phase else
-                3
+            affinity = (
+                0 if same_reqs else
+                1 if same_stream else
+                2 if same_kind and same_phase else
+                3 if same_kind else
+                4 if same_phase else
+                5
             )
-            candidate = (score, left.item_count + right.item_count, index)
+            candidate = (affinity, left.item_count + right.item_count, index)
             if best is None or candidate < best:
                 best = candidate
         if best is None:
             break
         index = best[2]
-        merged[index : index + 2] = [
-            _merge_work_units(merged[index], merged[index + 1])
-        ]
-    return merged
+        left, right = merged[index], merged[index + 1]
+        if (left.requirement_ids or right.requirement_ids) and set(
+            left.requirement_ids
+        ) != set(right.requirement_ids):
+            cross_requirement_merges += 1
+        merged[index : index + 2] = [_merge_work_units(left, right)]
+    warnings: list[str] = []
+    if cross_requirement_merges:
+        warnings.append(
+            f"硬预算合并中有 {cross_requirement_merges} 次跨需求合并（budget-merged 标签）；"
+            "这些任务的验收责任覆盖多个需求，评审时需逐需求核对。"
+        )
+    return merged, warnings
 
 
 def _coalesce(units: list[WorkUnit], max_tasks: int) -> tuple[list[WorkUnit], list[str]]:
@@ -2895,7 +2913,8 @@ def _coalesce(units: list[WorkUnit], max_tasks: int) -> tuple[list[WorkUnit], li
         # 合并（保留全部 requirement_ids / acceptance / sources），仍超限时
         # 才提示提高预算，而不是静默截断追溯链。
         before_budget = len(merged_units)
-        merged_units = _enforce_hard_budget(merged_units, max_tasks)
+        merged_units, budget_warnings = _enforce_hard_budget(merged_units, max_tasks)
+        warnings.extend(budget_warnings)
         if len(merged_units) < before_budget:
             warnings.append(
                 f"工作单元 {len(units)} 个，超过 max_tasks={max_tasks}；"

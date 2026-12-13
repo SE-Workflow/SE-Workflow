@@ -38,7 +38,36 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
 def _is_loopback() -> bool:
-    return str(request.remote_addr or "") in _LOOPBACK
+    """判断终端客户端是否本机，不把反向代理或伪造转发头当成本机。
+
+    默认只信 ``remote_addr``；显式 ``TASKPLAN_TRUST_PROXY=1`` 后才解析
+    X-Forwarded-For/X-Real-IP 的最左客户端地址，并可用
+    ``TASKPLAN_TRUSTED_PROXIES`` 限定代理来源。未声明信任时收到转发头
+    一律按非本机处理，避免代理/客户端把远程请求伪装成本机免鉴权。
+    """
+    remote = str(request.remote_addr or "")
+    if remote not in _LOOPBACK:
+        return False
+    forwarded_for = request.headers.get("X-Forwarded-For", "")
+    forwarded_real = request.headers.get("X-Real-IP", "")
+    client = ""
+    if forwarded_for:
+        client = forwarded_for.split(",")[0].strip()
+    elif forwarded_real:
+        client = forwarded_real.strip()
+    if not client:
+        return True
+    settings = load_settings()
+    if not settings.trust_proxy:
+        return False
+    trusted = {
+        item.strip()
+        for item in str(settings.trusted_proxies or "").split(",")
+        if item.strip()
+    }
+    if trusted and remote not in trusted:
+        return False
+    return client in _LOOPBACK
 
 
 _LEGACY_API_PREFIXES = (
@@ -46,12 +75,19 @@ _LEGACY_API_PREFIXES = (
     "/api/integrations/requirements",
     "/api/snapshots",
 )
+# Web 控制台的数据/变更接口同样属于外部可达面：非本机访问必须鉴权，
+# 不能因为路径不带 /api/v1 就默认开放（HOST=0.0.0.0 时尤其危险）。
+_WEB_API_PREFIXES = ("/api/plan/",)
 
 
 def _is_external_api() -> bool:
-    """统一 API 与旧 backend 兼容入口都按外部 API 对待（鉴权/限流/日志）。"""
+    """统一 API、旧 backend 兼容入口与 Web 数据接口都按外部 API 对待。"""
     path = request.path
-    return path.startswith("/api/v1") or path.startswith(_LEGACY_API_PREFIXES)
+    return (
+        path.startswith("/api/v1")
+        or path.startswith(_LEGACY_API_PREFIXES)
+        or path.startswith(_WEB_API_PREFIXES)
+    )
 
 
 def _body_too_large():
@@ -127,6 +163,7 @@ def install_api_v1(app, remember) -> None:
         ("/api/v1/plans/<plan_id>/orchestration", "v1_plan_orchestration", "api_plan_orchestration", ["GET"]),
         ("/api/v1/plans/<plan_id>/report", "v1_plan_report", "orchestration_report", ["GET"]),
         ("/api/v1/plans/<plan_id>/document", "v1_plan_document", "api_plan_document", ["GET"]),
+        ("/api/v1/plans/<plan_id>/approvals", "v1_plan_approvals", "api_plan_approvals", ["GET"]),
         ("/api/v1/plans/<plan_id>/document", "v1_plan_document_save", "api_save_plan_document", ["PUT"]),
         ("/api/v1/plans/<plan_id>/document/regenerate", "v1_plan_document_regenerate", "api_regenerate_plan_document", ["POST"]),
         ("/api/v1/plans/<plan_id>/execution", "v1_execution_state", "api_execution_state", ["GET"]),
@@ -643,9 +680,12 @@ def task_plans_import():
     try:
         import taskplan_m5  # noqa: F401
 
+        from taskplan_service.taskplan import audit_imported_taskplan
         from taskplan_service.taskplan_schema import validate_taskplan
 
         validate_taskplan(task_plan)
+        # 导入不采信客户端审计结论/人工放行：服务端重算后再落库。
+        audit_imported_taskplan(task_plan)
         plan = plan_from_taskplan(task_plan)
         plan_id = _REMEMBER(plan) if _REMEMBER else None
     except (ValueError, KeyError, TypeError) as exc:
@@ -655,6 +695,7 @@ def task_plans_import():
             "plan_id": plan_id,
             "task_plan_id": task_plan.get("plan_id"),
             "stats": plan["stats"],
+            "validation": task_plan.get("validation_result"),
         }
     )
 

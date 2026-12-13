@@ -122,6 +122,10 @@ class Settings:
     execution_api_key: str = ""
     execution_timeout: float = 300.0
     api_access_key: str = ""
+    # 反向代理部署：只有显式声明信任代理时才解析 X-Forwarded-For/X-Real-IP，
+    # 否则转发头一律视为不可信（与独立版 TASKPLAN_TRUST_PROXY 语义一致）。
+    trust_proxy: bool = False
+    trusted_proxies: str = ""
 
     # ------------------------------------------------------------------ 状态
     @property
@@ -174,6 +178,7 @@ class Settings:
             "execution_configured": self.execution_configured,
             "execution_timeout": self.execution_timeout,
             "api_auth_enabled": bool(self.api_access_key),
+            "trust_proxy": self.trust_proxy,
             "api_access_key_masked": mask_secret(self.api_access_key),
             "env_file": ENV_FILE.name,
             "env_exists": ENV_FILE.exists(),
@@ -202,4 +207,6 @@ def load_settings() -> Settings:
             "EXECUTION_TIMEOUT", 300.0, minimum=10.0, maximum=1800.0
         ),
         api_access_key=_env("API_ACCESS_KEY"),
+        trust_proxy=_env_bool("TASKPLAN_TRUST_PROXY", False),
+        trusted_proxies=_env("TASKPLAN_TRUSTED_PROXIES"),
     )

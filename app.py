@@ -27,6 +27,7 @@ API：
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 from datetime import datetime
@@ -55,6 +56,7 @@ from engine import (
 )
 from engine.llm_client import LLMClient, LLMError
 from engine.schema import COURSE_DEMO_LABEL
+from engine.store import StoreConflictError
 from engine.taskplan_bridge import plan_from_taskplan
 from engine.agent_document import generate_agent_document
 from engine.execution_runtime import (
@@ -550,6 +552,15 @@ def api_save_plan(plan_id: str):
         and task_plan
     ):
         payload_plan["task_decomposition"] = task_plan
+    # 审计 ground truth 锚定服务端原版：保存只允许编辑节点/任务，不允许
+    # 借保存改写 source.context/requirements，否则“改规格让审计通过”可行。
+    if (
+        isinstance(payload_plan, dict)
+        and isinstance(payload_plan.get("task_decomposition"), dict)
+        and isinstance(task_plan, dict)
+        and isinstance(task_plan.get("source"), dict)
+    ):
+        payload_plan["task_decomposition"]["source"] = copy.deepcopy(task_plan["source"])
     # 课程演示标记以服务端为准：前端可能丢弃 meta.mock_demo，重建时
     # 仍要按演示契约处理，避免 legacy 快照被当成现代计划强制重排。
     if isinstance(payload_plan, dict) and (original.get("meta") or {}).get("mock_demo"):
@@ -613,7 +624,18 @@ def api_save_plan(plan_id: str):
     if (original.get("meta") or {}).get("mock_demo"):
         plan["meta"]["mock_demo"] = True
         plan["meta"]["engine_label"] = COURSE_DEMO_LABEL
-    store.save(plan_id, plan)
+    try:
+        store.save(plan_id, plan, expected_revision=expected)
+    except StoreConflictError as exc:
+        return (
+            jsonify(
+                {
+                    "error": str(exc),
+                    "current_revision": _current_revision(store.get(plan_id) or {}),
+                }
+            ),
+            409,
+        )
     # 任务图变了，旧的执行会话失效。
     EXECUTION_MANAGER.clear(plan_id)
     return jsonify(
@@ -623,6 +645,27 @@ def api_save_plan(plan_id: str):
             "plan": plan,
             "view": build_view(plan),
             "stats": plan["stats"],
+        }
+    )
+
+
+@app.get("/api/plan/<plan_id>/approvals")
+def api_plan_approvals(plan_id: str):
+    """人工放行审计 trail：当前结论 + 历史批准/失效记录（含 reviewer/scope/时间）。"""
+    plan = store.get(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    task_plan = plan.get("task_decomposition")
+    if not isinstance(task_plan, dict):
+        return jsonify({"error": "当前方案没有 TaskPlan 编排快照"}), 400
+    from taskplan_service.taskplan import approval_history
+
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "revision": task_plan.get("revision"),
+            "approval": (task_plan.get("validation_result") or {}).get("approval"),
+            "history": approval_history(task_plan),
         }
     )
 
@@ -717,21 +760,18 @@ def api_plan_approval(plan_id: str):
         return jsonify({"error": str(exc), "code": "approval_rejected"}), 400
     validation = task_plan.get("validation_result") or {}
     plan["task_decomposition"] = task_plan
+    from taskplan_service.taskplan import gate_meta_fields
+
     meta = dict(plan.get("meta") or {})
-    meta.update(
-        {
-            "execution_ready": True,
-            "execution_gate": "approved",
-            "approval": validation.get("approval"),
-        }
-    )
+    meta.update(gate_meta_fields(validation))
+    meta["revision"] = int(task_plan.get("revision") or 1)
     plan["meta"] = meta
     store.save(plan_id, plan)
     EXECUTION_MANAGER.clear(plan_id)
     return jsonify(
         {
             "plan_id": plan_id,
-            "execution_ready": True,
+            "execution_ready": bool(validation.get("execution_ready")),
             "approval": validation.get("approval"),
             "task_plan": task_plan,
         }

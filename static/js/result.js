@@ -1556,7 +1556,7 @@
         return `<details class="exec-task${isTraced ? " is-traced" : ""}" data-execution-task-id="${esc(node.id)}"${isOpen ? " open" : ""}>
           <summary><span class="exec-task-id">${esc(node.id)}</span><span class="exec-task-name">${esc(node.name)}</span><span class="exec-task-status" style="--c:${meta.border}">${meta.icon} ${meta.label}</span></summary>
           <div class="exec-task-body">
-            ${task.result ? `<p>${esc(task.result.summary || "")}</p>${task.result.output ? `<p class="muted">${esc(task.result.output)}</p>` : ""}${(task.result.checks || []).map((check) => `<p class="exec-check ${check.passed ? "pass" : "fail"}">${check.passed ? "✓" : "×"} ${esc(check.item)}</p>`).join("")}${task.result.artifacts && task.result.artifacts.length ? `<p class="muted">产物：${task.result.artifacts.map(esc).join("、")}</p>` : ""}${task.result.error ? `<p class="exec-error">${esc(task.result.error)}</p>` : ""}` : '<p class="muted">暂无执行结果。</p>'}
+            ${task.result ? `<p>${esc(task.result.summary || "")}</p>${task.result.verified === false ? '<p class="muted">未验证：不构成验收证据。</p>' : ""}${task.result.output ? `<p class="muted">${esc(task.result.output)}</p>` : ""}${(task.result.checks || []).map((check) => `<p class="exec-check ${check.passed ? "pass" : "fail"}">${check.passed ? "✓" : "×"} ${esc(check.item)}</p>`).join("")}${task.result.artifacts && task.result.artifacts.length ? `<p class="muted">产物：${task.result.artifacts.map(esc).join("、")}</p>` : ""}${task.result.error ? `<p class="exec-error">${esc(task.result.error)}</p>` : ""}` : '<p class="muted">暂无执行结果。</p>'}
           </div>
         </details>`;
       })
@@ -1569,7 +1569,10 @@
         <span class="exec-badge" style="--c:${statusMeta.border}">${statusMeta.icon} ${esc(statusMeta.label)}</span>
       </div>
       <div class="exec-progress"><i style="width:${percent}%"></i></div>
-      <p class="exec-summary">${completed}/${tasks.length} 完成${failed ? ` · ${failed} 异常` : ""}${waiting ? ` · ${waiting} 待人工` : ""}</p>
+      <p class="exec-summary">${completed}/${tasks.length} 完成${failed ? ` · ${failed} 异常` : ""}${waiting ? ` · ${waiting} 待人工` : ""}${execution.summary && execution.summary.unverified ? ` · ${execution.summary.unverified} 未验证` : ""}</p>
+      ${execution.execution_mode === "simulated"
+        ? `<p class="muted">模拟执行：仅验证结构与依赖推进，自检项不是真实验收证据${(execution.acceptance_gaps || []).length ? `；${execution.acceptance_gaps.length} 个任务缺验收契约` : ""}。</p>`
+        : `<p class="muted">真实执行：${esc(execution.executor_endpoint || "外部执行服务")} 返回自检与证据。</p>`}
       ${execution.status === "waiting_human" ? '<button class="btn-primary small exec-human-btn" type="button" data-exec-human>处理人工干预</button>' : ""}
       <p class="exec-current">${execution.current_task ? `当前：${esc(execution.current_task)}` : "当前无运行任务"}</p>
       <div class="exec-list">${rows}</div>

@@ -8,6 +8,9 @@ env/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # 密钥：绝对不要提交
 .env

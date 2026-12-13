@@ -26,6 +26,24 @@ LOGGER = logging.getLogger(__name__)
 PLAN_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{4,40}$")
 
 
+class StoreConflictError(ValueError):
+    """乐观锁冲突：保存请求携带的修订号与服务端当前修订号不一致。"""
+
+
+def _plan_revision(plan: dict | None) -> int:
+    plan = plan if isinstance(plan, dict) else {}
+    task_plan = plan.get("task_decomposition")
+    if isinstance(task_plan, dict):
+        try:
+            return int(task_plan.get("revision") or 1)
+        except (TypeError, ValueError):
+            return 1
+    try:
+        return int((plan.get("meta") or {}).get("revision") or 1)
+    except (TypeError, ValueError):
+        return 1
+
+
 class PlanStore:
     def __init__(self, directory: Path | None = None, *, memory_limit: int = 40, disk_limit: int = 80) -> None:
         self.directory = Path(directory or (ROOT / "data" / "plans"))
@@ -59,12 +77,20 @@ class PlanStore:
             self._memory.popitem(last=False)
 
     # ------------------------------------------------------------------ 读写
-    def save(self, plan_id: str, plan: dict) -> None:
+    def save(self, plan_id: str, plan: dict, *, expected_revision: int | None = None) -> None:
         if not self.valid_id(plan_id):
             raise ValueError("非法的 plan_id")
         plan = copy.deepcopy(plan)
         plan.setdefault("meta", {})["plan_id"] = plan_id
         with self._lock:
+            # 乐观锁必须在锁内复核：API 层先读后写之间存在竞态窗口，
+            # 只有“检查+写入”同锁才能保证并发保存不互相覆盖。
+            if expected_revision is not None:
+                current_revision = _plan_revision(self.get(plan_id))
+                if current_revision != int(expected_revision):
+                    raise StoreConflictError(
+                        f"方案已被修改（当前 revision={current_revision}），请刷新后重试"
+                    )
             self._remember(plan_id, plan)
             try:
                 self.directory.mkdir(parents=True, exist_ok=True)

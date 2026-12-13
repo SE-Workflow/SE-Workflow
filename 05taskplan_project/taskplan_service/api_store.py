@@ -208,15 +208,33 @@ class TaskPlanStore:
             self._write(requested, record)
         return record
 
-    def update(self, record: dict[str, Any]) -> dict[str, Any]:
+    def update(
+        self,
+        record: dict[str, Any],
+        *,
+        expected_record_revision: int | None = None,
+    ) -> dict[str, Any]:
         plan_id = str(record.get("task_plan", {}).get("plan_id") or "")
         if not self.valid_plan_id(plan_id):
             raise TaskPlanStoreError(400, "invalid_plan_id", "plan_id 非法。")
         record = copy.deepcopy(record)
-        record["format"] = STORE_FORMAT
-        record["record_revision"] = int(record.get("record_revision") or 0) + 1
-        record["updated_at"] = _now()
-        self._write(plan_id, record)
+        with self._lock:
+            # 乐观锁在锁内复核：读-改-写之间的竞态不能靠 API 层先检查兜底。
+            if expected_record_revision is not None:
+                current = self.get_record(plan_id)
+                if current is None:
+                    raise TaskPlanStoreError(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
+                current_revision = int(current.get("record_revision") or 0)
+                if current_revision != int(expected_record_revision):
+                    raise TaskPlanStoreError(
+                        409,
+                        "revision_conflict",
+                        f"TaskPlan 已被修改（当前 record_revision={current_revision}）。",
+                    )
+            record["format"] = STORE_FORMAT
+            record["record_revision"] = int(record.get("record_revision") or 0) + 1
+            record["updated_at"] = _now()
+            self._write(plan_id, record)
         return record
 
     def add_advisory(self, plan_id: str, advisory: dict[str, Any]) -> dict[str, Any]:
@@ -226,7 +244,7 @@ class TaskPlanStore:
         rows = list(record.get("advisories") or [])
         rows.append(copy.deepcopy(advisory))
         record["advisories"] = rows[-MAX_ADVISORIES:]
-        return self.update(record)
+        return self.update(record, expected_record_revision=record.get("record_revision"))
 
     def get_advisories(self, plan_id: str) -> list[dict[str, Any]]:
         record = self.get_record(plan_id)

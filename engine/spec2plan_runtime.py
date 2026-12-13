@@ -242,20 +242,35 @@ def rebuild_taskplan(plan: dict):
         revision=int(task_plan.get("revision") or 1),
     )
     _apply_node_overrides(rebuilt, plan)
-    _merge_baseline(rebuilt, baseline)
+    _merge_baseline(rebuilt, baseline, plan)
     rebuilt["plan_version"] = int(task_plan.get("plan_version") or 1)
     rebuilt["revision"] = int(task_plan.get("revision") or 1) + 1
     old_lifecycle = dict(task_plan.get("lifecycle") or {})
     old_lifecycle["frozen"] = bool(old_lifecycle.get("frozen"))
     old_lifecycle.setdefault("state", "draft")
     old_lifecycle.setdefault("transitions", [])
-    old_lifecycle["transitions"] = list(old_lifecycle.get("transitions") or []) + [
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    transitions = list(old_lifecycle.get("transitions") or []) + [
         {
             "state": old_lifecycle.get("state") or "draft",
-            "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "at": now,
             "note": f"编辑后重排，revision {rebuilt['revision']}",
         }
     ]
+    old_approval = (task_plan.get("validation_result") or {}).get("approval")
+    new_approval = (rebuilt.get("validation_result") or {}).get("approval")
+    if isinstance(old_approval, dict) and not isinstance(new_approval, dict):
+        transitions.append(
+            {
+                "state": old_lifecycle.get("state") or "draft",
+                "at": now,
+                "kind": "approval",
+                "decision": "invalidated",
+                "reviewer": str(old_approval.get("reviewer") or ""),
+                "note": "编辑重排：上一修订版的人工放行失效，需重新审批",
+            }
+        )
+    old_lifecycle["transitions"] = transitions
     rebuilt["lifecycle"] = old_lifecycle
     rebuilt["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     taskplan_module.refresh_delivery_manifest(rebuilt)
@@ -290,19 +305,47 @@ _BASELINE_DETAIL_KEYS = (
 )
 
 
-def _merge_baseline(rebuilt: dict, baseline: list[dict]) -> None:
+def _node_override_targets(node: dict) -> set[str]:
+    """节点上显式编辑过的字段，重排合并时不得被基线回退。"""
+    mapping = {
+        "acceptance": ("objective", "completion_criteria"),
+        "verification_commands": ("verification_commands",),
+        "verification_probes": ("verification_probes",),
+        "verification_statement": ("verification_statement",),
+        "verification_method": ("verification_method",),
+        "verification_environment": ("verification_environment",),
+        "evidence_required": ("evidence_required",),
+        "scope_paths": ("scope_paths", "write_scope"),
+    }
+    targets: set[str] = set()
+    for source, keys in mapping.items():
+        value = node.get(source)
+        if value not in (None, "", [], {}):
+            targets.update(keys)
+    return targets
+
+
+def _merge_baseline(rebuilt: dict, baseline: list[dict], plan: dict | None = None) -> None:
     """未编辑的任务保留原有规划细节（步骤、估算区间、风险、Agent 提示）。
 
     网页编辑器只暴露标题/描述/模块等少量字段；如果重排时把其余字段
     按通用模板重写，用户只改一个任务名也会让整份计划的审计细节退化。
+    但节点上显式编辑过的验收/验证字段优先于基线，不能被回退。
     """
+    nodes = {
+        str(node.get("id")): node for node in (plan or {}).get("nodes") or []
+    }
     by_id = {str(item.get("task_id")): item for item in baseline if item.get("task_id")}
     for task in rebuilt.get("tasks") or []:
         base = by_id.get(str(task.get("task_id")))
         if not base:
             continue
+        node = nodes.get(str(task.get("task_id")))
+        skipped = _node_override_targets(node) if node else set()
         unchanged_title = str(task.get("title") or "") == str(base.get("title") or "")
         for key in _BASELINE_DETAIL_KEYS:
+            if key in skipped:
+                continue
             value = base.get(key)
             if value in (None, "", [], {}):
                 continue
@@ -410,6 +453,14 @@ def apply(plan: dict) -> dict:
             "generated_at": task_plan.get("created_at") or meta.get("generated_at"),
         }
     )
+    # 门禁字段与 validation_result 同源：编辑重排/放行后 meta 不得保留
+    # 上一修订版的旧门禁，否则“validation blocked、meta ready”双账本。
+    import taskplan_m5  # noqa: F401
+
+    from taskplan_service.taskplan import gate_meta_fields
+
+    meta.update(gate_meta_fields(task_plan.get("validation_result")))
+    meta["revision"] = int(task_plan.get("revision") or meta.get("revision") or 1)
     final = finalize_plan(
         requirement=plan.get("requirement") or "",
         nodes=plan.get("nodes") or [],

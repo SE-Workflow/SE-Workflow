@@ -75,6 +75,12 @@ http://127.0.0.1:5000/api/v1
 - `GET /api/v1/openapi.json`：OpenAPI 文档
 - `GET /api/v1/docs`：在线接口列表
 - 设置 `API_ACCESS_KEY` 后，请求需带 `X-API-Key: 你的Key`；未设置时本机可匿名访问。
+  鉴权面覆盖 `/api/v1`、旧 backend 兼容入口与 Web 数据接口 `/api/plan/*`：
+  非本机请求一律要求 Key；网页控制台在收到 401 时会提示输入一次 Key 并保存在
+  浏览器 localStorage，后续同源请求自动携带。
+- 反向代理部署必须显式设置 `TASKPLAN_TRUST_PROXY=1`（可选
+  `TASKPLAN_TRUSTED_PROXIES` 限定代理地址）才会解析 `X-Forwarded-For`/`X-Real-IP`；
+  未声明信任时转发头一律按非本机处理，防止伪造本机免鉴权。
 - 所有 JSON 响应统一为：
 
 ```json
@@ -290,7 +296,9 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 | `LLM_MOCK_MODE` | `false` | 强制 Mock（离线演示） |
 | `LLM_JSON_MODE` | `true` | 是否发送 `response_format={"type":"json_object"}`；不支持时自动去掉重试 |
 | `HOST` / `PORT` | `127.0.0.1` / `5000` | Web 服务监听地址 |
-| `API_ACCESS_KEY` | 空 | `/api/v1` 的 X-API-Key；留空则本机匿名访问 |
+| `API_ACCESS_KEY` | 空 | `/api/v1`、legacy 兼容入口与 `/api/plan/*` 的 X-API-Key；留空则本机匿名访问 |
+| `TASKPLAN_TRUST_PROXY` | `false` | 显式信任反向代理后才解析 X-Forwarded-For/X-Real-IP |
+| `TASKPLAN_TRUSTED_PROXIES` | 空 | 逗号分隔的可信代理地址；留空表示不限定（仍须 TRUST_PROXY=1） |
 | `EXECUTION_BACKEND` | `simulated` | `simulated` 内置模拟；`http` 调用外部 Agent 服务 |
 | `EXECUTION_ENDPOINT` | 空 | HTTP 执行服务地址，如 `http://127.0.0.1:9100/api/execute` |
 | `EXECUTION_API_KEY` | 空 | 可选，发送 `Authorization: Bearer <key>` |
@@ -796,6 +804,13 @@ python -m unittest discover -s tests -v
 - Flask 页面、`/api/analyze`、`/api/plan/<id>` 保存、文档/执行/报告接口、404、空输入、健康检查；
 - 方案存储的磁盘往返（服务重启后结果链接仍可打开），以及编辑保存后拖拽坐标 `x` / `y` / `pinned` 的保留；
 - Key 掩码与配置状态不泄露完整 Key。
+- 工业级加固不变量（`tests/test_hardening_regressions.py`）：导入不采信客户端
+  validation_result/approval（服务端重算，缺 context 显式降级 legacy 未验证）；
+  保存锚定服务端 source.context；编辑重排后 meta 门禁与 validation 同源且旧放行
+  显式失效；人工放行递增 revision、拒绝冻结修订版、`/api/plan/<id>/approvals`
+  可查询审计 trail；节点验收编辑不被基线回退；存储锁内乐观锁复核；模拟执行显式
+  标模式与未验证，HTTP 零验收仍拒假通过。
+- CI 覆盖率棘轮：`--cov=spec2plan --cov-fail-under=60`（实测基线 64%，随测试补齐上调）。
 
 测试不依赖真实 API Key，也不会访问外网。
 

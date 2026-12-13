@@ -58,6 +58,8 @@ bundle = service.generate_from_spec(
 # 结构通过但审计/就绪为 conditional 时，必须显式人工放行才能进入执行。
 # reviewer / scope / approved_at 会写入 validation_result.approval，
 # 同时刷新 delivery 清单；结构未通过或 release blocked 时拒绝放行。
+# 放行是一次修订：revision +1、lifecycle 记录 kind=approval 的审计 trail；
+# 冻结修订版拒绝放行；编辑重排会使旧放行显式失效（decision=invalidated）。
 approve_taskplan(
     bundle.task_plan,
     reviewer="release-manager",
@@ -140,7 +142,7 @@ spec2plan-api
 |---|---|---|
 | `POST` | `/api/v1/task-plans/from-spec` | 任意设计/需求规格正文 → TaskPlan；支持 `acceptance_contract`、`verification_plan`、`scope_map` |
 | `POST` | `/api/v1/task-plans/from-handoff` | 模块 1 的 `handoff` + `spec` JSON → TaskPlan；兼容别名 `/task-plans/generate` |
-| `POST` | `/api/v1/task-plans/import` | 导入已有 TaskPlan JSON；重复 `plan_id` 返回 409 |
+| `POST` | `/api/v1/task-plans/import` | 导入已有 TaskPlan JSON；重复 `plan_id` 返回 409。服务端重算审计，不采信客户端 `validation_result`/`approval`；缺 `source.context` 的老快照显式降级 legacy 未验证（禁止直接执行） |
 | `POST` | `/api/v1/task-plans/validate` | 只校验 TaskPlan 结构，不保存 |
 | `GET` | `/api/v1/task-plans` | 列出已保存计划 |
 | `GET` | `/api/v1/task-plans/<plan_id>` | 读取 TaskPlan（统一 envelope） |
@@ -148,8 +150,9 @@ spec2plan-api
 | `GET` | `/api/v1/task-plans/<plan_id>/validation` | 读取结构校验、审计、发布基线 |
 | `GET` | `/api/v1/task-plans/<plan_id>/documents/json` | 下载原始 TaskPlan JSON（不套 envelope） |
 | `GET` | `/api/v1/task-plans/<plan_id>/documents/md?doc=tasks\|orchestration` | 下载原始任务分解/编排 Markdown |
-| `POST` | `/api/v1/task-plans/<plan_id>/freeze` | 冻结计划；支持 `If-Match` 或请求体 `revision` 乐观锁 |
-| `POST` | `/api/v1/task-plans/<plan_id>/approve` | 人工放行 conditional 计划；请求体需 `reviewer`、`scope`，可选 `note`、`basis`、`revision` |
+| `POST` | `/api/v1/task-plans/<plan_id>/freeze` | 冻结计划；支持 `If-Match` 或请求体 `revision` 乐观锁；冻结前服务端重算审计结论 |
+| `POST` | `/api/v1/task-plans/<plan_id>/approve` | 人工放行 conditional 计划；请求体需 `reviewer`、`scope`，可选 `note`、`basis`、`revision`。放行递增 revision、写入 lifecycle 审计 trail；冻结修订版拒绝放行 |
+| `GET` | `/api/v1/task-plans/<plan_id>/approvals` | 人工放行审计 trail：当前结论 + 历史批准/失效记录（reviewer/scope/时间） |
 | `GET` | `/api/v1/task-plans/<plan_id>/advisories` | 读取模型 advisory 记录 |
 | `POST` | `/api/v1/task-plans/<plan_id>/review` | 对已保存计划执行模型复核；`persist=true` 默认保存 advisory |
 | `POST` | `/api/v1/spec-insights` | 规格理解提案：歧义、候选需求、验收缺口；可传 `plan_id` 绑定已保存计划 |
@@ -260,4 +263,6 @@ python -m pytest 05taskplan_project/tests -q
 
 覆盖：真实交接形状、通用规格兜底、模块 1 SDD Markdown 的模块级验收绑定与追溯缺口、编辑后重排的追溯保持，以及 P2 不变量：空依赖 WBS-05、验收 ID 分配、策略名、阶段等待数、密钥掩码、verification_map 主任务选择。新增覆盖人工验收契约（需求 ID → 验收语句/命令/探针）在通用规格与模块 1 交接两条路径的绑定、未知需求 ID 拒绝、Test Plan 不产生伪验收、设计任务不复制需求验收、契约元数据持久化，以及 API/Web 主入口的契约输入。人工验证计划仍覆盖真实验证任务生成、设计模块 `scope_paths` 进入执行任务、编排文档执行包索引、API `from-spec` 的验证计划/写域输入。拓扑专项覆盖轻量单 Dev 顺序、分层 `Router → 区块负责人 → Workers`、区块入口/出口、review 回退闭包和人工决策点。执行交付专项覆盖设计模块写域绑定、验收命令/探针保留、人工取证、三件套哈希校验以及编辑后重排的字段保持。
 
-根目录 `requirements.lock` 固定运行时直接依赖；`.github/workflows/ci.yml` 在 Python 3.11/3.12 上执行 `compileall`、`ruff check 05taskplan_project` 与平台 + M5 全量回归。M5 API 的访问日志包含 `request_id`、路径、状态和耗时；`/api/v1/health` 与 `/api/v1/task-plans/health` 返回 TaskPlan schema 与生成器版本。
+根目录 `requirements.lock` 固定运行时直接依赖（含 pytest-cov）；`.github/workflows/ci.yml` 在 Python 3.11/3.12 上执行 `compileall`、`ruff check 05taskplan_project`、根集成面 `ruff --select E9,F`、平台 + M5 全量回归并带覆盖率棘轮 `--cov=spec2plan --cov-fail-under=60`（2026-12-13 实测基线 64%，随测试补齐上调）；独立 venv 只装 M5 包跑 `tests_standalone`，dev 工具版本在 CI 中显式 pin。M5 API 的访问日志包含 `request_id`、路径、状态和耗时；`/api/v1/health` 与 `/api/v1/task-plans/health` 返回 TaskPlan schema 与生成器版本。
+
+加固不变量（`tests/test_hardening_api.py`）：导入服务端重算审计、不采信客户端结论；冻结前重算；人工放行递增 revision、冻结拒绝、审计 trail 可查询；存储更新在锁内做乐观锁复核（并发写只有一个成功）。
