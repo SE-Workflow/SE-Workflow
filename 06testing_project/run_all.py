@@ -23,6 +23,11 @@ CLAIM = "用例数为当前收集值"
 class _Counter:
     def __init__(self) -> None:
         self.passed = 0
+        self.collected = 0
+
+    def pytest_collection_modifyitems(self, items) -> None:
+        # 页面标称的是「用例数」，即收集到的用例，跳过与 xfail 也算在内。
+        self.collected = len(items)
 
     def pytest_runtest_logreport(self, report) -> None:
         if report.when == "call" and report.passed:
@@ -40,12 +45,14 @@ def page_counts() -> dict[str, int]:
 def main() -> int:
     failed = False
     actual: dict[str, int] = {}
+    passed_counts: dict[str, int] = {}
     for name, path, label in SUITES:
         print(f"\n=== {name}  {path.relative_to(ROOT)} ===")
         counter = _Counter()
         failed = failed or pytest.main([str(path), "-q", "--no-header",
                                         "-p", "no:cacheprovider"], plugins=[counter]) != 0
-        actual[label] = counter.passed
+        actual[label] = counter.collected
+        passed_counts[label] = counter.passed
 
     declared = page_counts()
     if declared:
@@ -62,6 +69,10 @@ def main() -> int:
                 print(f"  · {label}：页面 {shown}，实际 {real}")
         else:
             print("\n页面自检：testing.html 数字与实际一致")
+        skipped = sum(actual.values()) - sum(passed_counts.values())
+        if skipped:
+            print(f"说明：共收集 {sum(actual.values())} 例，其中 {skipped} 例未实际执行"
+                  f"（默认跳过的真实模式冒烟与已记录缺陷的 xfail）")
 
     print("\n门禁结果：" + ("全部通过" if not failed else "存在失败，禁止合入"))
     return 0 if not failed else 1
