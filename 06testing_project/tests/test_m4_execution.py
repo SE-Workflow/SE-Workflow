@@ -54,10 +54,13 @@ class TestDefaultRun:
         state = _run(ExecutionManager(), plan)
         index = {task_id: i for i, task_id in enumerate(state["order"])}
         nodes = {n["id"]: n for n in plan["nodes"]}
+        checked = 0
         for task_id, at in index.items():
             for dep in nodes[task_id].get("depends_on", []):
                 if dep in index:
                     assert index[dep] < at
+                    checked += 1
+        assert checked >= len(plan["nodes"]) // 2, "依赖顺序校验样本过少，用例可能已空转"
 
     def test_run_is_deterministic(self, plan):
         first = _run(ExecutionManager(), plan)
@@ -145,10 +148,13 @@ class TestFailurePropagation:
 
         _run(ExecutionManager(executor=Recording()), plan)
         nodes = {n["id"]: n for n in plan["nodes"]}
+        checked = 0
         for task_id, upstream in seen.items():
             for dep in nodes[task_id].get("depends_on", []):
                 if dep in seen:
-                    assert dep in upstream
+                    assert dep in upstream, f"{task_id} 未收到上游 {dep} 的结果"
+                    checked += 1
+        assert checked >= len(plan["nodes"]) // 2, "上游传递校验样本过少，用例可能已空转"
 
 
 class TestHumanIntervention:

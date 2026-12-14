@@ -51,10 +51,13 @@ class TestAssignmentContract:
         finish = {a["task_id"]: a["finish"] for a in assignments}
         start = {a["task_id"]: a["start"] for a in assignments}
         nodes = {n["id"]: n for n in plan["nodes"]}
+        checked = 0
         for task_id, at in start.items():
             for dep in nodes[task_id].get("depends_on", []):
                 if dep in finish:
                     assert finish[dep] <= at + 1e-6
+                    checked += 1
+        assert checked >= len(plan["nodes"]) // 2, "依赖校验样本过少，用例可能已空转"
 
     def test_scores_are_reported(self, assignments):
         for a in assignments:
@@ -90,9 +93,11 @@ class TestOrchestrationResult:
         stats = snapshot["metrics"]["agent_stats"]
         assert set(stats) >= {a["agent_id"] for a in assignments}
 
-    def test_effort_normalisation_is_reported(self, snapshot):
-        if snapshot["warnings"]:
-            assert any("人天" in w for w in snapshot["warnings"])
+    def test_effort_normalisation_is_reported(self, plan, snapshot):
+        """超边界工作量必须在编排前统一并留痕，不能静默改数。"""
+        assert snapshot["warnings"], "工作量归一化应至少产生一条警告"
+        assert any("人天" in w for w in snapshot["warnings"])
+        assert all(a["duration"] <= 15 for a in snapshot["plan"]["assignments"])
 
 
 class TestOrchestrationApi:
