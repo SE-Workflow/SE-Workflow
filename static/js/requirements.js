@@ -105,31 +105,52 @@ window.RequirementsWorkspace = {
         `<details><summary>证据与关联决策</summary>${pretty(row.evidence)}${pretty(row.related_decisions)}</details></article>`).join('');
     }
 
+    function splitIdeaPrompts(texts) {
+      const prompts = [];
+      const context = [];
+      const example = /^(?:[-•*]\s*)?[（(]?\s*(?:例如|比如|譬如|(?:举例|示例|例子)\s*[：:]|for example\b|e\.g\.|examples?\s*[:：])/i;
+      for (const text of texts) {
+        const parts = text.trim().split(/(?<=？)\s*|(?<=\?)(?:\s+|(?=[\p{Script=Han}]))|\r?\n(?=\s*(?:例如|比如|譬如|举例|示例|例子|for example\b|e\.g\.))/iu);
+        for (const part of parts.map(item => item.trim()).filter(Boolean)) {
+          if (example.test(part)) {
+            (prompts.at(-1)?.examples || context).push(part);
+          } else {
+            prompts.push({text: part, examples: []});
+          }
+        }
+      }
+      return {prompts, context};
+    }
+
     function ideaQuestions(brief) {
       const byField = new Map();
       const group = field => {
         if (!byField.has(field)) byField.set(field, {field, questions: [], context: [], blockers: new Set()});
         return byField.get(field);
       };
-      const separate = text => text.trim().split(/(?<=？)\s*|(?<=\?)\s+/).filter(Boolean);
       const key = value => value.trim().replace(/[。！？?!]+$/, '');
       for (const [field, question] of Object.entries(brief?.questions || {})) {
-        group(field).questions = separate(question);
+        const row = group(field);
+        const {prompts, context} = splitIdeaPrompts([question]);
+        row.questions = prompts;
+        row.context = context;
       }
       for (const item of brief?.pending_items || []) {
         const row = group(item.field);
-        if (![...row.questions, ...row.context].some(text => key(text) === key(item.summary))) {
+        const displayed = row.questions.flatMap(prompt => [prompt.text, ...prompt.examples]);
+        if (![...displayed, ...row.context].some(text => key(text) === key(item.summary))) {
           row.context.push(item.summary);
         }
         if (blockingLabels[item.blocking_reason]) row.blockers.add(blockingLabels[item.blocking_reason]);
       }
       return [...byField.values()].map(row => {
         if (!row.questions.length) {
-          row.questions = row.context.flatMap(separate);
-          row.context = [];
+          const {prompts, context} = splitIdeaPrompts(row.context);
+          row.questions = prompts;
+          row.context = context;
         }
         return row;
-      }).filter(row => row.questions.length)
+      }).filter(row => row.questions.length || row.context.length)
         .sort((a, b) => Number(Boolean(b.blockers.size)) - Number(Boolean(a.blockers.size)));
     }
 
@@ -150,7 +171,7 @@ window.RequirementsWorkspace = {
 
     function clarificationEntries(draft) {
       return draft.rows.flatMap(row => row.questions.map((question, index) => ({
-        field: row.field, question, answer: draft.answers.get(questionId(row.field, index))?.trim(),
+        field: row.field, question: question.text, answer: draft.answers.get(questionId(row.field, index))?.trim(),
       })).filter(entry => entry.answer));
     }
 
@@ -191,19 +212,23 @@ window.RequirementsWorkspace = {
       const brief = article.brief;
       const rows = ideaQuestions(brief);
       const key = canClarify && clarificationKey();
-      if (key && rows.length && clarification?.key !== key) {
+      const hasQuestions = rows.some(row => row.questions.length);
+      if (key && hasQuestions && clarification?.key !== key) {
         clarification = {key, rows, answers: new Map()};
       }
-      const draft = key && rows.length ? clarification : null;
+      const draft = key && hasQuestions ? clarification : null;
       const questions = rows.map(row => {
         const prompts = row.questions.map((question, index) => {
           const id = questionId(row.field, index);
           const open = draft?.answers.has(id);
-          return `<div class="idea-prompt"><p id="prompt-${esc(id)}">${esc(question)}</p>` +
+          const examples = question.examples.map((example, offset) =>
+            `<p id="example-${esc(id)}-${offset}" class="muted">${esc(example)}</p>`).join('');
+          const descriptionIds = [`prompt-${id}`, ...question.examples.map((_, offset) => `example-${id}-${offset}`)];
+          return `<div class="idea-prompt"><p id="prompt-${esc(id)}">${esc(question.text)}</p>${examples}` +
             (draft ? `<button type="button" class="btn-ghost small" data-clarify-open="${esc(id)}" ${open ? 'hidden' : ''}>回答这项</button>
               <div class="idea-answer" id="answer-${esc(id)}" ${open ? '' : 'hidden'}>
                 <label for="draft-${esc(id)}">你的补充</label>
-                <textarea id="draft-${esc(id)}" data-clarify-answer="${esc(id)}" aria-describedby="prompt-${esc(id)}" rows="3" maxlength="20000">${esc(draft.answers.get(id) || '')}</textarea>
+                <textarea id="draft-${esc(id)}" data-clarify-answer="${esc(id)}" aria-describedby="${esc(descriptionIds.join(' '))}" rows="3" maxlength="20000">${esc(draft.answers.get(id) || '')}</textarea>
               </div>` : '') + '</div>';
         }).join('');
         return `<li class="idea-question"><div class="idea-question-meta"><strong>${esc(ideaFields[row.field] || row.field)}</strong>` +
