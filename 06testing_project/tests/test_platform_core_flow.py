@@ -6,12 +6,17 @@
 旧契约，因此 core 链路由本文件覆盖。
 """
 import time
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 
 import platform_a
 from app import app
+from config import load_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GATE_ARTIFACT = {
@@ -283,14 +288,58 @@ class TestCoreSnapshotContract:
         assert f"run={final['state']['run_id']}" in handoff["url"]
 
     def test_handoff_url_resolves_to_decomposition_page(self, core_client, chain):
-        """M1 → M5 交接必须真的能落地，而不是只拼出一个链接。"""
-        _, final = chain
+        """Mock 设计交接可生成带追溯的任务计划，且在 HTTP 模式下禁止执行。"""
+        harness, final = chain
         url = final["handoff"]["url"]
         first = core_client.get(url, follow_redirects=False)
         assert first.status_code == 302
         landing = core_client.get(url, follow_redirects=True)
         assert landing.status_code == 200, f"handoff 落地失败：{landing.status_code}"
         assert "任务分解" in landing.get_data(as_text=True)
+
+        idea = core_client.get(f"/api/requirements/runs/{harness.run_id}/artifacts/idea/1?format=md")
+        assert idea.status_code == 200
+        markdown = idea.get_data(as_text=True)
+        assert "## 待确认事项" in markdown
+        assert "## 暂用假设" in markdown
+        assert "## 假设与待确认" not in markdown
+
+        handoff = final["handoff"]
+        form = {
+            "source": f"{harness.run_id}:{handoff['version']}",
+            "design_version": str(handoff["design_version"]),
+            "request_id": uuid4().hex,
+        }
+        generated = core_client.post("/tools/planner/decomposition", data=form)
+        assert generated.status_code == 303, generated.get_data(as_text=True)
+        result_path = urlsplit(generated.location).path
+        plan_id = result_path.rsplit("/", 1)[-1]
+        plan = core_client.get(f"/api/plan/{plan_id}").get_json()["plan"]
+        source = plan["task_decomposition"]["source"]["context"]
+        traceability = source["traceability"]
+        traced_nodes = [node for node in plan["nodes"] if node["design_ids"]]
+        assert traced_nodes, "设计交接应保留可追溯到设计的任务"
+        for node in plan["nodes"]:
+            expected = {
+                design_id for req_id in node["requirement_ids"]
+                for design_id in traceability.get(req_id, [])
+            }
+            assert set(node["design_ids"]) == expected, node["id"]
+        document = core_client.get(f"/api/plan/{plan_id}/document").get_json()["document"]["markdown"]
+        assert f"来源设计：SDD-{handoff['design_version']:03d}" in document
+        for node in traced_nodes:
+            assert f"设计追溯：{'、'.join(node['design_ids'])}" in document
+
+        http_settings = replace(load_settings(), execution_backend="http", execution_endpoint="http://unused.invalid")
+        with patch("app.load_settings", return_value=http_settings), patch("app.configure_execution_manager") as configure:
+            blocked = core_client.post(f"/api/plan/{plan_id}/execution/start", json={})
+            assert blocked.status_code == 400
+            page = core_client.get(result_path)
+            assert page.status_code == 200
+            assert "演示或 Mock 预览计划" in page.get_data(as_text=True)
+            configure.assert_not_called()
+        replay = core_client.post("/tools/planner/decomposition", data=form)
+        assert replay.location == generated.location
 
     def test_waiting_node_exposes_gate_without_handoff(self, core_client):
         """未完成的流程不应给出 handoff，但应给出待处理的 gate。"""

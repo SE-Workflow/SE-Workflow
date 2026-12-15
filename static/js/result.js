@@ -54,7 +54,6 @@
     settings: boot.settings || {},
     agentsCatalog: boot.agents_catalog || [],
     activeView: "graph",
-    decomposeQuery: "",
     documentMarkdown: "",
     documentDirty: false,
     documentLoaded: false,
@@ -1359,7 +1358,6 @@
     renderParallel();
     renderExecutionCard();
     renderInspector();
-    renderDecompose();
     renderMetaChips();
     updateFooter();
   }
@@ -1518,6 +1516,35 @@
     `;
   }
 
+  function renderTaskResult(result, backend) {
+    if (!result) return '<p class="muted">暂无执行结果。</p>';
+    const checks = result.checks || [];
+    const artifacts = result.artifacts || [];
+    const verdict = backend === "simulated" ? "模拟检查"
+      : checks.some(check => !check.passed) ? "验收未通过"
+      : checks.length ? "返回的检查均通过" : "待验收 · 暂未回传检查";
+    const artifactList = artifacts.map(artifact => {
+      const value = esc(artifact);
+      return /^https?:\/\/[^\s]+$/i.test(artifact)
+        ? `<li><a href="${value}" target="_blank" rel="noopener noreferrer">${value}</a></li>`
+        : `<li><code>${value}</code></li>`;
+    }).join("");
+    return `
+      <p>${esc(result.summary || "")}</p>
+      ${result.verified === false ? '<p class="muted">未验证：不构成验收证据。</p>' : ""}
+      ${result.output ? `<p class="exec-output">${esc(result.output)}</p>` : ""}
+      <div class="exec-evidence">
+        <section><h3>交付物</h3>${artifactList ? `<ul>${artifactList}</ul>`
+          : `<p class="muted">${backend === "simulated" ? "模拟执行没有生成文件。" : "执行服务尚未回传产物。"}</p>`}</section>
+        <section><h3>${verdict}</h3>${checks.length
+          ? `<ul class="exec-checks">${checks.map(check => `<li class="${check.passed ? "pass" : "fail"}">
+            ${check.passed ? "✓" : "×"} ${esc(check.item)}${check.error ? `<p>${esc(check.error)}</p>` : ""}</li>`).join("")}</ul>`
+          : ""}</section>
+      </div>
+      ${result.error ? `<p class="exec-error">${esc(result.error)}</p>` : ""}
+    `;
+  }
+
   function renderExecutionCard() {
     const card = $("execution-card");
     if (!card) return;
@@ -1528,6 +1555,7 @@
       return;
     }
     const execution = state.execution;
+    const backend = execution.execution_mode || execution.execution_backend;
     const listPosition = card.querySelector(".exec-list")?.scrollTop || 0;
     const openRows = new Map(Array.from(card.querySelectorAll("[data-execution-task-id]"),
       (row) => [row.dataset.executionTaskId, row.open]));
@@ -1556,7 +1584,7 @@
         return `<details class="exec-task${isTraced ? " is-traced" : ""}" data-execution-task-id="${esc(node.id)}"${isOpen ? " open" : ""}>
           <summary><span class="exec-task-id">${esc(node.id)}</span><span class="exec-task-name">${esc(node.name)}</span><span class="exec-task-status" style="--c:${meta.border}">${meta.icon} ${meta.label}</span></summary>
           <div class="exec-task-body">
-            ${task.result ? `<p>${esc(task.result.summary || "")}</p>${task.result.verified === false ? '<p class="muted">未验证：不构成验收证据。</p>' : ""}${task.result.output ? `<p class="muted">${esc(task.result.output)}</p>` : ""}${(task.result.checks || []).map((check) => `<p class="exec-check ${check.passed ? "pass" : "fail"}">${check.passed ? "✓" : "×"} ${esc(check.item)}</p>`).join("")}${task.result.artifacts && task.result.artifacts.length ? `<p class="muted">产物：${task.result.artifacts.map(esc).join("、")}</p>` : ""}${task.result.error ? `<p class="exec-error">${esc(task.result.error)}</p>` : ""}` : '<p class="muted">暂无执行结果。</p>'}
+            ${renderTaskResult(task.result, backend)}
           </div>
         </details>`;
       })
@@ -1565,12 +1593,12 @@
     card.hidden = false;
     card.innerHTML = `
       <div class="card-head">
-        <h2>任务执行</h2>
+        <h2>${backend === "simulated" ? "模拟执行记录" : "HTTP 执行记录"}</h2>
         <span class="exec-badge" style="--c:${statusMeta.border}">${statusMeta.icon} ${esc(statusMeta.label)}</span>
       </div>
       <div class="exec-progress"><i style="width:${percent}%"></i></div>
       <p class="exec-summary">${completed}/${tasks.length} 完成${failed ? ` · ${failed} 异常` : ""}${waiting ? ` · ${waiting} 待人工` : ""}${execution.summary && execution.summary.unverified ? ` · ${execution.summary.unverified} 未验证` : ""}</p>
-      ${execution.execution_mode === "simulated"
+      ${backend === "simulated"
         ? `<p class="muted">模拟执行：仅验证结构与依赖推进，自检项不是真实验收证据${(execution.acceptance_gaps || []).length ? `；${execution.acceptance_gaps.length} 个任务缺验收契约` : ""}。</p>`
         : `<p class="muted">真实执行：${esc(execution.executor_endpoint || "外部执行服务")} 返回自检与证据。</p>`}
       ${execution.status === "waiting_human" ? '<button class="btn-primary small exec-human-btn" type="button" data-exec-human>处理人工干预</button>' : ""}
@@ -1583,117 +1611,6 @@
   }
 
   // ------------------------------------------------------------------
-  // 任务分解视图（WBS 清单：阶段一产物的专属板块）
-  // ------------------------------------------------------------------
-  function renderDecompose() {
-    const nodes = state.plan.nodes || [];
-    const query = state.decomposeQuery.trim().toLowerCase();
-    const matchNode = (node) => {
-      if (!query) return true;
-      return [
-        node.id,
-        node.name,
-        node.module,
-        node.description,
-        node.acceptance,
-        node.agent_name,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query);
-    };
-
-    // 概览统计基于全量数据，不受搜索影响
-    const moduleSet = new Set(nodes.map((node) => node.module));
-    const totalEffort = nodes.reduce((sum, node) => sum + Number(node.effort || 0), 0);
-    const p0Count = nodes.filter((node) => node.priority === "P0").length;
-    const overviewCards = [
-      [nodes.length, "分解任务"],
-      [moduleSet.size, "涉及模块"],
-      [p0Count, "P0 必须任务"],
-      [`${fmt(totalEffort)}<small>人天</small>`, "估算总工作量"],
-    ];
-    $("decompose-overview").innerHTML = overviewCards
-      .map(
-        ([value, label]) =>
-          `<div class="dc-stat"><span class="dc-value">${value}</span><span class="dc-label">${label}</span></div>`
-      )
-      .join("");
-
-    // 按模块分组（保持模块首次出现顺序），组内按分解顺序排序
-    const groups = new Map();
-    nodes.forEach((node) => {
-      if (!matchNode(node)) return;
-      if (!groups.has(node.module)) groups.set(node.module, []);
-      groups.get(node.module).push(node);
-    });
-    groups.forEach((list) =>
-      list.sort((a, b) => Number(a.order || 0) - Number(b.order || 0))
-    );
-
-    let visibleCount = 0;
-    let groupIndex = 0;
-    const html = [...groups.entries()]
-      .map(([module, list]) => {
-        visibleCount += list.length;
-        groupIndex += 1;
-        const groupEffort = list.reduce((sum, node) => sum + Number(node.effort || 0), 0);
-        return `
-        <section class="wbs-group">
-          <header class="wbs-group-head">
-            <span class="wbs-group-index">${groupIndex}</span>
-            <h2>${esc(module)}</h2>
-            <span class="wbs-group-meta">${list.length} 个任务 · ${fmt(groupEffort)} 人天</span>
-          </header>
-          <div class="wbs-cards">${list.map(wbsCard).join("")}</div>
-        </section>`;
-      })
-      .join("");
-
-    $("decompose-body").innerHTML = html;
-    $("decompose-empty").hidden = visibleCount > 0;
-  }
-
-  function wbsCard(node) {
-    const priority = PRIORITY_META[node.priority] || PRIORITY_META.P2;
-    const deps = node.depends_on || [];
-    return `
-    <article class="wbs-card" style="--agent:${esc(node.agent_color)}">
-      <div class="wbs-card-top">
-        <span class="wbs-id">${esc(node.id)}</span>
-        <h3 class="wbs-name" title="${esc(node.name)}">${esc(node.name)}</h3>
-        <span class="wbs-priority" style="--pc:${esc(priority.color)}">${esc(priority.label)}</span>
-      </div>
-      <p class="wbs-desc">${esc(node.description)}</p>
-      <div class="wbs-acceptance">
-        <span class="wbs-field-label">验收标准</span>
-        <p>${esc(node.acceptance)}</p>
-      </div>
-      <div class="wbs-meta">
-        <span class="wbs-agent">
-          <i class="wbs-agent-dot" style="--c:${esc(node.agent_color)}"></i>
-          ${esc(node.agent_icon || "")} ${esc(node.agent_name)}
-        </span>
-        <span class="wbs-effort">${fmt(node.effort)} 人天</span>
-        <span class="wbs-deps">
-          <span class="wbs-field-label">前置</span>
-          ${
-            deps.length
-              ? deps
-                  .map(
-                    (id) =>
-                      `<button type="button" class="dep-chip wbs-dep" data-jump-node="${esc(
-                        id
-                      )}">${esc(id)}</button>`
-                  )
-                  .join("")
-              : '<span class="dep-empty">无</span>'
-          }
-        </span>
-      </div>
-    </article>`;
-  }
-
   const VIEWS = ["decompose", "graph", "document", "schedule", "execution"];
 
   function renderTaskContext(view) {
@@ -2037,6 +1954,16 @@
     bindInspectorDelegates(inspector);
   }
 
+  function sourceDesign() {
+    const design = state.plan.task_decomposition?.source?.context?.design_handoff;
+    if (!design) return null;
+    const run = String(design.workflow_id || "");
+    const version = String(design.design_version || "");
+    const url = /^[0-9a-f]{32}$/.test(run) && /^[1-9]\d*$/.test(version)
+      ? `/api/requirements/runs/${run}/artifacts/design/${version}?format=md` : "";
+    return {label: String(design.design_artifact_id || (version ? `设计 V${version}` : "")), url};
+  }
+
   function renderTaskTrace(node) {
     const meta = state.plan.meta || {};
     const source = state.plan.task_decomposition || {};
@@ -2045,14 +1972,17 @@
     const versionLabel = node.is_new ? "手工新增 · 未关联规格"
       : version ? `${meta.mock_demo ? "课程演示 · " : ""}规格 V${esc(version)}` : "未关联规格版本";
     const download = !node.is_new && !meta.mock_demo && /^[0-9a-f]{32}$/.test(projectId) && /^[1-9]\d*$/.test(version)
-      ? `<a class="inline-link" href="/api/requirements/runs/${projectId}/spec.md?version=${version}">下载来源规格</a>` : "";
+      ? `<a class="inline-link" href="/api/requirements/runs/${projectId}/spec.md?version=${version}">下载需求规格</a>` : "";
+    const design = node.is_new ? null : sourceDesign();
     const formatIds = (items) => Array.isArray(items) && items.length
       ? items.map((id) => `<code>${esc(id)}</code>`).join(" ") : "未记录";
     return `<section class="task-trace" id="task-trace" aria-labelledby="task-trace-heading" tabindex="-1">
       <h3 id="task-trace-heading">任务追溯</h3>
       <dl>
-        <dt>来源规格</dt><dd>${versionLabel} ${download}</dd>
+        <dt>来源需求</dt><dd>${versionLabel} ${download}</dd>
+        <dt>来源设计</dt><dd>${design?.label ? esc(design.label) : "未关联设计"} ${design?.url ? `<a class="inline-link" href="${design.url}">下载设计规格</a>` : ""}</dd>
         <dt>需求编号</dt><dd>${formatIds(node.requirement_ids)}</dd>
+        <dt>设计模块</dt><dd>${formatIds(node.design_ids)}</dd>
         <dt>验收编号</dt><dd>${formatIds(node.acceptance_ids)}</dd>
       </dl>
       <div class="task-trace-actions">
@@ -3081,35 +3011,18 @@
       });
     }
     const docSave = $("btn-doc-save");
+    const designLink = $("doc-source-design");
+    const design = sourceDesign();
+    if (designLink && design?.url) {
+      designLink.href = design.url;
+      designLink.textContent = `下载来源设计 ${design.label}`;
+      designLink.hidden = false;
+    }
     if (docSave) docSave.addEventListener("click", saveDocument);
     const docRegenerate = $("btn-doc-regenerate");
     if (docRegenerate) docRegenerate.addEventListener("click", regenerateDocument);
     const docDownload = $("btn-doc-download");
     if (docDownload) docDownload.addEventListener("click", downloadDocument);
-
-    // 任务分解视图：搜索
-    const decomposeSearch = $("decompose-search");
-    let decomposeTimer = null;
-    decomposeSearch.addEventListener("input", () => {
-      if (decomposeTimer) clearTimeout(decomposeTimer);
-      decomposeTimer = setTimeout(() => {
-        state.decomposeQuery = decomposeSearch.value;
-        renderDecompose();
-      }, 150);
-    });
-    $("btn-decompose-clear").addEventListener("click", () => {
-      decomposeSearch.value = "";
-      state.decomposeQuery = "";
-      renderDecompose();
-    });
-
-    // 任务分解视图：点前置依赖编号 → 跳到流程图并选中该任务
-    $("decompose-body").addEventListener("click", (event) => {
-      const chip = event.target.closest("[data-jump-node]");
-      if (!chip) return;
-      switchView("graph");
-      selectNode(chip.dataset.jumpNode);
-    });
 
     $("btn-save").addEventListener("click", savePlan);
     $("btn-export").addEventListener("click", downloadJson);

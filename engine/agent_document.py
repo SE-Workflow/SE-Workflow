@@ -13,6 +13,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from .schema import plan_design_handoff
+
+DOCUMENT_VERSION = 2
+
+
+def needs_agent_document(plan: dict) -> bool:
+    document = plan.get("agent_document")
+    if not isinstance(document, dict) or not document.get("markdown"):
+        return True
+    return not document.get("edited") and (
+        document.get("stale")
+        or (bool(plan_design_handoff(plan)) and document.get("version") != DOCUMENT_VERSION)
+    )
 
 def _line(value: object) -> str:
     return str(value or "").replace("\n", " ").strip()
@@ -62,6 +75,11 @@ def generate_agent_document(plan: dict) -> dict:
     nodes = plan.get("nodes") or []
     nodes_by_id = {node.get("id"): node for node in nodes}
     parallel_groups = plan.get("parallel_groups") or []
+    design = plan_design_handoff(plan)
+    design_label = (
+        f"> 来源设计：{_line(design.get('design_artifact_id'))}（v{_line(design.get('design_version'))}）"
+        if design.get("design_artifact_id") and design.get("design_version") else None
+    )
 
     lines: list[str] = [
         "# Agent 编排任务文档",
@@ -69,6 +87,7 @@ def generate_agent_document(plan: dict) -> dict:
         f"> 需求：{raw or '未填写'}",
         f"> 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"> 编排概览：{summary or '按任务依赖与 Agent 能力编排'}",
+        *([design_label] if design_label else []),
         "",
         "## 一、整体编排",
         "",
@@ -136,6 +155,7 @@ def generate_agent_document(plan: dict) -> dict:
                     f"- 指派依据：{node.get('assignment_source') or '未记录'} · 评分 {node.get('assignment_score') if node.get('assignment_score') is not None else '—'}",
                     f"- 业务角色：{node.get('owner_role') or '未记录'}",
                     f"- 需求追溯：{'、'.join(node.get('requirement_ids') or []) or '无'}",
+                    f"- 设计追溯：{'、'.join(node.get('design_ids') or []) or '无'}",
                     f"- 验收追溯：{'、'.join(node.get('acceptance_ids') or []) or '无'}",
                     f"- 等待原因：{node.get('wait_reason') or '无'}",
                     f"- 前置依赖：{'、'.join(node.get('depends_on') or []) or '无'}",
@@ -168,6 +188,7 @@ def generate_agent_document(plan: dict) -> dict:
     lines.append("")
 
     return {
+        "version": DOCUMENT_VERSION,
         "markdown": "\n".join(lines),
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "edited": False,

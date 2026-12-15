@@ -181,6 +181,12 @@ class TaskDecompositionPanelTests(unittest.TestCase):
                 if state['status']!='running':break
                 state=self.client.post(f'/api/plan/{plan_id}/execution/step').get_json()
             self.assertEqual(state['status'],'completed')
+            self.assertEqual(state["execution_mode"], "simulated")
+            self.assertEqual(state["summary"]["unverified"], len(state["tasks"]))
+            for task in state["tasks"].values():
+                self.assertIs(task["result"]["verified"], False)
+                self.assertFalse(task["result"]["output"])
+                self.assertFalse(task["result"]["artifacts"])
         with patch('app.load_settings',return_value=replace(load_settings(),execution_backend='http',execution_endpoint='http://unused.invalid')):
             self.assertEqual(self.client.post(f'/api/plan/{plan_id}/execution/start',json={}).status_code,400)
 

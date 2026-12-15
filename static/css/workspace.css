@@ -53,6 +53,23 @@
 .workflow-stage.failed span, .workflow-stage.stale span { color: #8d353a; }
 .artifact-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
 .artifact-meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+.idea-confirmations h3 { margin: 0 0 10px; }
+.idea-questions { list-style: none; display: grid; gap: 10px; padding: 0; margin: 0 0 16px; }
+.idea-question { padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--primary); border-radius: 10px; background: var(--surface-soft); }
+.idea-question-meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.idea-prompt > p { margin: 5px 0 8px; line-height: 1.65; overflow-wrap: anywhere; }
+.idea-prompt + .idea-prompt { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+.idea-answer label { display: block; margin: 6px 0; font-weight: 600; }
+.idea-answer textarea { display: block; width: 100%; }
+.idea-submit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 16px; }
+.idea-gate-progress ul { display: flex; gap: 6px 14px; flex-wrap: wrap; list-style: none; padding: 0; }
+.idea-gate-progress .button { margin-top: 6px; }
+.idea-question details { margin: 6px 0; color: var(--ink-soft); }
+.idea-question details li { overflow-wrap: anywhere; }
+.idea-blocker { border-radius: 6px; padding: 1px 6px; background: #fff0d2; color: #7a4800; font-size: 12px; }
+.idea-background { margin: 12px 0; }
+.idea-background p, .idea-quote { white-space: pre-wrap; overflow-wrap: anywhere; }
+.idea-quote { display: block; color: var(--muted); }
 .artifact-markdown { line-height: 1.8; }
 .artifact-markdown h4 { margin: 16px 0 8px; }
 .artifact-table { overflow-x: auto; margin: 10px 0; }

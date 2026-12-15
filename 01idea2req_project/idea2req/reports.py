@@ -309,11 +309,13 @@ def artifact_document(store, state, item) -> tuple[dict, str]:
     kind, index = item.kind, item.version - 1
     if kind == "idea":
         brief = source.brief
+        pending = list(dict.fromkeys([*brief.questions.values(), *(entry.summary for entry in brief.pending_items)]))
         body = "\n\n".join([f"# 想法 {item.artifact_id}", source.raw_idea,
+                            "## 待确认事项", bullets(pending) if pending else "本版本没有列出待确认事项。",
                             "## 确认事实", table(["字段", "事实", "用户原文"],
                             [(field, fact.value, fact.quote) for field, fact in brief.source_facts().values()]),
-                            "## 假设与待确认", bullets(brief.assumptions + [entry.summary for entry in brief.pending_items]),
-                            bullets(list(brief.questions.values())), data["ruling"]["note"] if data["ruling"] else ""])
+                            "## 暂用假设", bullets(list(dict.fromkeys(brief.assumptions))),
+                            data["ruling"]["note"] if data["ruling"] else ""])
     elif kind == "discussion":
         body = meeting_markdown(source)
     elif kind == "proposal":

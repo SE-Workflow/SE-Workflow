@@ -40,6 +40,8 @@ class TestDefaultRun:
     def test_all_tasks_reach_terminal_state(self, plan):
         state = _run(ExecutionManager(), plan)
         assert state["status"] == "completed"
+        assert state["execution_backend"] == "simulated"
+        assert all(not task["result"]["artifacts"] and not task["result"]["output"] for task in state["tasks"].values())
         assert len(state["tasks"]) == len(plan["nodes"])
         assert all(t["status"] in {"completed", "skipped", "failed", "blocked", "cancelled"}
                    for t in state["tasks"].values())
@@ -132,11 +134,32 @@ class TestFailurePropagation:
         class BadChecks:
             def execute(self, task, context):
                 if task["id"] == plan["nodes"][0]["id"]:
-                    return {"checks": [{"item": "验收项", "passed": False}]}
+                    return {"artifacts": ["reports/check.txt"],
+                            "checks": [{"item": "验收项", "passed": False, "error": "预期不符"}]}
                 return {"summary": "ok"}
 
         state = _run(ExecutionManager(executor=BadChecks()), plan)
         assert state["status"] == "waiting_human"
+        assert state["execution_backend"] == "http"
+        result = state["tasks"][state["human"]["task_id"]]["result"]
+        assert result["artifacts"] == ["reports/check.txt"]
+        assert result["checks"][0]["error"] == "预期不符"
+
+    def test_each_run_keeps_its_execution_backend(self, plan):
+        class External:
+            def execute(self, task, context):
+                return {"summary": "HTTP result"}
+
+        manager = ExecutionManager()
+        manager.start("demo", plan)
+        manager.set_executor(External())
+        real = _run(manager, plan, plan_id="real")
+        assert real["execution_backend"] == "http"
+        assert all(task["result"]["summary"] == "HTTP result" for task in real["tasks"].values())
+        manager.step("demo")
+        demo = manager.step("demo")
+        assert demo["execution_backend"] == "simulated"
+        assert "模拟执行完成" in demo["tasks"][demo["order"][0]]["result"]["summary"]
 
     def test_executor_receives_upstream_results(self, plan):
         seen: dict[str, dict] = {}

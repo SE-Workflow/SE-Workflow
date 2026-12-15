@@ -55,15 +55,16 @@ from engine import (
     validate_saved_plan,
 )
 from engine.llm_client import LLMClient, LLMError
-from engine.schema import COURSE_DEMO_LABEL
+from engine.schema import COURSE_DEMO_LABEL, plan_design_handoff
 from engine.store import StoreConflictError
 from engine.taskplan_bridge import plan_from_taskplan
-from engine.agent_document import generate_agent_document
+from engine.agent_document import generate_agent_document, needs_agent_document
 from engine.execution_runtime import (
     EXECUTION_MANAGER,
     ExecutionError,
     ExecutionGateError,
     configure_execution_manager,
+    execution_gate_reason,
 )
 from engine.orchestrator_bridge import (
     ExternalOrchestrationError,
@@ -380,10 +381,7 @@ def result(plan_id: str):
     plan = ensure_schedule_snapshot(plan)
     if needs_snapshot and plan.get("orchestration"):
         store.save(plan_id, plan)
-    document = plan.get("agent_document")
-    if not isinstance(document, dict) or (
-        document.get("stale") and not document.get("edited")
-    ):
+    if needs_agent_document(plan):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
     response = make_response(render_template(
@@ -392,6 +390,9 @@ def result(plan_id: str):
         view=build_view(plan),
         plan_id=plan_id,
         settings=settings.public(),
+        execution_block=execution_block(plan, settings),
+        execution_gate=execution_gate_reason(plan, simulated=settings.execution_backend != "http"),
+        http_gate=execution_gate_reason(plan),
         agents_catalog=[
             {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
         ],
@@ -522,10 +523,7 @@ def api_get_plan(plan_id: str):
     plan = ensure_schedule_snapshot(plan)
     if needs_snapshot and plan.get("orchestration"):
         store.save(plan_id, plan)
-    document = plan.get("agent_document")
-    if not isinstance(document, dict) or (
-        document.get("stale") and not document.get("edited")
-    ):
+    if needs_agent_document(plan):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
     return jsonify({"plan_id": plan_id, "plan": plan})
@@ -676,16 +674,10 @@ def api_plan_document(plan_id: str):
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
     plan = ensure_schedule_snapshot(plan)
-    document = plan.get("agent_document")
-    if (
-        not isinstance(document, dict)
-        or not document.get("markdown")
-        or (document.get("stale") and not document.get("edited"))
-    ):
-        document = generate_agent_document(plan)
-        plan["agent_document"] = document
+    if needs_agent_document(plan):
+        plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
-    return jsonify({"document": document})
+    return jsonify({"document": plan["agent_document"]})
 
 
 @app.put("/api/plan/<plan_id>/document")
@@ -778,6 +770,17 @@ def api_plan_approval(plan_id: str):
     )
 
 
+def execution_block(plan, settings):
+    if settings.execution_backend != "http":
+        return None
+    if plan.get("meta", {}).get("mock_demo") or plan_design_handoff(plan).get("run_mode") == "mock":
+        return {"error": "这是演示或 Mock 预览计划，请将执行方式切换为模拟执行后再启动。"}
+    if not settings.execution_configured:
+        return {"error": "未配置 EXECUTION_ENDPOINT，无法使用 HTTP 执行后端",
+                "hint": "请在 .env 配置执行服务地址并重启平台，或将执行方式设为模拟执行。"}
+    return None
+
+
 @app.post("/api/plan/<plan_id>/execution/start")
 def api_execution_start(plan_id: str):
     plan = store.get(plan_id)
@@ -786,15 +789,8 @@ def api_execution_start(plan_id: str):
     payload = request.get_json(silent=True) or {}
     inject_conflict = bool(payload.get("inject_conflict"))
     settings = load_settings()
-    if plan.get("meta", {}).get("mock_demo") and settings.execution_backend == "http":
-        return jsonify(error="这是预置任务演示，请将执行方式设置为 simulated 后再运行，避免调用真实执行服务。"), 400
-    if settings.execution_backend == "http" and not settings.execution_configured:
-        return jsonify(
-            {
-                "error": "未配置 EXECUTION_ENDPOINT，无法使用 HTTP 执行后端",
-                "hint": "在 .env 配置 EXECUTION_ENDPOINT，或把 EXECUTION_BACKEND 改为 simulated。",
-            }
-        ), 400
+    if block := execution_block(plan, settings):
+        return jsonify(block), 400
     configure_execution_manager(settings)
     try:
         state = EXECUTION_MANAGER.start(plan_id, plan, inject_conflict=inject_conflict)
