@@ -42,6 +42,9 @@
 .exec-workspace-files li:first-child { border-top: 0; }
 .exec-workspace-files code { overflow-wrap: anywhere; font-size: 11px; }
 .exec-workspace-files .muted { margin-left: auto; white-space: nowrap; font-size: 10px; }
+.exec-deliverable { margin: 8px 0; padding: 8px 10px; border: 1px solid #dbe7d8; border-radius: 8px; background: #f6fbf4; font-size: 11.5px; color: #245c2f; }
+.exec-deliverable code { overflow-wrap: anywhere; }
+.exec-deliverable-fail { border-color: #f0c9c5; background: #fff7f6; color: #9f2f24; }
 .exec-file-download { color: var(--primary); text-decoration: none; font-weight: 700; padding: 0 3px; }
 .exec-run, .exec-history { margin: 7px 0; border-top: 1px dashed var(--line); padding-top: 6px; }
 .exec-run > summary, .exec-history > summary { cursor: pointer; color: var(--primary); font-size: 11.5px; }

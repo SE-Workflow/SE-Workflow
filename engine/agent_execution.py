@@ -7,6 +7,8 @@
 - 验收失败自动返工，达到上限后进入人工干预；
 - 全部任务通过后再执行一次整体交付验收；
 - 工作区、事件和验收证据写入执行记录，供页面轮询与下载。
+- 正常任务通过最终交付验收后，最终工作区会自动复制到项目根目录
+  ``deliverables/``；内置演示案例由构建脚本另行输出到 ``examples/``。
 
 执行是后台线程驱动的，HTTP 请求只负责启动/查询/停止/人工决定，不会占用
 请求线程等待模型调用。
@@ -18,6 +20,8 @@ import copy
 import json
 import logging
 import os
+import re
+import shutil
 import tempfile
 import threading
 import time
@@ -51,12 +55,70 @@ from .llm_client import LLMClient, LLMError
 LOGGER = logging.getLogger(__name__)
 
 MAX_EVENTS = 2400
+DELIVERABLE_IGNORE = shutil.ignore_patterns(
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "*.pyc",
+    ".venv",
+    "venv",
+)
+_INVALID_PATH_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 DELIVERY_ACCEPTANCE = [
     "工作区包含完成全部任务所需的真实交付文件，内容完整，不是占位或伪造产物。",
     "存在 README 或等效使用说明，能说明如何启动或使用交付物。",
     "可在当前工作区实际运行必要的测试、构建或验证命令，并得到通过结果。",
     "交付物满足原始需求的核心范围，关键功能不是空壳。",
 ]
+
+
+def _deliverable_project_name(plan: dict, plan_id: str) -> str:
+    """给正常任务的交付物取一个可读的名称，优先使用任务计划里的项目名。"""
+    decomposition = plan.get("task_decomposition") if isinstance(plan, dict) else None
+    if isinstance(decomposition, dict):
+        source = decomposition.get("source")
+        if isinstance(source, dict):
+            for key in ("project_name",):
+                value = str(source.get(key) or "").strip()
+                if value:
+                    return value
+            context = source.get("context")
+            if isinstance(context, dict):
+                value = str(context.get("project_name") or "").strip()
+                if value:
+                    return value
+    requirement = plan.get("requirement") if isinstance(plan, dict) else None
+    if isinstance(requirement, dict):
+        for key in ("raw", "summary"):
+            value = str(requirement.get(key) or "").strip()
+            if value:
+                return value
+    elif isinstance(requirement, str) and requirement.strip():
+        return requirement.strip()
+    meta = plan.get("meta") if isinstance(plan, dict) else None
+    if isinstance(meta, dict):
+        for key in ("source_project_name", "project_name", "spec_title"):
+            value = str(meta.get(key) or "").strip()
+            if value:
+                return value
+    return f"deliverable-{plan_id[:8]}"
+
+
+def _safe_deliverable_name(value: str, fallback: str = "deliverable") -> str:
+    cleaned = _INVALID_PATH_CHARS.sub("-", str(value or "")).strip(" .-")
+    cleaned = re.sub(r"\s+", "-", cleaned)
+    return cleaned[:48].strip(" .-") or fallback
+
+
+def _deliverable_run_tag(run_id: str, plan_id: str) -> str:
+    value = str(run_id or "")
+    prefix = f"{plan_id}-"
+    if plan_id and value.startswith(prefix):
+        value = value[len(prefix):]
+    value = re.sub(r"[^A-Za-z0-9_-]+", "-", value).strip("-")
+    return value[-24:] or "run"
 
 
 class AgentExecutionError(ExecutionError):
@@ -157,6 +219,8 @@ class AgentExecutionManager:
         settings=None,
         llm_factory: Callable | None = None,
         workspace_root: str | Path | None = None,
+        deliverables_root: str | Path | None = None,
+        publish_deliverables: bool = True,
         max_retries: int | None = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -166,6 +230,8 @@ class AgentExecutionManager:
         self._settings = settings
         self._llm_factory = llm_factory
         self._workspace_root = Path(workspace_root) if workspace_root else None
+        self._deliverables_root = Path(deliverables_root) if deliverables_root else None
+        self._publish_deliverables = bool(publish_deliverables)
         self._max_retries_override = max_retries
 
     # ------------------------------------------------------------------ 配置
@@ -209,6 +275,18 @@ class AgentExecutionManager:
         with self._lock:
             override = self._workspace_root
         return override if override is not None else settings.workspace_root
+
+    def _deliverables_root_for(self) -> Path:
+        with self._lock:
+            override = self._deliverables_root
+            workspace_override = self._workspace_root
+        if override is not None:
+            return override
+        if workspace_override is not None:
+            # 测试或自定义工作区运行时，把正常交付物放在工作区旁边的
+            # deliverables/，避免测试污染仓库根目录。
+            return workspace_override.parent / "deliverables"
+        return ROOT / "deliverables"
 
     # ------------------------------------------------------------------ 启动
     def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
@@ -307,6 +385,7 @@ class AgentExecutionManager:
             else str(plan.get("requirement") or "")
         )
         design_context = _plan_design_context(plan)
+        project_name = _deliverable_project_name(plan, plan_id)
         run_id = f"{plan_id}-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4]}"
         workspace_root = self._workspace_root_for(settings)
         workspace_dir = workspace_for_run(workspace_root, plan_id, run_id)
@@ -325,6 +404,9 @@ class AgentExecutionManager:
             "run_id": run_id,
             "requirement": requirement,
             "design_context": design_context,
+            "project_name": project_name,
+            "publish_deliverables": bool(self._publish_deliverables),
+            "deliverable": None,
             "status": "running",
             "phase": "queued",
             "started_at": _now(),
@@ -1324,6 +1406,22 @@ class AgentExecutionManager:
             )
 
     def _finalize_session(self, plan_id: str, run_id: str, status: str) -> None:
+        if status == "completed":
+            publish = False
+            with self._lock:
+                session = self._sessions.get(plan_id)
+                if session is not None and session.get("run_id") == run_id:
+                    if session.get("status") in {"cancelled", "failed"} and session.get("finished_at"):
+                        return
+                    if session.get("publish_deliverables") and not session.get("deliverable"):
+                        session["deliverable"] = {
+                            "status": "publishing",
+                            "project_name": session.get("project_name") or "",
+                        }
+                        self._persist_session(session)
+                        publish = True
+            if publish:
+                self._publish_deliverable(plan_id, run_id)
         with self._lock:
             session = self._sessions.get(plan_id)
             if session is None or session.get("run_id") != run_id:
@@ -1343,6 +1441,101 @@ class AgentExecutionManager:
                 f"失败 {counts.get('failed', 0)} 个，阻塞 {counts.get('blocked', 0)} 个。",
                 kind="status",
             )
+            self._persist_session(session)
+
+    def _publish_deliverable(self, plan_id: str, run_id: str) -> None:
+        """把正常执行成功的最终工作区复制到 deliverables/ 下的专属子目录。
+
+        内置演示案例由 ``scripts/build_demo_execution.py`` 复制到 examples/，
+        该进程会显式关闭这里的自动发布；只有普通真实任务运行才会归档到这里。
+        """
+        with self._lock:
+            session = self._sessions.get(plan_id)
+            if session is None or session.get("run_id") != run_id:
+                return
+            state = session.get("deliverable") or {}
+            if state.get("status") != "publishing":
+                return
+            workspace_text = str(session.get("workspace") or "")
+            project_name = str(session.get("project_name") or "")
+            settings = self._plan_settings.get(plan_id) or self._settings
+        source = Path(workspace_text)
+        if not source.is_absolute():
+            source = ROOT / source
+        target: Path | None = None
+        error = ""
+        try:
+            if not workspace_text or not source.is_dir():
+                raise AgentExecutionError(f"工作区不存在，无法保存交付物：{workspace_text}")
+            root = self._deliverables_root_for()
+            root.mkdir(parents=True, exist_ok=True)
+            slug = _safe_deliverable_name(project_name)
+            tag = _deliverable_run_tag(run_id, plan_id)
+            base = f"{slug}-{tag}" if tag else slug
+            target = root / base
+            suffix = 2
+            while target.exists():
+                target = root / f"{base}-{suffix}"
+                suffix += 1
+            shutil.copytree(source, target, ignore=DELIVERABLE_IGNORE)
+        except Exception as exc:  # noqa: BLE001
+            error = str(exc)
+            if target is not None and target.exists():
+                try:
+                    shutil.rmtree(target)
+                except OSError:
+                    pass
+        with self._lock:
+            session = self._sessions.get(plan_id)
+            if session is None or session.get("run_id") != run_id:
+                if target is not None and target.exists():
+                    try:
+                        shutil.rmtree(target)
+                    except OSError:
+                        pass
+                return
+            if session.get("status") != "running":
+                if target is not None and target.exists():
+                    try:
+                        shutil.rmtree(target)
+                    except OSError:
+                        pass
+                session["deliverable"] = {
+                    "status": "cancelled",
+                    "project_name": project_name,
+                    "cancelled_at": _now(),
+                }
+                self._persist_session(session)
+                return
+            if error:
+                message = _redact_text(error, self._secrets(settings) if settings else [])
+                session["deliverable"] = {
+                    "status": "failed",
+                    "project_name": project_name,
+                    "error": message,
+                    "failed_at": _now(),
+                }
+                self._event(
+                    session,
+                    "交付物归档失败",
+                    f"正常任务交付物未能保存到 deliverables/：{message}",
+                    kind="status",
+                )
+            else:
+                display = _display_path(target)
+                session["deliverable"] = {
+                    "status": "published",
+                    "project_name": project_name,
+                    "path": display,
+                    "name": target.name if target else "",
+                    "published_at": _now(),
+                }
+                self._event(
+                    session,
+                    "交付物归档",
+                    f"正常任务交付物已保存到 {display}。",
+                    kind="status",
+                )
             self._persist_session(session)
 
     # ------------------------------------------------------------------ 记录 / 事件

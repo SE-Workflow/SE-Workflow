@@ -1661,6 +1661,21 @@
     </section>`;
   }
 
+  function renderDeliverable(execution) {
+    const item = execution && execution.deliverable;
+    if (!item || !item.status) return "";
+    if (item.status === "published") {
+      return `<p class="exec-deliverable">正常交付物已自动保存到 <code>${esc(item.path || "")}</code></p>`;
+    }
+    if (item.status === "publishing") {
+      return '<p class="exec-deliverable muted">正在自动保存正常交付物到 deliverables/ …</p>';
+    }
+    if (item.status === "failed") {
+      return `<p class="exec-deliverable exec-deliverable-fail">交付物自动保存失败：${esc(item.error || "")}</p>`;
+    }
+    return "";
+  }
+
   function renderWorkspaceFiles() {
     if (state.executionFilesFor !== state.execution?.run_id) {
       return '<p class="muted">正在读取工作区文件…</p>';
@@ -1768,6 +1783,7 @@
         <div id="exec-workspace-list">${renderWorkspaceFiles()}</div>
       </div>` : ""}
       ${renderDelivery(execution)}
+      ${renderDeliverable(execution)}
       ${execution.status === "waiting_human" ? '<button class="btn-primary small exec-human-btn" type="button" data-exec-human>处理人工干预</button>' : ""}
       <p class="exec-current">${execution.current_task ? `当前：${esc(execution.current_task)}` : "当前无运行任务"}${execution.phase === "delivery_verification" ? " · 正在执行最终交付验收" : ""}</p>
       <div class="exec-list">${rows}</div>
@@ -2919,7 +2935,10 @@
   }
 
   async function executionPoll() {
-    if (!state.execution || state.execution.status !== "running") {
+    if (!state.execution || (
+      state.execution.status !== "running"
+      && state.execution.deliverable?.status !== "publishing"
+    )) {
       updateExecutionToolbar();
       return;
     }
@@ -2945,9 +2964,15 @@
       } else {
         if (isAgentExecution(payload)) refreshExecutionFiles(payload.run_id, true);
         notifyAgentExecutionEnd(previous, payload);
+        if (payload.deliverable?.status === "publishing") {
+          scheduleExecutionPoll(600);
+        }
       }
     } catch (error) {
-      if (state.execution && state.execution.status === "running") {
+      if (state.execution && (
+        state.execution.status === "running"
+        || state.execution.deliverable?.status === "publishing"
+      )) {
         scheduleExecutionPoll(2000);
       }
       showToast(`执行状态刷新失败：${error.message || "网络错误"}`, "error");
@@ -3123,6 +3148,8 @@
       if (payload.status === "running") {
         if (isAgentExecution(payload)) scheduleExecutionPoll(500);
         else scheduleExecutionStep(500);
+      } else if (payload.deliverable?.status === "publishing") {
+        scheduleExecutionPoll(600);
       }
     } catch (error) {
       // 页面刚打开时没有执行会话是正常情况，不提示。

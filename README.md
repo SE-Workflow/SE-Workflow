@@ -1,7 +1,8 @@
 # SE Workflow Studio · V5
 
 > 新手先看：[任务执行流程说明.md](任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
-> 想直接打开并测试生成的每日待办：[交付物/README.md](交付物/README.md)，应用本体在 `交付物/每日待办/`。
+> 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
+> 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
 ## 统一紫色工作台
 
@@ -269,7 +270,7 @@ AGENT_TOOL_PROTOCOL=auto
   - `execution.json`：内置代码 Agent 的逐任务工具日志、独立验收和最终交付验收；
   - `case.json`：首页入口与案例导航信息。
 - 页面打开的是**只读回放**：讨论、审批、保存、编辑、重新生成、放行与重新执行都在服务端和界面上被锁定；不提供在线重跑。
-- 真实可交付文件位于 `交付物/每日待办/`，按其中的 `README.md` 启动；最简单的打开与测试步骤见 [交付物/README.md](交付物/README.md)。它是由 Agent 执行计划产生的工作区内容，不是手工另写的展示壳。
+- 每日待办是内置案例，位于 `examples/daily-todo/`，按其中的 `README.md` 启动；最简单的打开与测试步骤见 [打开与测试说明.md](examples/daily-todo/打开与测试说明.md)。它是由 Agent 执行计划产生的工作区内容，不是手工另写的展示壳。正常任务执行通过最终交付验收后，会自动把交付物保存到 `deliverables/`。
 - 案例构建脚本：`scripts/build_demo_requirements.py`、`scripts/build_demo_plan.py`、`scripts/build_demo_execution.py`。脚本只负责模拟操作者在人工门作出决定、登记首版验收契约和固化产物，讨论、分解、代码和验收内容由对应流程生成。
 
 ---

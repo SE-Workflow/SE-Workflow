@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import io
-import os
 import tempfile
 import time
 import unittest
@@ -17,7 +16,7 @@ from unittest.mock import patch
 from config import Settings
 from engine.agent_execution import DELIVERY_ACCEPTANCE, AgentExecutionManager
 from engine.agent_workspace import AgentWorkspace, WorkspaceError
-from engine.coding_agent import AgentCancelled, CodingAgent
+from engine.coding_agent import CodingAgent
 from engine.llm_client import ChatResult, LLMError
 from engine.store import PlanStore
 
@@ -165,6 +164,46 @@ class CodingAgentRuntimeTests(unittest.TestCase):
         self.assertGreaterEqual(state["usage"]["total_tokens"] + 1, 0)
         # 独立验收使用和执行 Agent 不同的模型会话，且只有最终交付多一次验收。
         self.assertGreaterEqual(len(fake.calls), 10)
+        state = wait_until(
+            manager,
+            "plan-ok",
+            lambda item: (item.get("deliverable") or {}).get("status") == "published",
+        )
+        published = Path(state["deliverable"]["path"])
+        self.assertTrue(published.is_dir())
+        self.assertEqual((published / "hello.txt").read_text(encoding="utf-8"), "hello")
+
+    def test_demo_build_can_disable_deliverable_publication(self):
+        acceptance = "文件 hello.txt 存在且内容为 hello"
+        fake = FakeLLM(
+            [
+                tool_call("write_file", {"path": "hello.txt", "content": "hello"}),
+                tool_call("run_command", {"command": "python -c \"print(open('hello.txt').read())\""}),
+                tool_call("submit_task", {"summary": "已创建 hello.txt 并运行了检查命令。"}),
+                tool_call("read_file", {"path": "hello.txt"}),
+                tool_call("run_command", {"command": "python -c \"print(open('hello.txt').read())\""}),
+                tool_verify([acceptance]),
+                tool_call("list_files", {"path": "."}),
+                tool_call("run_command", {"command": "python -c \"print('delivery check ok')\""}),
+                tool_call("read_file", {"path": "hello.txt"}),
+                delivery_verify(),
+            ]
+        )
+        manager = AgentExecutionManager(
+            settings=self.settings,
+            llm_factory=lambda _settings: fake,
+            workspace_root=Path(self.tmp.name) / "demo-workspaces",
+            publish_deliverables=False,
+        )
+        manager.start("plan-demo", plan())
+        state = wait_until(
+            manager,
+            "plan-demo",
+            lambda item: item["status"] in {"completed", "failed"},
+        )
+        self.assertEqual(state["status"], "completed")
+        self.assertIsNone(state.get("deliverable"))
+        self.assertFalse((Path(self.tmp.name) / "deliverables").exists())
 
     def test_verification_failure_retries_then_succeeds(self):
         acceptance = "文件 hello.txt 存在且内容为 hello"
@@ -414,7 +453,7 @@ class CodingAgentRuntimeTests(unittest.TestCase):
             started = client.post(f"/api/plan/{plan_id}/execution/start", json={})
             self.assertEqual(started.status_code, 200, started.get_json())
             self.assertEqual(started.get_json()["execution_backend"], "agent")
-            state = wait_until(
+            wait_until(
                 manager,
                 plan_id,
                 lambda item: item["status"] in {"completed", "failed"},

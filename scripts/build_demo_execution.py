@@ -28,6 +28,7 @@ IGNORE = shutil.ignore_patterns(
     ".venv",
     "venv",
 )
+EXAMPLE_EXTRAS = ("打开与测试说明.md", "start_app.bat", "run_tests.bat")
 
 
 def print_state(state: dict, last_line: str = "") -> str:
@@ -76,6 +77,9 @@ def main() -> int:
     manager = AgentExecutionManager(
         settings=settings,
         workspace_root=settings.workspace_root,
+        # 这个脚本构建 examples/ 下的内置案例，不是正常任务交付物；
+        # 不要在 deliverables/ 下再保存一份，避免案例和普通交付物混在一起。
+        publish_deliverables=False,
     )
     state = manager.start(plan_id, plan)
     last_line = print_state(state)
@@ -123,7 +127,12 @@ def main() -> int:
     if not workspace.is_dir():
         print("workspace missing", workspace)
         return 7
-    destination = ROOT / "交付物" / "每日待办"
+    destination = ROOT / "examples" / "daily-todo"
+    preserved_extras: dict[str, bytes] = {}
+    for name in EXAMPLE_EXTRAS:
+        extra = destination / name
+        if extra.is_file():
+            preserved_extras[name] = extra.read_bytes()
     if destination.exists():
         resolved = destination.resolve()
         if ROOT.resolve() not in resolved.parents:
@@ -132,8 +141,10 @@ def main() -> int:
         shutil.rmtree(resolved)
     destination.mkdir(parents=True, exist_ok=True)
     shutil.copytree(workspace, destination, ignore=IGNORE, dirs_exist_ok=True)
+    for name, content in preserved_extras.items():
+        (destination / name).write_bytes(content)
     fixture = dict(state)
-    fixture["workspace"] = "交付物/每日待办"
+    fixture["workspace"] = "examples/daily-todo"
     fixture.setdefault("workspace_meta", {})["root"] = str(destination)
     fixture["execution_record"] = "demo_cases/daily-todo/execution.json"
     (case_dir / "execution.json").write_text(
@@ -153,7 +164,7 @@ def main() -> int:
         "scope": "mvp",
         "scope_note": "需求讨论保留完整记录；本案例代码执行聚焦用户确认的首版 MVP：任务增删改、完成标记、页面打开时的一次性提醒与 SQLite 持久化。",
         "deliverable_label": "Flask + SQLite 可运行应用",
-        "workspace": "交付物/每日待办",
+        "workspace": "examples/daily-todo",
         "requirement_run_id": plan_meta.get("requirement_run_id"),
         "plan_id": plan_id,
         "execution_run_id": state.get("run_id"),

@@ -11,7 +11,7 @@
   "scope": "mvp",
   "scope_note": "需求讨论保留完整记录；本案例代码执行聚焦用户确认的首版 MVP：任务增删改、完成标记、页面打开时的一次性提醒与 SQLite 持久化。",
   "deliverable_label": "Flask + SQLite 可运行应用",
-  "workspace": "交付物/每日待办",
+  "workspace": "examples/daily-todo",
   "requirement_run_id": "e5957a3d3d765ac39ff282445eae9153",
   "plan_id": "fd30a41e79c4db9bf05c9b7e34f2cc41",
   "execution_run_id": "fd30a41e79c4db9bf05c9b7e34f2cc41-20261215204105-3590"

@@ -28419,9 +28419,9 @@
   "execution_mode": "agent",
   "execution_backend": "agent",
   "executor_endpoint": "",
-  "workspace": "交付物/每日待办",
+  "workspace": "examples/daily-todo",
   "workspace_meta": {
-    "root": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\交付物\\每日待办",
+    "root": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\examples\\daily-todo",
     "head": "259843e",
     "git_available": true,
     "git_error": "",
