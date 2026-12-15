@@ -7,7 +7,7 @@ window.RequirementsWorkspace = {
     })[char]);
     const names = {idea: '想法', discussion: '多方讨论', proposal: '建设方案', review: '多方评审',
       requirements: '需求规格', design: '设计规格'};
-    const labels = {clarify: '补充信息', 'accept-idea': '裁决澄清缺口并继续', decide: '裁决当前议题', defer: '延期并登记',
+    const labels = {clarify: '补充信息', 'accept-idea': '确认暂定边界并进入讨论', decide: '裁决当前议题', defer: '延期并登记',
       'approve-proposal': '确认建设方案', 'reject-proposal': '退回建设方案', 'approve-review': '确认评审',
       'reject-review': '按反馈修订方案', 'revise-review': '说明整改方向', 'decide-review': '确认范围或约束变更',
       approve: '批准并冻结需求', 'reject-spec': '退回需求规格', 'reject-solution': '退回建设方案',
@@ -22,8 +22,15 @@ window.RequirementsWorkspace = {
     const fieldNames = {fields: '已确认事实', questions: '待补充问题', assumptions: '假设', pending_items: '待确认事项',
       value: '内容', quote: '用户原文', decision: '决定', rationale: '依据', source_ids: '来源编号',
       traceability: '追踪矩阵', requirements: '需求条目', modules: '模块', errors: '校验问题'};
+    const ideaFields = {title: '项目名称', background: '背景', goals: '项目目标', target_users: '目标用户',
+      pain_points: '用户痛点', scenarios: '使用场景', scope: '功能范围', constraints: '约束与合规',
+      stakeholders: '相关方', success_criteria: '验收指标'};
+    const supplementLabels = {title: '名称', background: '背景', goals: '目标', target_users: '用户',
+      pain_points: '痛点', scenarios: '场景', scope: '范围', constraints: '约束',
+      stakeholders: '干系人', success_criteria: '验收'};
+    const blockingLabels = {scope: '影响范围', constraint: '影响约束', acceptance: '影响验收', technical: '影响实现'};
     let runId = initialRunId, data, tab = 'idea', manualTab = false, inFlight = false, submitting = false;
-    let preview, previewKey, draftGate, requestId;
+    let preview, previewKey, draftGate, requestId, clarification;
     const selected = new Map();
     const core = () => data?.profile === 'core';
     const recordKey = gate => gate && `${runId}/${gate.artifact_id}/${gate.revision}`;
@@ -98,6 +105,130 @@ window.RequirementsWorkspace = {
         `<details><summary>证据与关联决策</summary>${pretty(row.evidence)}${pretty(row.related_decisions)}</details></article>`).join('');
     }
 
+    function ideaQuestions(brief) {
+      const byField = new Map();
+      const group = field => {
+        if (!byField.has(field)) byField.set(field, {field, questions: [], context: [], blockers: new Set()});
+        return byField.get(field);
+      };
+      const separate = text => text.trim().split(/(?<=？)\s*|(?<=\?)\s+/).filter(Boolean);
+      const key = value => value.trim().replace(/[。！？?!]+$/, '');
+      for (const [field, question] of Object.entries(brief?.questions || {})) {
+        group(field).questions = separate(question);
+      }
+      for (const item of brief?.pending_items || []) {
+        const row = group(item.field);
+        if (![...row.questions, ...row.context].some(text => key(text) === key(item.summary))) {
+          row.context.push(item.summary);
+        }
+        if (blockingLabels[item.blocking_reason]) row.blockers.add(blockingLabels[item.blocking_reason]);
+      }
+      return [...byField.values()].map(row => {
+        if (!row.questions.length) {
+          row.questions = row.context.flatMap(separate);
+          row.context = [];
+        }
+        return row;
+      }).filter(row => row.questions.length)
+        .sort((a, b) => Number(Boolean(b.blockers.size)) - Number(Boolean(a.blockers.size)));
+    }
+
+    function clarificationKey() {
+      if (data?.busy || !data?.actions.includes('clarify')) return null;
+      return core() ? (data.gate?.kind === 'idea' ? recordKey(data.gate) : null)
+        : `${runId}/idea/${data.state.revision}`;
+    }
+
+    function renderedClarification() {
+      const key = clarificationKey();
+      return key && clarification?.key === key ? clarification : null;
+    }
+
+    function questionId(field, index) {
+      return `${field}-${index}`;
+    }
+
+    function clarificationEntries(draft) {
+      return draft.rows.flatMap(row => row.questions.map((question, index) => ({
+        field: row.field, question, answer: draft.answers.get(questionId(row.field, index))?.trim(),
+      })).filter(entry => entry.answer));
+    }
+
+    function clarificationNote(entries, extra) {
+      const byField = new Map();
+      for (const entry of entries) {
+        if (!byField.has(entry.field)) byField.set(entry.field, []);
+        byField.get(entry.field).push(entry);
+      }
+      const oneLine = text => text.replace(/\s*\r?\n\s*/g, ' ');
+      const lines = [...byField].flatMap(([field, answers]) => {
+        const label = supplementLabels[field] || ideaFields[field] || field;
+        const value = answers.map(entry => oneLine(entry.answer)).join(' / ');
+        const questions = core() ? answers.map((entry, index) =>
+          `${label}第 ${index + 1} 条回答对应的提问（仅作上下文）：${oneLine(entry.question)}`) : [];
+        return [`${label}：${value}`, ...questions];
+      });
+      return [...lines, extra].filter(Boolean).join('\n');
+    }
+
+    function ideaGateProgress(state) {
+      const required = state.configuration?.workflow?.required_core_fields || ['goals', 'target_users', 'scope', 'success_criteria'];
+      const brief = state.brief;
+      const blockers = [...new Set(brief.pending_items.filter(entry => entry.blocking_reason).map(entry => entry.field))];
+      const present = required.filter(field => brief.fields[field]?.length);
+      const items = required.map(field => `<li>${esc(ideaFields[field] || field)} · ${present.includes(field) ? '已有信息' : '待补充'}</li>`).join('');
+      const remaining = blockers.map(field => esc(ideaFields[field] || field)).join('、');
+      return `<section class="idea-gate-progress" aria-label="进入多方讨论的条件">
+        <p><strong>进入多方讨论</strong> · 关键资料已有 ${present.length}/${required.length} 类</p>
+        <ul>${items}</ul>
+        ${remaining ? `<p>当前卡在 ${remaining}。详情见「想法」中的待确认事项。</p>` : ''}
+        ${data.actions.includes('accept-idea') ? `<p>暂时答不全时，可以写明首版按什么边界讨论，以及哪些事项留到讨论中决定。</p>
+          <button type="button" class="button" id="idea-continue">确认暂定边界并进入讨论</button>` : ''}
+        </section>`;
+    }
+
+    function ideaDetail(article, canClarify) {
+      const brief = article.brief;
+      const rows = ideaQuestions(brief);
+      const key = canClarify && clarificationKey();
+      if (key && rows.length && clarification?.key !== key) {
+        clarification = {key, rows, answers: new Map()};
+      }
+      const draft = key && rows.length ? clarification : null;
+      const questions = rows.map(row => {
+        const prompts = row.questions.map((question, index) => {
+          const id = questionId(row.field, index);
+          const open = draft?.answers.has(id);
+          return `<div class="idea-prompt"><p id="prompt-${esc(id)}">${esc(question)}</p>` +
+            (draft ? `<button type="button" class="btn-ghost small" data-clarify-open="${esc(id)}" ${open ? 'hidden' : ''}>回答这项</button>
+              <div class="idea-answer" id="answer-${esc(id)}" ${open ? '' : 'hidden'}>
+                <label for="draft-${esc(id)}">你的补充</label>
+                <textarea id="draft-${esc(id)}" data-clarify-answer="${esc(id)}" aria-describedby="prompt-${esc(id)}" rows="3" maxlength="20000">${esc(draft.answers.get(id) || '')}</textarea>
+              </div>` : '') + '</div>';
+        }).join('');
+        return `<li class="idea-question"><div class="idea-question-meta"><strong>${esc(ideaFields[row.field] || row.field)}</strong>` +
+          `${[...row.blockers].map(label => `<span class="idea-blocker">${esc(label)}</span>`).join('')}</div>` + prompts +
+          (row.context.length ? `<details><summary>查看相关疑点</summary>${pretty(row.context)}</details>` : '') + '</li>';
+      }).join('');
+      const assumptions = [...new Set(brief.assumptions || [])];
+      const facts = Object.entries(brief.fields || {}).filter(([, values]) => values.length);
+      const reviewed = (article.supplements || []).length;
+      const title = canClarify ? (reviewed ? '仍待确认或补充' : '请确认或补充') : '此版本记录的待确认事项';
+      return `<section class="idea-confirmations" aria-labelledby="idea-confirmations-title">
+        <h3 id="idea-confirmations-title">${title}${rows.length ? `（${rows.length} 类）` : ''}</h3>
+        ${questions ? `<ul class="idea-questions">${questions}</ul>` : '<p>这一版没有列出待确认事项。</p>'}
+        ${draft ? `<div class="idea-submit">
+          <span id="idea-answer-progress" class="muted" role="status"></span>
+          <button id="idea-submit-answers" class="button primary" type="button" disabled>汇总提交补充</button>
+        </div>` : ''}
+        </section>` +
+        (assumptions.length ? `<details class="idea-background"><summary>模型暂用的假设（${assumptions.length}）</summary>${pretty(assumptions)}</details>` : '') +
+        `<details class="idea-background"><summary>用户原文与已确认事实</summary><p>${esc(article.raw_idea)}</p>
+        <dl class="a-pretty">${facts.map(([field, values]) => `<dt>${esc(ideaFields[field] || field)}</dt>
+          <dd><ul>${values.map(fact => `<li>${esc(fact.value)}${fact.quote ? `<small class="idea-quote">原文 ${esc(fact.quote)}</small>` : ''}</li>`).join('')}</ul></dd>`).join('')}</dl></details>` +
+        (article.ruling?.note ? `<p class="idea-background"><strong>人工裁决</strong> ${esc(article.ruling.note)}</p>` : '');
+    }
+
     async function drawDetail() {
       if (!data) return;
       const state = data.state;
@@ -138,7 +269,10 @@ window.RequirementsWorkspace = {
               (doc.artifact.validation_result.length ? `<div class="notice">${pretty(doc.artifact.validation_result)}</div>` : '') +
               (tab === 'discussion' && data.stages.some(item => item.kind === 'discussion' && item.active) ? liveDiscussion(state) : '') +
               (tab === 'review' ? reviewIssues(article.issues || []) : '') +
-              `<div class="artifact-markdown">${markdown(doc.content)}</div>` +
+              (tab === 'idea' && article.brief
+                ? ideaDetail(article, Boolean(clarificationKey() && data.gate.artifact_id === doc.artifact.artifact_id
+                  && data.gate.version === doc.artifact.version))
+                : `<div class="artifact-markdown">${markdown(doc.content)}</div>`) +
               `<details><summary>查看结构化内容</summary><pre>${esc(JSON.stringify(article, null, 2))}</pre></details>`;
             $('load-edit').hidden = !doc.editable || data.gate?.kind !== tab || !data.actions.includes('edit-artifact');
           } catch (err) {
@@ -152,7 +286,10 @@ window.RequirementsWorkspace = {
         }
         target.innerHTML = pretty(choice);
       } else if (tab === 'idea') {
-        target.innerHTML = `<p>${esc(state.raw_idea)}</p>${state.brief ? pretty(state.brief) : ''}`;
+        target.innerHTML = state.brief ? ideaDetail({
+          brief: state.brief, raw_idea: state.raw_idea,
+          supplements: state.human_decisions.filter(entry => entry.action === 'clarify'),
+        }, Boolean(clarificationKey())) : `<p>${esc(state.raw_idea)}</p>`;
       } else if (tab === 'discussion') {
         target.innerHTML = liveDiscussion(state);
       } else if (tab === 'proposal' || tab === 'review') {
@@ -209,8 +346,23 @@ window.RequirementsWorkspace = {
       $('open-gate').hidden = !needsRead || read;
       $('artifact-editor').hidden = !editing;
       if (editing && !draftReady && read && preview.editable) loadDraft();
-      $('action-submit').disabled = submitting || !action || (needsRead && !read && !(editing && draftGate === recordKey(gate)));
-      const hint = {decide: '写明本议题最终采用的做法和条件。', defer: '说明尚缺的信息和确认责任人。',
+      const reply = renderedClarification();
+      const answering = Boolean(action === 'clarify' && reply);
+      const entered = reply ? [...reply.answers.values()].filter(answer => answer.trim()).length : 0;
+      if ($('idea-submit-answers')) {
+        $('idea-submit-answers').disabled = submitting || !entered;
+        $('idea-answer-progress').textContent = reply
+          ? `已填写 ${entered} / ${reply.rows.reduce((total, row) => total + row.questions.length, 0)} 项` : '';
+      }
+      $('human-note').required = !answering;
+      $('note-label').textContent = answering ? '其他补充（选填）' : '补充信息或处理说明';
+      $('action-submit').textContent = answering ? '汇总提交补充' : '提交决定';
+      $('action-submit').disabled = submitting || !action || (answering && !entered && !$('human-note').value.trim())
+        || (needsRead && !read && !(editing && draftGate === recordKey(gate)));
+      const hint = {clarify: answering ? '可先回答知道的事项。提交后会重新检查本轮还有哪些问题。'
+        : '请填写补充内容，写清对应的范围、数值或约束。',
+        'accept-idea': '请写明多方讨论先按什么条件进行，以及还有哪些事项需要在讨论中决定。',
+        decide: '写明本议题最终采用的做法和条件。', defer: '说明尚缺的信息和确认责任人。',
         'return-discussion': '选择要复议的决策，并说明争议。', 'edit-artifact': '编辑 JSON 后填写修改说明。'}[action];
       $('decision-action-hint').hidden = !hint;
       $('decision-action-hint').textContent = hint || '';
@@ -237,11 +389,20 @@ window.RequirementsWorkspace = {
         `${item.rework && item.status !== 'stale' ? ' · 返工' : ''}` +
         `${item.artifact_status === 'approved' && !item.rework && item.status !== 'completed' ? ' · 已确认' : ''}</span></button>`).join('');
       $('a-summary').textContent = `${state.meeting.transcript.length} 条发言 · ${state.proposals.length} 版方案 · ${state.specs.length} 版需求 · ${state.designs.length} 版设计`;
+      const clarified = state.human_decisions.some(entry => entry.action === 'clarify');
+      const rechecking = clarified && data.busy && state.stage === 'IDEA_CLARIFICATION';
+      const pending = clarified && !rechecking && ideaQuestions(state.brief).reduce((total, row) => total + row.questions.length, 0);
       $('next-step-help').textContent = data.busy ? '后台正在运行。可查看已保存的工件和会议发言。' :
         data.gate && state.stage !== 'COMPLETED' ? '查看待处理工件后，在人工操作区提交决定。' :
         state.stage === 'FAILED' ? '流程已保存。可以处理错误后重试当前节点。' : '可查看阶段工件和历史记录。';
-      $('a-focus').innerHTML = `<h3>${esc(caption)}</h3>` + (state.stage === 'WAITING_FOR_USER' ? pretty(state.brief?.questions) :
-        data.gate ? `<p>当前工件 ${esc(data.gate.artifact_id)} · v${data.gate.version}</p>` : '');
+      $('a-focus').innerHTML = `<h3>${esc(caption)}</h3>` + (rechecking
+        ? '<p>补充已提交，正在重新检查待确认事项。</p>'
+        : data.actions.includes('clarify')
+          ? `<p>${pending ? `当前还有 ${pending} 项待确认。` : ''}请在「想法」中逐项填写后汇总提交。</p>`
+          : data.gate ? `<p>当前工件 ${esc(data.gate.artifact_id)} · v${data.gate.version}</p>` : '') +
+        (core() && state.brief && data.actions.includes('clarify') ? ideaGateProgress(state) : '') +
+        (clarified && state.brief && !rechecking && !data.actions.includes('clarify') && !['FAILED', 'CANCELLED'].includes(state.stage)
+          ? `<p>${pending ? `「想法」仍记录 ${pending} 项待确认事项，可回看对应版本。` : '当前想法没有待确认事项。'}</p>` : '');
       $('a-failure').hidden = !state.error;
       $('a-failure').textContent = state.error || '';
       $('resume').hidden = !data.can_resume;
@@ -291,7 +452,7 @@ window.RequirementsWorkspace = {
       inFlight = true;
       try {
         const next = await api(endpoint());
-        if (requested !== runId) return;
+        if (requested !== runId || (data && next.state.revision < data.state.revision)) return;
         data = next;
         update();
         $('connection').textContent = data.busy ? '运行中 · 每 3 秒刷新' : '已同步';
@@ -310,6 +471,7 @@ window.RequirementsWorkspace = {
       manualTab = false;
       previewKey = draftGate = undefined;
       preview = data = null;
+      clarification = null;
       selected.clear();
       $('human-version').value = $('human-note').value = $('artifact-content').value = '';
       $('retry-max-stage-calls').value = '';
@@ -340,23 +502,38 @@ window.RequirementsWorkspace = {
       event.preventDefault();
       if (submitting || $('action-submit').disabled) return;
       const action = $('human-action').value;
-      const body = {action, actor: $('human-actor').value, note: $('human-note').value};
+      const reply = action === 'clarify' && renderedClarification();
+      const extra = $('human-note').value.trim();
+      const entries = reply ? clarificationEntries(reply) : [];
+      const note = reply ? clarificationNote(entries, extra) : extra;
+      if ([...note].length > 20000) {
+        error('汇总补充超过 20,000 字，请先缩短内容再提交。');
+        $('a-error').scrollIntoView({block: 'nearest'});
+        return;
+      }
+      const requested = runId;
+      const body = {action, actor: $('human-actor').value, note};
       if (core()) Object.assign(body, data.gate || {});
       else if ($('human-version').value) body.version = Number($('human-version').value);
       if (action === 'decide-review') body.issue_id = $('human-issue').value;
       if (action === 'return-discussion') body.decision_id = $('human-issue').value || null;
-      submitting = $('action-submit').disabled = true;
+      submitting = true;
+      actionFields();
       error();
       try {
         if (action === 'edit-artifact') body.content = JSON.parse($('artifact-content').value);
         const result = await api(`${endpoint()}/respond`, body);
+        if (requested !== runId) return;
         data = result;
+        if (reply && clarification === reply) clarification = null;
         draftGate = undefined;
         $('human-note').value = '';
         manualTab = false;
         update();
         await list();
-      } catch (err) { error(err instanceof SyntaxError ? '请输入完整有效的 JSON。' : err.message); }
+      } catch (err) {
+        if (requested === runId) error(err instanceof SyntaxError ? '请输入完整有效的 JSON。' : err.message);
+      }
       finally { submitting = false; actionFields(); }
     };
     const resume = $('resume');
@@ -380,6 +557,37 @@ window.RequirementsWorkspace = {
     $('show-create').onclick = () => { $('create-panel').hidden = !$('create-panel').hidden; };
     $('run-select').onchange = () => { selectRun($('run-select').value); refresh(); };
     $('human-action').onchange = actionFields;
+    $('human-note').addEventListener('input', actionFields);
+    $('a-focus').addEventListener('click', event => {
+      if (!event.target.closest('#idea-continue') || !data?.actions.includes('accept-idea') || submitting) return;
+      jump('idea');
+      $('human-action').value = 'accept-idea';
+      actionFields();
+      $('human-note').focus();
+    });
+    $('a-detail').addEventListener('click', event => {
+      const reply = renderedClarification();
+      if (!reply || submitting) return;
+      const button = event.target.closest('[data-clarify-open]');
+      if (button) {
+        const id = button.dataset.clarifyOpen;
+        reply.answers.set(id, reply.answers.get(id) || '');
+        button.hidden = true;
+        $(`answer-${id}`).hidden = false;
+        $(`draft-${id}`).focus();
+      } else if (event.target.closest('#idea-submit-answers')) {
+        $('human-action').value = 'clarify';
+        actionFields();
+        $('action-form').requestSubmit();
+      }
+    });
+    $('a-detail').addEventListener('input', event => {
+      const id = event.target.dataset.clarifyAnswer;
+      const reply = renderedClarification();
+      if (!id || !reply) return;
+      reply.answers.set(id, event.target.value);
+      actionFields();
+    });
     $('open-gate').onclick = () => jump(data.gate.kind);
     $('load-edit').onclick = () => { loadDraft(); actionFields(); $('artifact-content').focus(); };
     $('download-version').onchange = () => { selected.set(tab, Number($('download-version').value)); drawDetail(); };

@@ -731,6 +731,14 @@ def is_course_demo(meta: dict | None) -> bool:
     )
 
 
+def plan_design_handoff(plan: dict) -> dict:
+    task_plan = plan.get("task_decomposition")
+    source = task_plan.get("source") if isinstance(task_plan, dict) else None
+    context = source.get("context") if isinstance(source, dict) else None
+    handoff = context.get("design_handoff") if isinstance(context, dict) else None
+    return handoff if isinstance(handoff, dict) else {}
+
+
 def _normalize_meta(meta: dict | None) -> dict:
     meta = dict(meta or {})
     engine = str(meta.get("engine") or "llm")

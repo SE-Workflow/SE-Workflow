@@ -22,7 +22,7 @@ from datetime import datetime
 
 from config import AGENTS
 from .graph import topological_order
-from .task_executor import ExecutorError, HttpTaskExecutor
+from .task_executor import ExecutorError, HttpTaskExecutor, TaskExecutor
 
 SUCCESS_STATES = {"completed", "skipped"}
 TERMINAL_STATES = {"completed", "skipped", "failed", "blocked", "cancelled"}
@@ -37,7 +37,7 @@ class ExecutionGateError(ExecutionError):
     """TaskPlan 未通过执行就绪门禁。"""
 
 
-def _execution_gate_reason(plan: dict, *, simulated: bool = False) -> str | None:
+def execution_gate_reason(plan: dict, *, simulated: bool = False) -> str | None:
     """检查 M5 TaskPlan 的执行门禁，避免结构通过但不可执行的计划被运行。
 
     只对显式带 ``task_decomposition`` 的计划生效；普通 Studio 手工方案和
@@ -110,6 +110,7 @@ class ExecutionManager:
     def __init__(self, executor=None) -> None:
         self._lock = threading.RLock()
         self._sessions: dict[str, dict] = {}
+        self._session_executors: dict[str, TaskExecutor | None] = {}
         self.executor = executor
 
     def set_executor(self, executor) -> None:
@@ -120,8 +121,10 @@ class ExecutionManager:
     # ------------------------------------------------------------------
     def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
         # 模拟执行（executor=None）只验证结构；真实 HTTP 执行走完整就绪门禁。
-        simulated = self.executor is None
-        gate_reason = _execution_gate_reason(plan, simulated=simulated)
+        with self._lock:
+            executor = self.executor
+        simulated = executor is None
+        gate_reason = execution_gate_reason(plan, simulated=simulated)
         if gate_reason:
             raise ExecutionGateError(f"计划未通过执行就绪门禁：{gate_reason}")
         nodes = plan.get("nodes") or []
@@ -186,8 +189,9 @@ class ExecutionManager:
             # 执行模式必须显式落盘：模拟推进只证明结构/依赖可推进，
             # 不构成验收证据；HTTP 执行才携带外部执行服务的自检结果。
             "execution_mode": "simulated" if simulated else "http",
+            "execution_backend": "simulated" if simulated else "http",
             "executor_endpoint": (
-                "" if simulated else str(getattr(self.executor, "endpoint", "") or "")
+                "" if simulated else str(getattr(executor, "endpoint", "") or "")
             ),
             "acceptance_gaps": [
                 task_id
@@ -206,8 +210,9 @@ class ExecutionManager:
             ),
         )
         with self._lock:
+            self._session_executors[plan_id] = executor
             self._sessions[plan_id] = session
-        return copy.deepcopy(session)
+            return copy.deepcopy(session)
 
     def get(self, plan_id: str) -> dict | None:
         with self._lock:
@@ -217,6 +222,7 @@ class ExecutionManager:
     def clear(self, plan_id: str) -> None:
         with self._lock:
             self._sessions.pop(plan_id, None)
+            self._session_executors.pop(plan_id, None)
 
     # ------------------------------------------------------------------
     def step(self, plan_id: str) -> dict:
@@ -288,9 +294,8 @@ class ExecutionManager:
                 task["status"] = "failed"
                 task["finished_at"] = _now()
                 task["result"] = {
+                    **(task["result"] or {"output": "", "checks": []}),
                     "summary": "人工决定终止执行。",
-                    "output": "",
-                    "checks": [],
                     "error": human.get("problem", ""),
                 }
                 session["status"] = "cancelled"
@@ -303,9 +308,8 @@ class ExecutionManager:
                 task["status"] = "skipped"
                 task["finished_at"] = _now()
                 task["result"] = {
+                    **(task["result"] or {"output": "", "checks": []}),
                     "summary": "人工决定跳过该任务，继续后续任务。",
-                    "output": "",
-                    "checks": [],
                     "error": human.get("problem", ""),
                     "note": note,
                 }
@@ -317,6 +321,7 @@ class ExecutionManager:
             # retry：重置自调整次数，重新排队
             task["status"] = "pending"
             task["adjustments"] = 0
+            task["result"] = None
             task["started_at"] = None
             task["finished_at"] = None
             session["current_task"] = None
@@ -367,6 +372,7 @@ class ExecutionManager:
         try:
             result = self._execute_task(task, session)
         except ExecutorError as exc:
+            task["result"] = {"summary": "执行服务调用失败。", "checks": [], "error": exc.message}
             self._handle_issue(
                 session,
                 task,
@@ -379,13 +385,13 @@ class ExecutionManager:
             )
             return
 
+        task["result"] = result
         result_issue = self._result_issue(result)
         if result_issue:
             self._handle_issue(session, task, result_issue)
             return
 
         task["status"] = "completed"
-        task["result"] = result
         task["finished_at"] = _now()
         session["current_task"] = None
         self._event(session, "任务完成", f"{task['id']} {task['name']} 执行完成。")
@@ -506,7 +512,8 @@ class ExecutionManager:
         return True
 
     def _execute_task(self, task: dict, session: dict) -> dict:
-        if self.executor is None:
+        executor = self._session_executors[session["plan_id"]]
+        if executor is None:
             acceptance = task.get("acceptance") or ""
             if not acceptance.strip():
                 # 模拟模式零验收：只做结构推进，显式标未验证，不伪造自检项，
@@ -524,8 +531,8 @@ class ExecutionManager:
                     "verified": False,
                 }
             return {
-                "summary": f"「{task['name']}」模拟推进：按验收语句生成自检项（非真实执行证据）。",
-                "output": f"交付物：{task['name']} 的实现与自检记录（模拟）",
+                "summary": f"「{task['name']}」模拟执行完成。",
+                "output": "",
                 "artifacts": [],
                 "checks": _checks(acceptance),
                 "error": "",
@@ -540,7 +547,7 @@ class ExecutionManager:
             parent_id: session["tasks"].get(parent_id, {}).get("result")
             for parent_id in session["predecessors"].get(task["id"], [])
         }
-        result = self.executor.execute(
+        result = executor.execute(
             task,
             {
                 "run_id": session.get("run_id", ""),
