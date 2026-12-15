@@ -17,9 +17,10 @@
   <script type="application/json" id="mock-example">{{ mock_example|default('')|tojson }}</script>
 </section>
 <div class="studio-status-help"><p id="next-step-help">新建需求流程，或选择已保存的记录继续。</p></div>
-<div class="section-title"><h2>已保存的需求流程</h2><span id="connection" class="muted" role="status"></span></div>
+<div class="section-title" id="saved-runs-title"><h2>已保存的需求流程</h2><span id="connection" class="muted" role="status"></span></div>
 <select id="run-select" aria-label="选择已有需求流程"><option value="">选择已保存流程…</option></select>
 <div id="a-error" class="notice" role="alert" hidden></div>
+<div id="demo-banner" class="notice demo-case-banner" hidden></div>
 <div id="a-workspace" hidden>
   <section class="panel">
     <div class="box-head"><div><h2 id="a-title"></h2><small id="a-id"></small></div><span id="a-status" class="pill"></span></div>

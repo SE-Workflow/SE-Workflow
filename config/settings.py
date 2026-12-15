@@ -121,6 +121,23 @@ class Settings:
     execution_endpoint: str = ""
     execution_api_key: str = ""
     execution_timeout: float = 300.0
+    # ------------------------------------------------------------------
+    # 内置代码 Agent（EXECUTION_BACKEND=agent）
+    # 执行阶段可单独使用一个编码模型；留空时复用 LLM_* 配置。
+    # ------------------------------------------------------------------
+    coding_api_key: str = ""
+    coding_base_url: str = ""
+    coding_model: str = ""
+    coding_temperature: float = 0.1
+    coding_timeout: float = 180.0
+    agent_max_turns: int = 80
+    agent_max_retries: int = 2
+    agent_max_tokens: int = 16384
+    agent_command_timeout: float = 120.0
+    agent_max_commands: int = 80
+    agent_allow_install: bool = False
+    agent_workspace_root: str = ""
+    agent_tool_protocol: str = "auto"
     api_access_key: str = ""
     # 反向代理部署：只有显式声明信任代理时才解析 X-Forwarded-For/X-Real-IP，
     # 否则转发头一律视为不可信（与独立版 TASKPLAN_TRUST_PROXY 语义一致）。
@@ -136,9 +153,38 @@ class Settings:
     @property
     def execution_configured(self) -> bool:
         """当前执行后端是否可用；simulated 永远可用。"""
-        if self.execution_backend != "http":
-            return True
-        return self.execution_endpoint.startswith(("http://", "https://"))
+        if self.execution_backend == "http":
+            return self.execution_endpoint.startswith(("http://", "https://"))
+        if self.execution_backend == "agent":
+            return self.coding_configured
+        return True
+
+    # ------------------------------------------------------------------ 编码模型
+    @property
+    def effective_coding_api_key(self) -> str:
+        return self.coding_api_key or self.api_key
+
+    @property
+    def effective_coding_base_url(self) -> str:
+        return self.coding_base_url or self.base_url
+
+    @property
+    def effective_coding_model(self) -> str:
+        return self.coding_model or self.model
+
+    @property
+    def coding_configured(self) -> bool:
+        return bool(
+            self.effective_coding_api_key
+            and self.effective_coding_base_url
+            and self.effective_coding_model
+        )
+
+    @property
+    def workspace_root(self) -> Path:
+        """每次 Agent 运行的工作区根目录；相对路径相对项目根解析。"""
+        configured = Path(self.agent_workspace_root) if self.agent_workspace_root else Path("workspaces")
+        return configured if configured.is_absolute() else ROOT / configured
 
     @property
     def mock_active(self) -> bool:
@@ -177,6 +223,15 @@ class Settings:
             "execution_api_key_masked": mask_secret(self.execution_api_key),
             "execution_configured": self.execution_configured,
             "execution_timeout": self.execution_timeout,
+            "coding_configured": self.coding_configured,
+            "coding_api_key_masked": mask_secret(self.effective_coding_api_key),
+            "coding_base_url": self.effective_coding_base_url,
+            "coding_model": self.effective_coding_model,
+            "agent_max_turns": self.agent_max_turns,
+            "agent_max_retries": self.agent_max_retries,
+            "agent_allow_install": self.agent_allow_install,
+            "agent_workspace_root": str(self.workspace_root),
+            "agent_tool_protocol": self.agent_tool_protocol,
             "api_auth_enabled": bool(self.api_access_key),
             "trust_proxy": self.trust_proxy,
             "api_access_key_masked": mask_secret(self.api_access_key),
@@ -206,6 +261,29 @@ def load_settings() -> Settings:
         execution_timeout=_env_float(
             "EXECUTION_TIMEOUT", 300.0, minimum=10.0, maximum=1800.0
         ),
+        coding_api_key=_env("CODING_LLM_API_KEY"),
+        coding_base_url=_env("CODING_LLM_BASE_URL").rstrip("/"),
+        coding_model=_env("CODING_LLM_MODEL"),
+        coding_temperature=_env_float(
+            "CODING_LLM_TEMPERATURE", 0.1, minimum=0.0, maximum=1.5
+        ),
+        coding_timeout=_env_float(
+            "CODING_LLM_TIMEOUT", 180.0, minimum=30.0, maximum=1800.0
+        ),
+        agent_max_turns=_env_int("AGENT_MAX_TURNS", 80, minimum=1, maximum=200),
+        agent_max_retries=_env_int("AGENT_MAX_RETRIES", 2, minimum=0, maximum=10),
+        agent_max_tokens=_env_int(
+            "AGENT_MAX_TOKENS", 16384, minimum=512, maximum=32768
+        ),
+        agent_command_timeout=_env_float(
+            "AGENT_COMMAND_TIMEOUT", 120.0, minimum=5.0, maximum=1800.0
+        ),
+        agent_max_commands=_env_int(
+            "AGENT_MAX_COMMANDS", 80, minimum=0, maximum=500
+        ),
+        agent_allow_install=_env_bool("AGENT_ALLOW_INSTALL", False),
+        agent_workspace_root=_env("AGENT_WORKSPACE_ROOT"),
+        agent_tool_protocol=(_env("AGENT_TOOL_PROTOCOL", "auto") or "auto").lower(),
         api_access_key=_env("API_ACCESS_KEY"),
         trust_proxy=_env_bool("TASKPLAN_TRUST_PROXY", False),
         trusted_proxies=_env("TASKPLAN_TRUSTED_PROXIES"),

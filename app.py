@@ -28,12 +28,16 @@ API：
 from __future__ import annotations
 
 import copy
+import io
+import json
 import logging
 import os
+import mimetypes
 from datetime import datetime
 from html import escape as html_escape
+from pathlib import Path
 
-from flask import Flask, Response, jsonify, redirect, render_template, request, url_for, make_response
+from flask import Flask, Response, jsonify, redirect, render_template, request, url_for, make_response, send_file
 
 from config import (
     AGENTS,
@@ -41,6 +45,7 @@ from config import (
     MAX_TASKS,
     MIN_TASKS,
     PROMPT_VERSION,
+    ROOT,
     agent_catalog_text,
     build_decompose_messages,
     build_orchestrate_messages,
@@ -66,6 +71,16 @@ from engine.execution_runtime import (
     configure_execution_manager,
     execution_gate_reason,
 )
+from engine.agent_execution import (
+    AGENT_EXECUTION_MANAGER,
+    configure_agent_execution,
+)
+from engine.agent_workspace import (
+    IGNORED_DIRS,
+    WorkspaceError,
+    normalize_artifact_path,
+    zip_workspace,
+)
 from engine.orchestrator_bridge import (
     ExternalOrchestrationError,
     ensure_schedule_snapshot,
@@ -87,7 +102,14 @@ app.config["JSON_SORT_KEYS"] = False
 
 store = PlanStore()
 
-from platform_a import bp as requirements_blueprint
+from platform_a import bp as requirements_blueprint, install_demo_requirements_state
+from demo_cases import (
+    case_for_plan,
+    demo_case_for_plan,
+    get_demo_case,
+    is_demo_plan,
+    list_demo_cases,
+)
 from integrations.se_workflow_studio import (
     DEMO_ID as TASK_DECOMPOSITION_DEMO_ID,
     TaskServiceError,
@@ -97,6 +119,63 @@ from integrations.se_workflow_studio import (
 )
 
 app.register_blueprint(requirements_blueprint)
+
+
+def install_demo_case(case_id: str) -> dict:
+    """把一个项目内演示案例装入既有存储（只读回放数据）。"""
+    case = get_demo_case(case_id)
+    if case is None:
+        raise ValueError("演示案例不存在")
+    directory = ROOT / str(case.get("directory") or f"demo_cases/{case['id']}")
+
+    requirement_run_id = str(case.get("requirement_run_id") or "").strip()
+    requirement_file = directory / "requirements_state.json"
+    if requirement_run_id and requirement_file.is_file():
+        payload = json.loads(requirement_file.read_text(encoding="utf-8-sig"))
+        install_demo_requirements_state(requirement_run_id, payload)
+
+    plan_id = str(case.get("plan_id") or "").strip()
+    plan_file = directory / "plan.json"
+    if plan_id and plan_file.is_file():
+        plan = json.loads(plan_file.read_text(encoding="utf-8-sig"))
+        if not isinstance(plan, dict) or not plan.get("nodes"):
+            raise ValueError("演示案例计划文件不完整")
+        meta = dict(plan.get("meta") or {})
+        meta["demo_case"] = case["id"]
+        meta["plan_id"] = plan_id
+        plan["meta"] = meta
+        store.save(plan_id, plan)
+
+    execution_file = directory / "execution.json"
+    if plan_id and execution_file.is_file():
+        execution = json.loads(execution_file.read_text(encoding="utf-8-sig"))
+        if not isinstance(execution, dict) or not execution.get("tasks"):
+            raise ValueError("演示案例执行记录不完整")
+        execution["plan_id"] = plan_id
+        if case.get("workspace"):
+            execution["workspace"] = str(case["workspace"])
+        AGENT_EXECUTION_MANAGER.register_snapshot(plan_id, execution)
+    return case
+
+
+def _ensure_demo_plan(plan_id: str) -> dict | None:
+    """直接访问演示计划时按需装入案例数据。"""
+    case = next(
+        (item for item in list_demo_cases() if item.get("plan_id") == plan_id),
+        None,
+    )
+    if case is None:
+        return None
+    try:
+        install_demo_case(case["id"])
+    except Exception:  # noqa: BLE001 - 展示页应回退到正常错误页
+        LOGGER.exception("按需装入演示案例失败：%s", case["id"])
+        return None
+    return store.get(plan_id)
+
+
+def _demo_plan_locked(plan_id: str) -> bool:
+    return case_for_plan(plan_id) is not None or is_demo_plan(store.get(plan_id))
 
 
 # ----------------------------------------------------------------------
@@ -212,7 +291,41 @@ def _is_api() -> bool:
 # ----------------------------------------------------------------------
 @app.get("/")
 def index():
-    return render_template("workspace.html")
+    return render_template("workspace.html", demo_cases=list_demo_cases())
+
+
+@app.get("/demo/<case_id>")
+def demo_case_entry(case_id: str):
+    try:
+        case = install_demo_case(case_id)
+    except ValueError:
+        return (
+            render_template(
+                "message.html",
+                title="演示案例不存在",
+                message="请回到首页选择可用的演示案例。",
+                settings=load_settings().public(),
+            ),
+            404,
+        )
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.exception("装入演示案例失败：%s", case_id)
+        return (
+            render_template(
+                "message.html",
+                title="演示案例暂时无法打开",
+                message=f"案例数据装入失败：{str(exc)[:300]}",
+                settings=load_settings().public(),
+            ),
+            500,
+        )
+    run_id = str(case.get("requirement_run_id") or "").strip()
+    if run_id:
+        return redirect(f"/requirements?demo={case['id']}&stage=discussion#{run_id}")
+    plan_id = str(case.get("plan_id") or "").strip()
+    if plan_id:
+        return redirect(f"/result/{plan_id}#decompose")
+    return redirect(url_for("index"))
 
 
 def _planner_home(*, form: dict | None = None, error: str = ""):
@@ -366,6 +479,8 @@ def analyze_route():
 def result(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
         return (
             render_template(
                 "message.html",
@@ -375,6 +490,13 @@ def result(plan_id: str):
             ),
             404,
         )
+    demo_case = demo_case_for_plan(plan)
+    if demo_case is not None and AGENT_EXECUTION_MANAGER.get(plan_id) is None:
+        try:
+            install_demo_case(demo_case["id"])
+            plan = store.get(plan_id) or plan
+        except Exception:  # noqa: BLE001 - 页面仍可展示计划
+            LOGGER.exception("演示案例执行记录装入失败：%s", plan_id)
     settings = load_settings()
     snapshot = plan.get("orchestration")
     needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
@@ -391,7 +513,9 @@ def result(plan_id: str):
         plan_id=plan_id,
         settings=settings.public(),
         execution_block=execution_block(plan, settings),
-        execution_gate=execution_gate_reason(plan, simulated=settings.execution_backend != "http"),
+        execution_gate=execution_gate_reason(
+            plan, simulated=settings.execution_backend not in {"http", "agent"}
+        ),
         http_gate=execution_gate_reason(plan),
         agents_catalog=[
             {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
@@ -400,6 +524,8 @@ def result(plan_id: str):
         decomposition_origin="result",
         prompt_version=PROMPT_VERSION,
         task_projects=store.recent(),
+        demo_locked=bool(demo_case or is_demo_plan(plan)),
+        demo_case=demo_case,
     ))
     response.set_cookie('last_task_plan', plan_id, max_age=30*24*3600, httponly=True, samesite='Lax')
     return response
@@ -517,6 +643,8 @@ def api_analyze():
 def api_get_plan(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
     snapshot = plan.get("orchestration")
     needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
@@ -534,6 +662,8 @@ def api_save_plan(plan_id: str):
     original = store.get(plan_id)
     if original is None:
         return jsonify({"error": "方案不存在或已过期，无法保存"}), 404
+    if is_demo_plan(original) or case_for_plan(plan_id) is not None:
+        return jsonify({"error": "演示案例为只读回放，不能修改方案。"}), 403
     task_plan = original.get("task_decomposition") or {}
     if isinstance(task_plan, dict) and (task_plan.get("lifecycle") or {}).get("frozen"):
         return jsonify({"error": "TaskPlan 已冻结，不能编辑；请创建新修订版"}), 409
@@ -636,6 +766,7 @@ def api_save_plan(plan_id: str):
         )
     # 任务图变了，旧的执行会话失效。
     EXECUTION_MANAGER.clear(plan_id)
+    AGENT_EXECUTION_MANAGER.clear(plan_id)
     return jsonify(
         {
             "ok": True,
@@ -685,6 +816,8 @@ def api_save_plan_document(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
+    if is_demo_plan(plan) or case_for_plan(plan_id) is not None:
+        return jsonify({"error": "演示案例为只读回放，不能修改编排文档。"}), 403
     payload = request.get_json(silent=True) or {}
     markdown = payload.get("markdown")
     if not isinstance(markdown, str) or not markdown.strip():
@@ -707,6 +840,8 @@ def api_regenerate_plan_document(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
+    if is_demo_plan(plan) or case_for_plan(plan_id) is not None:
+        return jsonify({"error": "演示案例为只读回放，不能重新生成编排文档。"}), 403
     plan = ensure_schedule_snapshot(plan)
     plan["agent_document"] = generate_agent_document(plan)
     store.save(plan_id, plan)
@@ -718,10 +853,110 @@ def api_regenerate_plan_document(plan_id: str):
 # ----------------------------------------------------------------------
 @app.get("/api/plan/<plan_id>/execution")
 def api_execution_state(plan_id: str):
-    state = EXECUTION_MANAGER.get(plan_id)
+    state = AGENT_EXECUTION_MANAGER.get(plan_id)
+    if state is None:
+        state = EXECUTION_MANAGER.get(plan_id)
     if state is None:
         return jsonify({"error": "尚未开始执行"}), 404
     return jsonify(state)
+
+
+def _execution_session(plan_id: str) -> dict | None:
+    state = AGENT_EXECUTION_MANAGER.get(plan_id)
+    if state is None:
+        state = EXECUTION_MANAGER.get(plan_id)
+    return state
+
+
+def _execution_workspace(state: dict) -> Path:
+    raw = str(state.get("workspace") or "").strip()
+    if not raw:
+        raise WorkspaceError("本次执行没有可下载的工作区。")
+    path = Path(raw)
+    if not path.is_absolute():
+        path = ROOT / path
+    return path.resolve()
+
+
+@app.get("/api/plan/<plan_id>/execution/workspace")
+def api_execution_workspace(plan_id: str):
+    state = _execution_session(plan_id)
+    if state is None:
+        return jsonify({"error": "尚未开始执行"}), 404
+    try:
+        workspace = _execution_workspace(state)
+    except WorkspaceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not workspace.is_dir():
+        return jsonify({"error": "工作区不存在（可能已被清理）", "files": []}), 404
+    files = []
+    for current, dirs, names in os.walk(workspace):
+        dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
+        for name in sorted(names):
+            path = Path(current) / name
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            files.append(
+                {
+                    "path": path.relative_to(workspace).as_posix(),
+                    "size": size,
+                }
+            )
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "run_id": state.get("run_id"),
+            "workspace": state.get("workspace"),
+            "execution_mode": state.get("execution_mode"),
+            "files": files,
+        }
+    )
+
+
+@app.get("/api/plan/<plan_id>/execution/file")
+def api_execution_file(plan_id: str):
+    state = _execution_session(plan_id)
+    if state is None:
+        return jsonify({"error": "尚未开始执行"}), 404
+    try:
+        workspace = _execution_workspace(state)
+        target = normalize_artifact_path(workspace, str(request.args.get("path") or ""))
+    except WorkspaceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not target.is_file():
+        return jsonify({"error": "文件不存在"}), 404
+    as_attachment = str(request.args.get("download") or "").lower() in {"1", "true", "yes"}
+    mimetype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return send_file(
+        str(target),
+        mimetype=mimetype,
+        as_attachment=as_attachment,
+        download_name=target.name if as_attachment else None,
+    )
+
+
+@app.get("/api/plan/<plan_id>/execution/workspace.zip")
+def api_execution_workspace_zip(plan_id: str):
+    state = _execution_session(plan_id)
+    if state is None:
+        return jsonify({"error": "尚未开始执行"}), 404
+    try:
+        workspace = _execution_workspace(state)
+    except WorkspaceError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not workspace.is_dir():
+        return jsonify({"error": "工作区不存在（可能已被清理）"}), 404
+    buffer = io.BytesIO()
+    zip_workspace(workspace, buffer)
+    buffer.seek(0)
+    return send_file(
+        buffer,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=f"workspace-{plan_id}.zip",
+    )
 
 
 @app.post("/api/plan/<plan_id>/approval")
@@ -730,6 +965,8 @@ def api_plan_approval(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
+    if is_demo_plan(plan) or case_for_plan(plan_id) is not None:
+        return jsonify({"error": "演示案例为只读回放，不能提交人工放行。"}), 403
     task_plan = plan.get("task_decomposition")
     if not isinstance(task_plan, dict):
         return jsonify({"error": "当前方案没有 TaskPlan 编排快照"}), 400
@@ -760,6 +997,7 @@ def api_plan_approval(plan_id: str):
     plan["meta"] = meta
     store.save(plan_id, plan)
     EXECUTION_MANAGER.clear(plan_id)
+    AGENT_EXECUTION_MANAGER.clear(plan_id)
     return jsonify(
         {
             "plan_id": plan_id,
@@ -771,6 +1009,15 @@ def api_plan_approval(plan_id: str):
 
 
 def execution_block(plan, settings):
+    if settings.execution_backend == "agent":
+        if plan.get("meta", {}).get("mock_demo") or plan_design_handoff(plan).get("run_mode") == "mock":
+            return {"error": "这是演示或 Mock 预览计划，不能启动真实 Agent 执行；请先生成真实计划。"}
+        if not settings.execution_configured:
+            return {
+                "error": "未配置编码模型，无法使用内置 Agent 执行后端",
+                "hint": "请在 .env 配置 LLM_API_KEY（或 CODING_LLM_API_KEY）后重启平台。",
+            }
+        return None
     if settings.execution_backend != "http":
         return None
     if plan.get("meta", {}).get("mock_demo") or plan_design_handoff(plan).get("run_mode") == "mock":
@@ -786,12 +1033,33 @@ def api_execution_start(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
+    if is_demo_plan(plan) or case_for_plan(plan_id) is not None:
+        return jsonify({"error": "演示案例为只读回放，不能重新启动执行。"}), 403
     payload = request.get_json(silent=True) or {}
     inject_conflict = bool(payload.get("inject_conflict"))
     settings = load_settings()
     if block := execution_block(plan, settings):
         return jsonify(block), 400
+    if settings.execution_backend == "agent":
+        configure_agent_execution(settings)
+        EXECUTION_MANAGER.clear(plan_id)
+        try:
+            state = AGENT_EXECUTION_MANAGER.start(
+                plan_id, plan, inject_conflict=inject_conflict
+            )
+        except ExecutionGateError as exc:
+            return jsonify(
+                {
+                    "error": "计划未通过执行就绪门禁",
+                    "detail": str(exc),
+                    "code": "plan_not_execution_ready",
+                }
+            ), 409
+        except ExecutionError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(state)
     configure_execution_manager(settings)
+    AGENT_EXECUTION_MANAGER.clear(plan_id)
     try:
         state = EXECUTION_MANAGER.start(plan_id, plan, inject_conflict=inject_conflict)
     except ExecutionGateError as exc:
@@ -809,6 +1077,12 @@ def api_execution_start(plan_id: str):
 
 @app.post("/api/plan/<plan_id>/execution/step")
 def api_execution_step(plan_id: str):
+    if _demo_plan_locked(plan_id):
+        return jsonify({"error": "演示案例为只读回放，不能单步推进执行。"}), 403
+    if AGENT_EXECUTION_MANAGER.get(plan_id) is not None:
+        return jsonify(
+            {"error": "真实 Agent 在后台自动推进，不需要单步执行；请轮询执行状态。"}
+        ), 409
     try:
         state = EXECUTION_MANAGER.step(plan_id)
     except ExecutionError as exc:
@@ -818,6 +1092,13 @@ def api_execution_step(plan_id: str):
 
 @app.post("/api/plan/<plan_id>/execution/stop")
 def api_execution_stop(plan_id: str):
+    if _demo_plan_locked(plan_id):
+        return jsonify({"error": "演示案例为只读回放，不能停止或修改执行。"}), 403
+    if AGENT_EXECUTION_MANAGER.get(plan_id) is not None:
+        try:
+            return jsonify(AGENT_EXECUTION_MANAGER.stop(plan_id))
+        except ExecutionError as exc:
+            return jsonify({"error": str(exc)}), 409
     try:
         state = EXECUTION_MANAGER.stop(plan_id)
     except ExecutionError as exc:
@@ -827,9 +1108,16 @@ def api_execution_stop(plan_id: str):
 
 @app.post("/api/plan/<plan_id>/execution/decision")
 def api_execution_decision(plan_id: str):
+    if _demo_plan_locked(plan_id):
+        return jsonify({"error": "演示案例为只读回放，不能提交人工决定。"}), 403
     payload = request.get_json(silent=True) or {}
     option = str(payload.get("option") or "")
     note = str(payload.get("note") or "")[:500]
+    if AGENT_EXECUTION_MANAGER.get(plan_id) is not None:
+        try:
+            return jsonify(AGENT_EXECUTION_MANAGER.decide(plan_id, option, note))
+        except ExecutionError as exc:
+            return jsonify({"error": str(exc)}), 409
     try:
         state = EXECUTION_MANAGER.decide(plan_id, option, note)
     except ExecutionError as exc:
@@ -937,6 +1225,7 @@ install_api_v1(app, _remember)
 if __name__ == "__main__":
     settings = load_settings()
     configure_execution_manager(settings)
+    configure_agent_execution(settings)
     print("=" * 64)
     print("  SE Workflow Studio · 任务分解 + Agent 编排")
     print(f"  模式：{settings.mode_label}")
@@ -945,7 +1234,11 @@ if __name__ == "__main__":
         + (
             f"HTTP Agent（{settings.execution_endpoint or '未配置 endpoint'}）"
             if settings.execution_backend == "http"
-            else "内置模拟"
+            else (
+                f"内置代码 Agent（{settings.effective_coding_model}，工作区 {settings.workspace_root}）"
+                if settings.execution_backend == "agent"
+                else "内置模拟"
+            )
         )
     )
     if settings.configured:

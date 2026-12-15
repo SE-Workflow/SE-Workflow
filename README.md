@@ -1,5 +1,8 @@
 # SE Workflow Studio · V5
 
+> 新手先看：[任务执行流程说明.md](任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
+> 想直接打开并测试生成的每日待办：[交付物/README.md](交付物/README.md)，应用本体在 `交付物/每日待办/`。
+
 ## 统一紫色工作台
 
 全站复用 Studio 紫色主题、顶部导航与公共模板。首页 `/` 提供阶段说明和服务端需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 用于继续已有项目，`/settings` 用于配置。结果页提供任务分解、工作流程图、编排文档、Agent 排期和执行任务。排期甘特图支持在结果页查看或单独打开。
@@ -59,7 +62,7 @@ python app.py
 - 平台使用 `python -m unittest discover -s tests`，M1 在 `01idea2req_project` 中使用 `python -m pytest tests -q`。最近验证结果见 [测试说明](06testing_project/README.md)。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python 06testing_project/run_all.py`。
-- 完整操作步骤见 [操作流程.md](操作流程.md)；测试页面：`http://127.0.0.1:5000/testing`。
+- 完整操作步骤见 [操作流程.md](操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
 
 ![测试与质量](docs/testing.png)
 
@@ -200,6 +203,35 @@ EXECUTION_TIMEOUT=300
 
 相关代码：[engine/task_executor.py](engine/task_executor.py)、[engine/execution_runtime.py](engine/execution_runtime.py)、[config/settings.py](config/settings.py)、[.env.example](.env.example)。
 
+### 内置代码 Agent 真实执行
+
+除了 `simulated` 和 `http`，现在可以设置 `EXECUTION_BACKEND=agent`，让平台自己的子 Agent 真实写代码：
+
+```env
+EXECUTION_BACKEND=agent
+# 默认复用 LLM_API_KEY / LLM_BASE_URL / LLM_MODEL；需要单独的编码模型时再填：
+# CODING_LLM_API_KEY=
+# CODING_LLM_BASE_URL=
+# CODING_LLM_MODEL=
+AGENT_MAX_TURNS=80
+AGENT_MAX_RETRIES=2
+AGENT_MAX_TOKENS=16384
+AGENT_COMMAND_TIMEOUT=120
+AGENT_MAX_COMMANDS=80
+AGENT_ALLOW_INSTALL=false
+AGENT_TOOL_PROTOCOL=auto
+```
+
+- 每个任务节点使用独立的编码子 Agent 会话，在共享工作区中读取文件、写代码、执行命令和测试；按 DAG 顺序推进。
+- 每次运行使用 `workspaces/<plan_id>/<run_id>/` 独立工作区；任务验收通过后写入 git checkpoint，不修改平台自身源码。
+- 每个任务执行完成后由**独立验收 Agent**核验：必须实际读取/运行工作区内容、逐条覆盖验收标准并给出证据；未通过会自动返工，默认最多 2 次，之后进入人工干预。
+- 全部任务通过后还会执行一次整体交付验收，检查交付文件完整性、启动说明、可运行验证和核心范围；未通过不会被标记为完成。
+- 执行页面通过后台线程实时更新任务状态、工具调用、命令输出、验收证据、文件列表与产物下载；不需要手动调用 `step`。
+- 仅操作工作区内的相对路径，拦截危险/联网安装命令，设置命令超时与输出截断，并在子进程环境中移除模型和执行相关的密钥。它**不是容器级安全沙箱**，不要用它执行不可信代码。
+- 工具调用优先使用 OpenAI 兼容的 native tool calling；模型不支持时自动切换 JSON 工具协议。
+- 相关代码：`engine/agent_execution.py`、`engine/coding_agent.py`、`engine/agent_workspace.py`、`engine/llm_client.py`。
+- 产物接口：`GET /api/plan/<plan_id>/execution/workspace`、`GET /api/plan/<plan_id>/execution/file?path=...`、`GET /api/plan/<plan_id>/execution/workspace.zip`。
+
 > 当前 `/execution/step` 是同步调用：执行服务耗时会占用该次 HTTP 请求，已用 `EXECUTION_TIMEOUT` 限制。生产环境建议把执行服务放到独立 worker/队列，前端继续轮询状态；不要把执行 endpoint 直接暴露到公网，务必配置认证、超时、资源隔离和审计。
 
 ---
@@ -219,6 +251,27 @@ EXECUTION_TIMEOUT=300
 
 > 截图为 Mock 演示模式；结果页会明确标注「Mock 规则模拟」，不会伪装成 LLM 结果。真实 LLM 模式下，方框、连线与分层规则完全一致。
 
+## 演示案例：每日待办
+
+首页的「演示案例」区域可以选择「每日待办」。案例展示同一项目的完整链路：
+
+```text
+首页 → 需求讨论与设计规格 → 任务分解与 Agent 编排 → 结果页执行任务 → 真实交付物
+```
+
+- 需求讨论、任务分解、编排、执行和验收全部使用平台已有页面，不需要新的案例页。
+- 需求讨论阶段保留真实模型生成的完整讨论与设计背景；实际代码执行使用 `mvp_spec.md` 定义的首版 MVP 范围：任务增删改、完成标记、页面打开时的一次性提醒和 SQLite 持久化。这是为了聚焦用户确认的每日待办核心功能，模型讨论中扩展出的安全、并发等约束保留为后续迭代参考。
+- 案例数据来自真实运行并固化在 `demo_cases/daily-todo/`：
+  - `requirements_state.json`：完成的讨论、方案、评审、需求规格与设计规格；
+  - `mvp_spec.md`：首版 MVP 规格；
+  - `plan.json`：由首版规格经 M5 Spec2Plan 生成的 TaskPlan 与 Studio 任务图；
+  - `verification_plan.json`：首版 6 条需求的验证方法、命令与环境；
+  - `execution.json`：内置代码 Agent 的逐任务工具日志、独立验收和最终交付验收；
+  - `case.json`：首页入口与案例导航信息。
+- 页面打开的是**只读回放**：讨论、审批、保存、编辑、重新生成、放行与重新执行都在服务端和界面上被锁定；不提供在线重跑。
+- 真实可交付文件位于 `交付物/每日待办/`，按其中的 `README.md` 启动；最简单的打开与测试步骤见 [交付物/README.md](交付物/README.md)。它是由 Agent 执行计划产生的工作区内容，不是手工另写的展示壳。
+- 案例构建脚本：`scripts/build_demo_requirements.py`、`scripts/build_demo_plan.py`、`scripts/build_demo_execution.py`。脚本只负责模拟操作者在人工门作出决定、登记首版验收契约和固化产物，讨论、分解、代码和验收内容由对应流程生成。
+
 ---
 
 ## 目录
@@ -229,6 +282,7 @@ EXECUTION_TIMEOUT=300
 - [统一 API（给其他人接入）](#统一-api给其他人接入)
 - [Agent 编排、编排文档与任务执行](#agent-编排编排文档与任务执行)
 - [接真实 HTTP Agent 执行服务](#接真实-http-agent-执行服务)
+- [演示案例：每日待办](#演示案例每日待办)
 - [快速开始](#快速开始)
 - [配置 `.env`](#配置-env)
 - [工作原理：任务分解 + 外部 HEFT 编排](#工作原理任务分解--外部-heft-编排)
@@ -299,10 +353,19 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 | `API_ACCESS_KEY` | 空 | `/api/v1`、legacy 兼容入口与 `/api/plan/*` 的 X-API-Key；留空则本机匿名访问 |
 | `TASKPLAN_TRUST_PROXY` | `false` | 显式信任反向代理后才解析 X-Forwarded-For/X-Real-IP |
 | `TASKPLAN_TRUSTED_PROXIES` | 空 | 逗号分隔的可信代理地址；留空表示不限定（仍须 TRUST_PROXY=1） |
-| `EXECUTION_BACKEND` | `simulated` | `simulated` 内置模拟；`http` 调用外部 Agent 服务 |
+| `EXECUTION_BACKEND` | `simulated` | `simulated` 内置模拟；`http` 调用外部 Agent 服务；`agent` 使用内置代码 Agent 真实执行 |
 | `EXECUTION_ENDPOINT` | 空 | HTTP 执行服务地址，如 `http://127.0.0.1:9100/api/execute` |
 | `EXECUTION_API_KEY` | 空 | 可选，发送 `Authorization: Bearer <key>` |
 | `EXECUTION_TIMEOUT` | `300` | 单任务执行超时（秒） |
+| `CODING_LLM_*` | 复用 `LLM_*` | 可选的独立编码模型 Key / Base URL / Model / 温度 / 超时 |
+| `AGENT_MAX_TURNS` | `80` | 单个编码子 Agent 的最大模型轮次 |
+| `AGENT_MAX_RETRIES` | `2` | 单任务验收失败后的自动返工次数 |
+| `AGENT_MAX_TOKENS` | `16384` | 单次模型调用最大输出 token |
+| `AGENT_COMMAND_TIMEOUT` | `120` | Agent 单条命令超时（秒） |
+| `AGENT_MAX_COMMANDS` | `80` | 单任务命令次数上限 |
+| `AGENT_ALLOW_INSTALL` | `false` | 是否允许 Agent 执行依赖安装命令 |
+| `AGENT_TOOL_PROTOCOL` | `auto` | `auto`：优先 native tool calling，失败时切换 JSON 协议 |
+| `AGENT_WORKSPACE_ROOT` | `workspaces/` | Agent 运行工作区根目录（已被 .gitignore 忽略） |
 
 ### 常见服务商示例
 
@@ -591,7 +654,7 @@ se-workflow/
 | 旧 LLM 分解（兼容） | `engine/decompose.py` + `schema.normalize_decomposition` | 原输入页的 LLM 阶段一，保留兼容 |
 | Agent 编排 | `agent_orchestrator/` + `engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
-| 任务执行 | `engine/execution_runtime.py` + `engine/task_executor.py` | DAG 顺序执行、节点状态、真实/模拟执行器、自调整与人工干预 |
+| 任务执行 | `engine/execution_runtime.py` + `engine/task_executor.py` + `engine/agent_execution.py` | DAG 顺序执行、节点状态、simulated/http 执行器；内置代码 Agent 的真实工作区、验收、返工与交付 |
 | 测试与质量 | `06testing_project/` + `run_tests.bat` | 平台、M1、M5 和 M6 质量门禁 |
 | 兼容兜底 | `engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
@@ -610,6 +673,7 @@ se-workflow/
 | `*` | `/api/v1/*` | **对外统一 API**；详见上一节与 `/api/v1/openapi.json` |
 | `GET` | `/api/v1/docs` | 在线接口列表 |
 | `GET` | `/` | 工作台：阶段入口和需求记录 |
+| `GET` | `/demo/<case_id>` | 首页演示案例入口：只读回放，进入需求讨论并连接后续阶段 |
 | `GET` | `/tools/planner` | 任务与编排首页：模块 1 SDD / 自定义规格输入 + 最近计划列表 |
 | `POST` | `/tools/planner` | 生成任务计划并 302 到结果页（工作台）；支持上传 `.md` / `.json` |
 | `POST` | `/analyze` | 表单提交；`mode=llm` 或 `mode=mock`；成功 302 到结果页 |
@@ -631,6 +695,9 @@ se-workflow/
 | `POST` | `/api/plan/<plan_id>/execution/stop` | 停止执行 |
 | `POST` | `/api/plan/<plan_id>/execution/decision` | 人工决定 `{ "option": "retry｜skip｜abort", "note": "..." }` |
 | `GET` | `/api/plan/<plan_id>/execution` | 读取当前执行状态 |
+| `GET` | `/api/plan/<plan_id>/execution/workspace` | 列出 Agent 工作区文件（真实执行 / 演示记录） |
+| `GET` | `/api/plan/<plan_id>/execution/file?path=...` | 读取或下载工作区文件 |
+| `GET` | `/api/plan/<plan_id>/execution/workspace.zip` | 下载工作区 ZIP（不含 .git 与缓存） |
 | `PUT` | `/api/plan/<plan_id>` | 保存编辑后的方案 `{ "plan": {...} }`，服务端重算并返回 `{ ok, plan, view, stats }` |
 | `POST` | `/api/llm/test` | 测试 LLM 连通性；未配置 Key 返回 400 |
 | `GET` | `/api/settings` | 配置状态（Key 已掩码） |
@@ -861,10 +928,10 @@ python -m unittest discover -s tests -v
 编排完成后自动生成「编排文档」Tab；左侧直接编辑 Markdown，右侧预览，点「保存文档」持久化。任务图修改并保存后，未人工编辑的文档自动更新；人工编辑过的文档会标记为建议重新生成，可点「重新生成」覆盖。
 
 **Q：任务执行是真实执行吗？**
-默认是可视化模拟：按 DAG 顺序推进节点、高亮当前任务、标绿完成节点，并生成模拟自检结果；不会调用外部服务。把 `EXECUTION_BACKEND=http` 并配置 `EXECUTION_ENDPOINT` 后，每个任务会调用真实 HTTP Agent 执行服务，失败仍走 3 次自调整和人工干预。
+取决于 `EXECUTION_BACKEND`：默认 `simulated` 只做结构可视化；`http` 调用外部 Agent 服务；`agent` 使用平台内置代码 Agent，在独立工作区真实写代码、运行命令和测试，并由独立验收 Agent 检查，失败自动返工后进入人工干预。`agent` 模式需要配置可用的 LLM Key 和支持工具调用的模型。
 
 **Q：任务执行的状态刷新后还在吗？**
-执行会话保存在当前服务进程内，页面刷新后会自动恢复；重启服务会清空。执行结果只用于当前会话演示，不写入方案 JSON。
+页面刷新后会自动恢复当前服务进程内的执行会话；重启服务会清空实时会话。Agent 模式会把执行记录写入工作区旁的同名 `.execution.json`，并支持下载工作区与产物。首页预置演示案例使用固化的只读执行记录，不依赖实时会话。
 
 **Q：报告里的工期和流程图的“关键路径”不完全一致？**
 后端 HEFT 报告会把跨 Agent 交接成本、资源并发和调度等待算进去；流程图的 CPM 只按任务工作量计算。两者口径不同，流程图是主视图，报告接口保留供调试/集成。

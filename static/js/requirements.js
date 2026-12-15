@@ -1,6 +1,7 @@
 window.RequirementsWorkspace = {
-  mount(root, initialRunId) {
+  mount(root, initialRunId, options) {
     'use strict';
+    options = options || {};
     const $ = id => root.querySelector('#' + id);
     const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -29,7 +30,8 @@ window.RequirementsWorkspace = {
       pain_points: '痛点', scenarios: '场景', scope: '范围', constraints: '约束',
       stakeholders: '干系人', success_criteria: '验收'};
     const blockingLabels = {scope: '影响范围', constraint: '影响约束', acceptance: '影响验收', technical: '影响实现'};
-    let runId = initialRunId, data, tab = 'idea', manualTab = false, inFlight = false, submitting = false;
+    let runId = initialRunId, data, tab = options.stage || 'idea', manualTab = Boolean(options.stage);
+    let inFlight = false, submitting = false;
     let preview, previewKey, draftGate, requestId, clarification;
     const selected = new Map();
     const core = () => data?.profile === 'core';
@@ -401,9 +403,10 @@ window.RequirementsWorkspace = {
       $('artifact-editor').hidden = false;
     }
 
-    function update() {
-      const state = data.state;
-      const current = data.stages.find(item => item.active);
+  function update() {
+    const state = data.state;
+    const demo = Boolean(data.demo);
+    const current = data.stages.find(item => item.active);
       $('a-workspace').hidden = false;
       $('a-title').textContent = state.specs.at(-1)?.overview.product_name || state.raw_idea.slice(0, 80);
       $('a-id').textContent = state.run_id;
@@ -413,7 +416,22 @@ window.RequirementsWorkspace = {
         `<strong>${names[item.kind]}</strong><span>${statuses[item.status]}${item.version ? ` · v${item.version}` : ''}` +
         `${item.rework && item.status !== 'stale' ? ' · 返工' : ''}` +
         `${item.artifact_status === 'approved' && !item.rework && item.status !== 'completed' ? ' · 已确认' : ''}</span></button>`).join('');
-      $('a-summary').textContent = `${state.meeting.transcript.length} 条发言 · ${state.proposals.length} 版方案 · ${state.specs.length} 版需求 · ${state.designs.length} 版设计`;
+    $('a-summary').textContent = `${state.meeting.transcript.length} 条发言 · ${state.proposals.length} 版方案 · ${state.specs.length} 版需求 · ${state.designs.length} 版设计`;
+    $('demo-banner').hidden = !demo;
+    $('show-create').hidden = demo;
+    $('run-select').hidden = demo;
+    $('saved-runs-title').hidden = demo;
+    if (demo) {
+      $('create-panel').hidden = true;
+      const info = data.demo_case || {};
+      const next = data.handoff || {};
+      const scopeNote = info.scope_note || (info.scope === 'mvp'
+        ? '需求讨论保留完整记录；后续代码执行聚焦首版 MVP：任务增删改、完成标记、页面打开时的一次性提醒与 SQLite 持久化。'
+        : '');
+      $('demo-banner').innerHTML = `<b>演示案例 · ${esc(info.title || '')}</b> — 当前为只读回放，不能修改讨论、审批或重新生成。` +
+        (scopeNote ? ` ${esc(scopeNote)}` : '') +
+        (next.url ? ` <a class="inline-link" href="${esc(next.url)}">${esc(next.label || '下一步')}</a>` : '');
+    }
       const clarified = state.human_decisions.some(entry => entry.action === 'clarify');
       const rechecking = clarified && data.busy && state.stage === 'IDEA_CLARIFICATION';
       const pending = clarified && !rechecking && ideaQuestions(state.brief).reduce((total, row) => total + row.questions.length, 0);
@@ -452,9 +470,11 @@ window.RequirementsWorkspace = {
       const handoff = data.handoff;
       $('handoff-link').hidden = !handoff;
       if (handoff) $('handoff-link').href = handoff.url;
-      $('handoff-help').textContent = handoff?.design_version ? `已加载设计 v${handoff.design_version} 与需求 v${handoff.version}，进入后可选择生成。` :
+      $('handoff-help').textContent = handoff?.help ? handoff.help :
+        handoff?.design_version ? `已加载设计 v${handoff.design_version} 与需求 v${handoff.version}，进入后可选择生成。` :
         handoff?.kind === 'demo' ? '打开既有课程任务演示。' : handoff ? `使用已冻结需求 v${handoff.version}。` :
           core() ? '设计规格获批后可以打开任务编排工作台。' : '审批冻结旧流程的规格后可以继续。';
+      $('handoff-link').textContent = handoff?.label || '打开任务编排工作台 →';
       const context = $('decision-context');
       const body = window.RequirementDecisionPanel.render(state, data.change_requests, data.actions);
       context.hidden = !body;

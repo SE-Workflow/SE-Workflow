@@ -1,0 +1,18 @@
+{
+  "id": "daily-todo",
+  "title": "每日待办",
+  "summary": "一个单用户本地待办应用首版：任务增删改、完成标记、页面打开时的一次性提醒和 SQLite 持久化；从需求讨论、任务分解、Agent 编排一路到真实代码与交付物。",
+  "steps": [
+    "需求讨论回放",
+    "首版任务分解与 Agent 编排",
+    "内置代码 Agent 真实执行",
+    "独立验收与可运行交付物"
+  ],
+  "scope": "mvp",
+  "scope_note": "需求讨论保留完整记录；本案例代码执行聚焦用户确认的首版 MVP：任务增删改、完成标记、页面打开时的一次性提醒与 SQLite 持久化。",
+  "deliverable_label": "Flask + SQLite 可运行应用",
+  "workspace": "交付物/每日待办",
+  "requirement_run_id": "e5957a3d3d765ac39ff282445eae9153",
+  "plan_id": "fd30a41e79c4db9bf05c9b7e34f2cc41",
+  "execution_run_id": "fd30a41e79c4db9bf05c9b7e34f2cc41-20261215204105-3590"
+}

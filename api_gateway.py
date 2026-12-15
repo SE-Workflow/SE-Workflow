@@ -171,6 +171,9 @@ def install_api_v1(app, remember) -> None:
         ("/api/v1/plans/<plan_id>/execution/step", "v1_execution_step", "api_execution_step", ["POST"]),
         ("/api/v1/plans/<plan_id>/execution/stop", "v1_execution_stop", "api_execution_stop", ["POST"]),
         ("/api/v1/plans/<plan_id>/execution/decision", "v1_execution_decision", "api_execution_decision", ["POST"]),
+        ("/api/v1/plans/<plan_id>/execution/workspace", "v1_execution_workspace", "api_execution_workspace", ["GET"]),
+        ("/api/v1/plans/<plan_id>/execution/file", "v1_execution_file", "api_execution_file", ["GET"]),
+        ("/api/v1/plans/<plan_id>/execution/workspace.zip", "v1_execution_workspace_zip", "api_execution_workspace_zip", ["GET"]),
         ("/api/v1/requirements/runs", "v1_requirements_runs", "requirements.runs", ["GET"]),
         ("/api/v1/requirements/runs", "v1_requirements_create", "requirements.create", ["POST"]),
         ("/api/v1/requirements/runs/<run_id>", "v1_requirements_read", "requirements.read", ["GET"]),
@@ -584,6 +587,8 @@ def task_plans_freeze(plan_id: str):
         plan = _plan_or_404(plan_id)
     except TaskServiceError as exc:
         return jsonify({"error": exc.message}), exc.status
+    if (plan.get("meta") or {}).get("demo_case"):
+        return jsonify({"error": "演示案例为只读回放，不能冻结任务计划。"}), 403
     task_plan = plan.get("task_decomposition")
     if not isinstance(task_plan, dict):
         return jsonify({"error": "该方案没有 TaskPlan"}), 404
@@ -761,6 +766,8 @@ def task_plans_resequence(plan_id: str):
         plan = _plan_or_404(plan_id)
     except TaskServiceError as exc:
         return jsonify({"error": exc.message}), exc.status
+    if (plan.get("meta") or {}).get("demo_case"):
+        return jsonify({"error": "演示案例为只读回放，不能重新排期。"}), 403
     task_plan = plan.get("task_decomposition")
     if isinstance(task_plan, dict) and (task_plan.get("lifecycle") or {}).get("frozen"):
         return jsonify({"error": "TaskPlan 已冻结，不能重排；请创建新修订版"}), 409

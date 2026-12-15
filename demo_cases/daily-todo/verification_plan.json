@@ -1,0 +1,53 @@
+{
+  "source": "每日待办首版验收契约",
+  "requirements": {
+    "FR-001": {
+      "method": "Test",
+      "statement": "任务列表能显示任务；创建后任务出现在列表中；编辑后标题、备注和提醒时间更新；删除后任务不再显示。",
+      "commands": [
+        "python -m pytest -q"
+      ],
+      "environment": "项目根目录，已安装项目依赖"
+    },
+    "FR-002": {
+      "method": "Test",
+      "statement": "勾选完成后任务显示已完成状态并持久化；再次操作可恢复未完成；刷新与重启后状态保持。",
+      "commands": [
+        "python -m pytest -q"
+      ],
+      "environment": "项目根目录，已安装项目依赖"
+    },
+    "FR-003": {
+      "method": "Test",
+      "statement": "任务可保存一个提醒时间；页面打开时到点只触发一次页内提醒并尝试浏览器通知；关闭页面不触发，重新打开不补发过期提醒。",
+      "commands": [
+        "python -m pytest -q"
+      ],
+      "environment": "项目根目录，已安装项目依赖"
+    },
+    "FR-004": {
+      "method": "Test",
+      "statement": "应用可在 127.0.0.1:5050 打开中文页面；任务保存在 SQLite 文件，重启 Flask 进程后任务和完成状态仍在。",
+      "commands": [
+        "python -m pytest -q"
+      ],
+      "environment": "项目根目录，已安装项目依赖"
+    },
+    "FR-005": {
+      "method": "Test",
+      "statement": "README 提供启动步骤；python -m pytest -q 通过，覆盖增删改、完成切换、持久化和页面打开时的提醒逻辑。",
+      "commands": [
+        "python -m pytest -q"
+      ],
+      "environment": "项目根目录，已安装项目依赖"
+    },
+    "NFR-001": {
+      "method": "Test",
+      "statement": "项目仅使用 Flask、SQLite 与原生前端，不要求登录、不依赖外部服务，不包含重复提醒、优先级、搜索和排序。",
+      "commands": [
+        "python -m pytest -q"
+      ],
+      "environment": "项目根目录，已安装项目依赖"
+    }
+  }
+}

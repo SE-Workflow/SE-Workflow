@@ -894,6 +894,10 @@ def _ensure_requirement_units(spec: SpecAnalysis) -> list[str]:
                 section_key=req.section or spec.doc_title,
                 section_uid=req.section_uid,
                 section_line=max(1, int(req.line or 1)),
+                # 兜底任务同样必须带上需求已有的验收条件，不能因为分析层
+                # 漏建单元就丢掉需求本身的验收；否则审计与发布门禁会把它
+                # 记成“缺验收任务”，即使规格里本来已经写明验收。
+                acceptance=list(getattr(req, "acceptance", None) or [])[:14],
                 tags=["fallback:unrepresented-requirement", f"kind:{kind}"],
                 phase=phase,
                 quality_gate="实现评审通过，需求映射、异常路径和可复核证据齐全"

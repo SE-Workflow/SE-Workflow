@@ -42,6 +42,8 @@
         <div><dt>超时 / 重试</dt><dd>{{ settings.timeout }} 秒 · {{ settings.max_retries }} 次纠错</dd></div>
         <div><dt>允许 Mock</dt><dd>{{ '是' if settings.allow_mock else '否' }}</dd></div>
         <div><dt>强制 Mock</dt><dd>{{ '是' if settings.force_mock else '否' }}</dd></div>
+        <div><dt>执行后端</dt><dd><code>{{ {'simulated':'模拟执行','http':'HTTP Agent','agent':'内置代码 Agent'}.get(settings.execution_backend, settings.execution_backend) }}</code></dd></div>
+        <div><dt>编码模型</dt><dd><code>{{ settings.coding_model or '未设置' }}</code>{{ ' · 已配置' if settings.coding_configured else ' · 未配置' }}</dd></div>
         <div><dt>.env 文件</dt><dd>{{ '已找到' if settings.env_exists else '未找到' }} · {{ settings.env_file }}</dd></div>
       </dl>
     </article>
@@ -109,7 +111,8 @@ LLM_MODEL=deepseek-chat</pre>
       <li><code>engine/taskplan_bridge.py</code><span>TaskPlan ↔ 当前 plan（M5 排期优先）</span></li>
       <li><code>agent_orchestrator/</code><span>外部 Agent 编排引擎 v1.2.0（HEFT / 报告）</span></li>
       <li><code>engine/task_executor.py</code><span>任务执行：内置模拟 / HTTP Agent 执行器</span></li>
-      <li><code>EXECUTION_BACKEND</code><span>当前：{{ settings.execution_backend }}；HTTP endpoint：{{ settings.execution_endpoint or '未配置' }}</span></li>
+      <li><code>engine/agent_execution.py</code><span>内置代码 Agent：工作区、独立验收、自动返工、最终交付验收</span></li>
+      <li><code>EXECUTION_BACKEND</code><span>当前：{{ settings.execution_backend }}；HTTP endpoint：{{ settings.execution_endpoint or '未配置' }}；编码模型：{{ settings.coding_model or '未配置' }}</span></li>
       <li><code>API_ACCESS_KEY</code><span>统一 /api/v1 鉴权：{{ '已启用' if settings.api_auth_enabled else '未启用（本机匿名）' }}</span></li>
     </ul>
   </section>

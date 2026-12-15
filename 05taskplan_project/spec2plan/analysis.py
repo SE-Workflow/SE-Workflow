@@ -2688,6 +2688,10 @@ def _derived_delivery_units(
             section_key=first_section.key,
             section_uid=first_section.uid,
             section_line=first_section.line,
+            acceptance=[
+                "交付文档已写入工作区，包含安装/构建、配置项、外部接口、运行限制、错误处理和验证入口。",
+                "需求追溯索引与验证入口可用于复核；未参与开发的人可按文档在当前环境复现。",
+            ],
             phase="delivery",
             milestone="M4 发布就绪",
             quality_gate=_quality_gate_for("docs", doc.title),
@@ -2718,6 +2722,10 @@ def _derived_delivery_units(
             section_key=first_section.key,
             section_uid=first_section.uid,
             section_line=first_section.line,
+            acceptance=[
+                "集成验证与需求覆盖核对已完成，发布检查清单、版本与兼容性说明、回滚条件已写入工作区。",
+                "发布前没有未关闭的 P0 需求或验证缺口，并保留了可复核的验收记录。",
+            ],
             phase="delivery",
             milestone="M4 发布就绪",
             quality_gate=_quality_gate_for("release", doc.title),

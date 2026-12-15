@@ -21,6 +21,16 @@
       {% for project in task_projects %}<option value="{{ project.id }}" {% if project.id == plan_id %}selected{% endif %}>{{ project.title }}{{ ' · Mock' if project.demo else '' }} · {{ project.id[:6] }}</option>{% endfor %}
     </select><button class="button" type="submit">切换项目</button><a class="button" href="{{ url_for('planner_page') }}">导入新规格</a><a class="button" href="/requirements">新建或继续需求</a>
   </form>
+  {% if demo_locked %}
+  <div class="notice demo-case-banner">
+    <b>演示案例{% if demo_case %} · {{ demo_case.title }}{% endif %} · 只读回放</b>
+    — 当前展示的是已完成的真实运行结果，不能修改任务、文档、审批或重新启动执行。
+    {% if demo_case and demo_case.scope == 'mvp' %}<span class="muted">执行计划聚焦首版 MVP：任务增删改、完成标记、页面打开时的一次性提醒与 SQLite 持久化。</span>{% endif %}
+    {% if demo_case and demo_case.requirement_run_id %}
+    <a class="inline-link" href="/requirements?demo={{ demo_case.id }}&stage=discussion#{{ demo_case.requirement_run_id }}">回看需求讨论</a>
+    {% endif %}
+  </div>
+  {% endif %}
   {% if plan.meta.mock_demo %}<div class="notice"><b>课程任务编排演示</b>：当前使用预置任务计划，不是本次需求实时分解的结果。可查看编排图、Agent 排期和文档，并在“执行任务”体验模拟运行。</div>{% endif %}
   <section class="result-head">
     <div class="req-block">
@@ -236,11 +246,13 @@
         <div><strong data-task-name></strong><p data-task-status></p></div>
         <button class="btn-ghost" type="button" data-trace-view="graph">返回任务详情</button>
       </div>
-      <p class="notice"><b>当前执行方式 · {{ 'HTTP 执行' if settings.execution_backend == 'http' else '模拟执行' }}</b>
+      <p class="notice"><b>当前执行方式 · {{ '内置代码 Agent（真实执行）' if settings.execution_backend == 'agent' else ('HTTP 执行' if settings.execution_backend == 'http' else '模拟执行') }}</b>
       {% if execution_block %}
       <br>{{ execution_block.error }}{% if execution_block.hint %}。{{ execution_block.hint }}{% endif %}
       {% elif execution_gate %}
       <br>计划未通过执行就绪门禁。{{ execution_gate }}
+      {% elif settings.execution_backend == 'agent' %}
+      <br>每个任务由内置子 Agent 在独立工作区真实读写文件、执行命令并运行测试；完成后由独立验收 Agent 核验，通过后记录 git checkpoint。验收失败会自动返工，超过上限才进入人工干预。
       {% elif settings.execution_backend == 'http' %}
       <br>服务地址已配置。任务将发送给执行服务，验收区会显示服务回传的检查结果。
       {% else %}
@@ -248,7 +260,7 @@
       {% if http_gate %}<br>切换到 HTTP 执行前需先处理就绪缺口。{{ http_gate }}{% endif %}
       {% endif %}</p>
       {% set taskplan_validation = (plan.get('task_decomposition') or {}).get('validation_result') or {} %}
-      {% if http_gate and not execution_block and taskplan_validation.get('passed') == true %}
+      {% if http_gate and not execution_block and taskplan_validation.get('passed') == true and not demo_locked %}
       <div class="toolbar-group">
         <input class="input" id="approval-reviewer" placeholder="reviewer" aria-label="reviewer">
         <input class="input" id="approval-scope" placeholder="scope（放行范围）" aria-label="scope">
@@ -258,9 +270,9 @@
       {% endif %}
       <ol class="execution-guide"><li>先在“工作流程图”中检查任务依赖和负责人。</li><li>点击下方“开始执行”，查看进度；需要你决定时会暂停提示。</li><li>完成后展开任务查看结果，也可下载本次执行记录。</li></ol>
     <div class="toolbar-group exec-toolbar-group">
-      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if execution_block or execution_gate %}disabled{% endif %}>▶ 开始执行</button>
+      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if execution_block or execution_gate %}disabled{% endif %}{% if demo_locked %} hidden{% endif %}>▶ 开始执行</button>
       <button class="btn-mini" type="button" id="btn-execute-stop" hidden>■ 停止</button>
-      <label class="switch exec-demo-switch" title="演示连续自我调整与人工干预" {% if settings.execution_backend == 'http' %}hidden{% endif %}>
+      <label class="switch exec-demo-switch" title="演示连续自我调整与人工干预" {% if settings.execution_backend in ['http', 'agent'] %}hidden{% endif %}>
         <input type="checkbox" id="exec-inject-conflict"> 模拟冲突
       </label>
       <span class="exec-indicator" id="exec-indicator" role="status" hidden></span>
@@ -270,7 +282,13 @@
       <a class="button" id="execution-download" href="/api/plan/{{ plan_id }}/execution" download="execution.json" hidden>下载本次执行记录</a>
     </div></section>
     <div class="side-card execution-results" id="execution-card"></div>
-    <section class="panel"><div class="box-body"><h3>执行之后：测试交付物</h3><p>项目产物的自动验收待接入。现有“测试与质量”用于检查平台接口和流程。</p><a class="button" href="/testing">查看平台自检说明</a></div></section>
+    <section class="panel"><div class="box-body"><h3>执行之后：测试交付物</h3>
+      {% if settings.execution_backend == 'agent' %}
+      <p>真实执行完成后，每个任务都会保留独立验收结果、工具调用记录和改动文件；通过的任务可下载产物，整体交付验收结果会显示在执行记录中。</p>
+      {% else %}
+      <p>项目产物的自动验收待接入。现有“测试与质量”用于检查平台接口和流程。</p>
+      {% endif %}
+      <a class="button" href="/testing">查看平台自检说明</a></div></section>
   </div><!-- /pane-execution -->
 </main>
 
@@ -313,7 +331,7 @@
       </label>
     </div>
     <footer class="modal-foot">
-      <span class="muted">连续自我调整 3 次仍未解决，需要你决定下一步。</span>
+      <span class="muted">多次自动调整仍未解决，需要你决定下一步。</span>
       <button class="btn-ghost" type="button" id="btn-human-later">稍后处理</button>
     </footer>
   </div>
