@@ -51,6 +51,7 @@
     plan: boot.plan,
     initialPlan: deepClone(boot.plan),
     planId: boot.plan_id,
+    demoLocked: Boolean(boot.plan && boot.plan.meta && boot.plan.meta.demo_case),
     settings: boot.settings || {},
     agentsCatalog: boot.agents_catalog || [],
     activeView: "graph",
@@ -59,6 +60,10 @@
     documentLoaded: false,
     execution: null,
     execTimer: null,
+    execPollTimer: null,
+    executionFiles: [],
+    executionFilesFor: null,
+    executionFilesAt: 0,
     execBusy: false,
     selectedNodeId: null,
     selectedEdgeId: null,
@@ -139,6 +144,12 @@
 
   function edgeKindMeta(kind) {
     return EDGE_KINDS[kind] || EDGE_KINDS.dependency;
+  }
+
+  function guardDemoReadOnly() {
+    if (!state.demoLocked) return false;
+    showToast("演示案例为只读回放，不能修改内容。", "error");
+    return true;
   }
 
   // ------------------------------------------------------------------
@@ -1063,7 +1074,7 @@
         keyboard: false,
         multiselect: false,
         selectConnectedEdges: false,
-        dragNodes: true,
+        dragNodes: !state.demoLocked,
       },
       nodes: {
         shape: "box",
@@ -1516,33 +1527,186 @@
     `;
   }
 
-  function renderTaskResult(result, backend) {
-    if (!result) return '<p class="muted">暂无执行结果。</p>';
+  const EXEC_ROLE_LABELS = { executor: "执行 Agent", verifier: "验收 Agent", delivery: "交付验收" };
+  const TOOL_LABELS = {
+    list_files: "查看文件",
+    read_file: "读取文件",
+    write_file: "写入文件",
+    edit_file: "修改文件",
+    search_files: "搜索",
+    run_command: "执行命令",
+    submit_task: "提交任务",
+    submit_verification: "提交验收",
+  };
+
+  function isAgentExecution(execution) {
+    return Boolean(execution && (execution.execution_mode || execution.execution_backend) === "agent");
+  }
+
+  function eventResultText(value) {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value;
+    if (typeof value !== "object") return String(value);
+    if (value.error) return `错误：${value.error}`;
+    if (typeof value.output === "string" && value.output) return value.output;
+    if (typeof value.content === "string" && value.content) return value.content;
+    if (Array.isArray(value.entries)) return value.entries.join("\n");
+    if (Array.isArray(value.matches)) {
+      return value.matches.map((item) => `${item.path}:${item.line} ${item.text}`).join("\n");
+    }
+    return JSON.stringify(value, null, 2);
+  }
+
+  function renderAgentEvent(event) {
+    const role = EXEC_ROLE_LABELS[event.role] || event.role || "Agent";
+    const tool = TOOL_LABELS[event.tool] || event.tool || "步骤";
+    const args = event.args && typeof event.args === "object" ? event.args : {};
+    const time = String(event.at || "").slice(11, 19);
+    const failed = event.ok === false;
+    return `<details class="exec-run-step${failed ? " is-fail" : ""}">
+      <summary><span class="exec-run-time">${esc(time)}</span><span class="exec-run-tool"><b>${esc(role)}</b> · ${esc(tool)}</span><span class="exec-run-state">${failed ? "×" : "✓"}</span></summary>
+      <div class="exec-run-body">
+        ${event.detail ? `<p>${esc(event.detail)}</p>` : ""}
+        ${args.path ? `<p class="exec-run-arg"><code>${esc(args.path)}</code>${args.chars ? ` · ${args.chars} 字符` : ""}</p>` : ""}
+        ${event.result ? `<pre>${esc(truncate(eventResultText(event.result), 3000))}</pre>` : ""}
+      </div>
+    </details>`;
+  }
+
+  function renderAgentEvents(events) {
+    if (!events.length) return '<p class="muted">还没有工具调用记录。</p>';
+    return `<div class="exec-run-log">${events.slice(-220).map(renderAgentEvent).join("")}</div>`;
+  }
+
+  function renderTaskHistory(task) {
+    const history = Array.isArray(task.history) ? task.history : [];
+    if (history.length <= 1) return "";
+    return `<details class="exec-history">
+      <summary>尝试与返工记录（${history.length}）</summary>
+      <ol>${history.map((entry) => {
+        const verification = entry.verification || {};
+        const passed = entry.passed;
+        return `<li class="${passed ? "pass" : "fail"}">
+          <b>第 ${entry.attempt} 次 · ${passed ? "验收通过" : "验收未通过"}</b>
+          ${entry.agent_summary ? `<p>执行摘要：${esc(truncate(entry.agent_summary, 700))}</p>` : ""}
+          ${entry.error ? `<p class="exec-error">${esc(truncate(entry.error, 700))}</p>` : ""}
+          ${verification.summary ? `<p>验收结论：${esc(truncate(verification.summary, 700))}</p>` : ""}
+        </li>`;
+      }).join("")}</ol>
+    </details>`;
+  }
+
+  function renderChecks(checks, emptyLabel) {
+    if (!checks.length) return `<p class="muted">${esc(emptyLabel || "暂未回传验收项。")}</p>`;
+    return `<ul class="exec-checks">${checks.map((check) => `<li class="${check.passed ? "pass" : "fail"}">
+      ${check.passed ? "✓" : "×"} ${esc(check.item)}${check.error ? `<p>${esc(check.error)}</p>` : ""}
+      ${check.evidence ? `<p class="exec-evidence-text">证据：${esc(truncate(check.evidence, 600))}</p>` : ""}
+    </li>`).join("")}</ul>`;
+  }
+
+  function renderTaskResult(result, backend, task, events) {
+    if (!result) {
+      if (task && isAgentExecution(state.execution) && task.status === "running") {
+        return `<p class="muted">执行 Agent 正在工作；展开「执行过程」可查看实时工具调用。</p>
+          <details class="exec-run" ${events.length ? "open" : ""}>
+            <summary>执行过程（${events.length} 步）</summary>${renderAgentEvents(events)}
+          </details>`;
+      }
+      return '<p class="muted">暂无执行结果。</p>';
+    }
     const checks = result.checks || [];
     const artifacts = result.artifacts || [];
+    const agent = backend === "agent";
     const verdict = backend === "simulated" ? "模拟检查"
       : checks.some(check => !check.passed) ? "验收未通过"
-      : checks.length ? "返回的检查均通过" : "待验收 · 暂未回传检查";
+      : checks.length ? "验收项均通过" : "待验收 · 暂未回传检查";
     const artifactList = artifacts.map(artifact => {
       const value = esc(artifact);
-      return /^https?:\/\/[^\s]+$/i.test(artifact)
-        ? `<li><a href="${value}" target="_blank" rel="noopener noreferrer">${value}</a></li>`
-        : `<li><code>${value}</code></li>`;
+      if (/^https?:\/\/[^\s]+$/i.test(artifact)) {
+        return `<li><a href="${value}" target="_blank" rel="noopener noreferrer">${value}</a></li>`;
+      }
+      if (agent) {
+        const href = `/api/plan/${encodeURIComponent(state.planId)}/execution/file?path=${encodeURIComponent(artifact)}`;
+        return `<li><a href="${href}" target="_blank" rel="noopener noreferrer"><code>${value}</code></a>
+          <a class="exec-file-download" href="${href}&download=1" title="下载文件">↓</a></li>`;
+      }
+      return `<li><code>${value}</code></li>`;
     }).join("");
     return `
       <p>${esc(result.summary || "")}</p>
       ${result.verified === false ? '<p class="muted">未验证：不构成验收证据。</p>' : ""}
       ${result.output ? `<p class="exec-output">${esc(result.output)}</p>` : ""}
+      ${agent && task && task.attempts > 1 ? `<p class="exec-attempts">共尝试 ${task.attempts} 次，自动返工 ${task.retries || 0} 次。</p>` : ""}
+      ${renderTaskHistory(task || {})}
       <div class="exec-evidence">
-        <section><h3>交付物</h3>${artifactList ? `<ul>${artifactList}</ul>`
-          : `<p class="muted">${backend === "simulated" ? "模拟执行没有生成文件。" : "执行服务尚未回传产物。"}</p>`}</section>
-        <section><h3>${verdict}</h3>${checks.length
-          ? `<ul class="exec-checks">${checks.map(check => `<li class="${check.passed ? "pass" : "fail"}">
-            ${check.passed ? "✓" : "×"} ${esc(check.item)}${check.error ? `<p>${esc(check.error)}</p>` : ""}</li>`).join("")}</ul>`
-          : ""}</section>
+        <section><h3>交付物${agent ? ` · ${artifacts.length}` : ""}</h3>${artifactList ? `<ul>${artifactList}</ul>`
+          : `<p class="muted">${backend === "simulated" ? "模拟执行没有生成文件。" : (agent ? "本次任务没有新增或修改文件。" : "执行服务尚未回传产物。")}</p>`}</section>
+        <section><h3>${verdict}</h3>${checks.length ? renderChecks(checks) : ""}</section>
       </div>
+      ${agent ? `<details class="exec-run" ${task && task.status === "running" ? "open" : ""}>
+        <summary>执行过程（${events.length} 步工具调用）</summary>${renderAgentEvents(events)}
+      </details>` : ""}
       ${result.error ? `<p class="exec-error">${esc(result.error)}</p>` : ""}
     `;
+  }
+
+  function renderDelivery(execution) {
+    const delivery = execution.delivery;
+    if (!delivery) return "";
+    const passed = Boolean(delivery.passed);
+    return `<section class="exec-delivery ${passed ? "is-pass" : "is-fail"}">
+      <h3>最终交付验收 · ${passed ? "通过" : "未通过"}</h3>
+      ${delivery.summary ? `<p>${esc(delivery.summary)}</p>` : ""}
+      ${renderChecks(delivery.checks || [], "还没有交付验收记录。")}
+    </section>`;
+  }
+
+  function renderDeliverable(execution) {
+    const item = execution && execution.deliverable;
+    if (!item || !item.status) return "";
+    if (item.status === "published") {
+      return `<p class="exec-deliverable">正常交付物已自动保存到 <code>${esc(item.path || "")}</code></p>`;
+    }
+    if (item.status === "publishing") {
+      return '<p class="exec-deliverable muted">正在自动保存正常交付物到 deliverables/ …</p>';
+    }
+    if (item.status === "failed") {
+      return `<p class="exec-deliverable exec-deliverable-fail">交付物自动保存失败：${esc(item.error || "")}</p>`;
+    }
+    return "";
+  }
+
+  function renderWorkspaceFiles() {
+    if (state.executionFilesFor !== state.execution?.run_id) {
+      return '<p class="muted">正在读取工作区文件…</p>';
+    }
+    if (!state.executionFiles.length) return '<p class="muted">工作区目前为空。</p>';
+    return `<ul class="exec-workspace-files">${state.executionFiles.slice(0, 300).map((file) => {
+      const href = `/api/plan/${encodeURIComponent(state.planId)}/execution/file?path=${encodeURIComponent(file.path)}`;
+      return `<li><a href="${href}" target="_blank" rel="noopener noreferrer"><code>${esc(file.path)}</code></a>
+        <span class="muted">${Number(file.size || 0).toLocaleString()} B</span>
+        <a class="exec-file-download" href="${href}&download=1" title="下载文件">↓</a></li>`;
+    }).join("")}</ul>`;
+  }
+
+  function refreshExecutionFiles(runId, force = false) {
+    if (!runId) return;
+    const now = Date.now();
+    if (!force && state.executionFilesFor === runId && now - state.executionFilesAt < 1500) return;
+    state.executionFilesAt = now;
+    fetch(`/api/plan/${encodeURIComponent(state.planId)}/execution/workspace`)
+      .then((response) => response.json().then((payload) => ({ ok: response.ok, payload })))
+      .then(({ ok, payload }) => {
+        if (!ok) throw new Error(payload.error || "读取工作区失败");
+        if (state.execution?.run_id !== runId) return;
+        state.executionFiles = Array.isArray(payload.files) ? payload.files : [];
+        state.executionFilesFor = runId;
+        const container = $("exec-workspace-list");
+        if (container) container.innerHTML = renderWorkspaceFiles();
+      })
+      .catch(() => {
+        if (state.execution?.run_id === runId) state.executionFilesFor = runId;
+      });
   }
 
   function renderExecutionCard() {
@@ -1556,6 +1720,7 @@
     }
     const execution = state.execution;
     const backend = execution.execution_mode || execution.execution_backend;
+    const agent = isAgentExecution(execution);
     const listPosition = card.querySelector(".exec-list")?.scrollTop || 0;
     const openRows = new Map(Array.from(card.querySelectorAll("[data-execution-task-id]"),
       (row) => [row.dataset.executionTaskId, row.open]));
@@ -1574,6 +1739,7 @@
         icon: "•",
         border: "#64748b",
       };
+    const events = Array.isArray(execution.events) ? execution.events : [];
     const rows = (state.computed?.nodes || [])
       .map((node) => {
         const task = execution.tasks?.[node.id];
@@ -1581,33 +1747,51 @@
         const meta = EXECUTION_META[task.status] || EXECUTION_META.pending;
         const isTraced = node.id === selectedId;
         const isOpen = openRows.get(node.id) ?? isTraced;
+        const taskEvents = events.filter((event) => event.task_id === node.id && event.kind === "tool");
         return `<details class="exec-task${isTraced ? " is-traced" : ""}" data-execution-task-id="${esc(node.id)}"${isOpen ? " open" : ""}>
           <summary><span class="exec-task-id">${esc(node.id)}</span><span class="exec-task-name">${esc(node.name)}</span><span class="exec-task-status" style="--c:${meta.border}">${meta.icon} ${meta.label}</span></summary>
           <div class="exec-task-body">
-            ${renderTaskResult(task.result, backend)}
+            ${renderTaskResult(task.result, backend, task, taskEvents)}
           </div>
         </details>`;
       })
       .join("");
-
+    const usage = execution.usage || {};
+    const tokenText = usage.total_tokens
+      ? ` · Token ${Number(usage.total_tokens).toLocaleString()}`
+      : "";
+    const modelText = agent && execution.model ? ` · 模型 ${execution.model}` : "";
     card.hidden = false;
     card.innerHTML = `
       <div class="card-head">
-        <h2>${backend === "simulated" ? "模拟执行记录" : "HTTP 执行记录"}</h2>
+        <h2>${backend === "simulated" ? "模拟执行记录" : (agent ? "内置 Agent 执行记录" : "HTTP 执行记录")}</h2>
         <span class="exec-badge" style="--c:${statusMeta.border}">${statusMeta.icon} ${esc(statusMeta.label)}</span>
       </div>
       <div class="exec-progress"><i style="width:${percent}%"></i></div>
-      <p class="exec-summary">${completed}/${tasks.length} 完成${failed ? ` · ${failed} 异常` : ""}${waiting ? ` · ${waiting} 待人工` : ""}${execution.summary && execution.summary.unverified ? ` · ${execution.summary.unverified} 未验证` : ""}</p>
+      <p class="exec-summary">${completed}/${tasks.length} 完成${failed ? ` · ${failed} 异常` : ""}${waiting ? ` · ${waiting} 待人工` : ""}${execution.summary && execution.summary.unverified ? ` · ${execution.summary.unverified} 未验证` : ""}${tokenText}${modelText}</p>
       ${backend === "simulated"
         ? `<p class="muted">模拟执行：仅验证结构与依赖推进，自检项不是真实验收证据${(execution.acceptance_gaps || []).length ? `；${execution.acceptance_gaps.length} 个任务缺验收契约` : ""}。</p>`
-        : `<p class="muted">真实执行：${esc(execution.executor_endpoint || "外部执行服务")} 返回自检与证据。</p>`}
+        : (agent
+          ? `<p class="muted">真实执行：每个任务由独立子 Agent 在工作区内读写文件、执行命令；完成后由独立验收 Agent 核验。执行记录：${esc(execution.workspace || "")}</p>`
+          : `<p class="muted">真实执行：${esc(execution.executor_endpoint || "外部执行服务")} 返回自检与证据。</p>`)}
+      ${agent ? `<div class="exec-workspace">
+        <div class="exec-workspace-head">
+          <b>工作区文件</b>
+          <span class="muted">${esc(execution.workspace || "")}</span>
+          <a class="button btn-mini" href="/api/plan/${encodeURIComponent(state.planId)}/execution/workspace.zip" download>下载工作区 ZIP</a>
+        </div>
+        <div id="exec-workspace-list">${renderWorkspaceFiles()}</div>
+      </div>` : ""}
+      ${renderDelivery(execution)}
+      ${renderDeliverable(execution)}
       ${execution.status === "waiting_human" ? '<button class="btn-primary small exec-human-btn" type="button" data-exec-human>处理人工干预</button>' : ""}
-      <p class="exec-current">${execution.current_task ? `当前：${esc(execution.current_task)}` : "当前无运行任务"}</p>
+      <p class="exec-current">${execution.current_task ? `当前：${esc(execution.current_task)}` : "当前无运行任务"}${execution.phase === "delivery_verification" ? " · 正在执行最终交付验收" : ""}</p>
       <div class="exec-list">${rows}</div>
     `;
     card.querySelector(".exec-list").scrollTop = listPosition;
     const humanButton = card.querySelector("[data-exec-human]");
     if (humanButton) humanButton.addEventListener("click", openHumanModal);
+    if (agent) refreshExecutionFiles(execution.run_id);
   }
 
   // ------------------------------------------------------------------
@@ -1837,6 +2021,7 @@
   }
 
   async function saveDocument() {
+    if (guardDemoReadOnly()) return;
     const editor = $("doc-editor");
     if (!editor) return;
     const markdown = editor.value;
@@ -1860,6 +2045,7 @@
   }
 
   async function regenerateDocument() {
+    if (guardDemoReadOnly()) return;
     if (!window.confirm("重新生成会覆盖当前文档内容，确定继续吗？")) return;
     try {
       const response = await fetch(
@@ -1894,16 +2080,46 @@
     const inspector = $("inspector");
     if (state.selectedEdgeId) {
       renderEdgeInspector(inspector);
+      lockInspectorForDemo(inspector);
       return;
     }
     if (state.selectedNodeId) {
       const node = state.computed.nodeMap.get(state.selectedNodeId);
       if (node) {
         renderNodeInspector(inspector, node);
+        lockInspectorForDemo(inspector);
         return;
       }
     }
     renderOverview(inspector);
+    lockInspectorForDemo(inspector);
+  }
+
+  function lockInspectorForDemo(inspector) {
+    if (!state.demoLocked) return;
+    inspector.querySelectorAll("input, select, textarea").forEach((element) => {
+      element.disabled = true;
+    });
+    inspector.querySelectorAll(
+      '[data-action="delete"], [data-action="delete-edge"], [data-action="add-node"], [data-remove-in], [data-remove-out]'
+    ).forEach((element) => {
+      element.hidden = true;
+    });
+    inspector.querySelectorAll('.form-actions button[type="submit"]').forEach((element) => {
+      element.hidden = true;
+    });
+    inspector.querySelectorAll(".form-hint").forEach((element) => {
+      element.textContent = "演示案例为只读回放，不能修改任务或依赖。";
+    });
+    inspector.querySelectorAll(".inspector-section h3").forEach((heading) => {
+      if (heading.textContent.includes("怎么编辑")) heading.closest(".inspector-section").hidden = true;
+    });
+    if (!inspector.querySelector(".demo-readonly-note")) {
+      const note = document.createElement("p");
+      note.className = "muted demo-readonly-note";
+      note.textContent = "演示案例只读回放：以下内容仅用于查看。";
+      inspector.prepend(note);
+    }
   }
 
   function renderOverview(inspector) {
@@ -2206,6 +2422,7 @@
     const deleteEdge = container.querySelector('[data-action="delete-edge"]');
     if (deleteEdge) {
       deleteEdge.addEventListener("click", () => {
+        if (guardDemoReadOnly()) return;
         if (!state.selectedEdgeId) return;
         const edge = state.computed.edgeMap.get(state.selectedEdgeId);
         if (!edge) return;
@@ -2226,6 +2443,7 @@
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      if (guardDemoReadOnly()) return;
       const read = (name) => form.querySelector(`[data-field="${name}"]`).value.trim();
       const name = read("name");
       if (!name) {
@@ -2263,6 +2481,7 @@
     const remove = form.querySelector('[data-action="delete"]');
     if (remove) {
       remove.addEventListener("click", () => {
+        if (guardDemoReadOnly()) return;
         if (state.plan.nodes.length <= 1) {
           showToast("至少保留一个任务节点", "error");
           return;
@@ -2283,6 +2502,7 @@
 
     form.querySelectorAll("[data-remove-in]").forEach((chip) => {
       chip.addEventListener("click", () => {
+        if (guardDemoReadOnly()) return;
         removeEdge(chip.dataset.removeIn, node.id, `已移除依赖 ${chip.dataset.removeIn} → ${node.id}`);
         state.selectedNodeId = node.id;
         renderGraph({ preserveView: true });
@@ -2291,6 +2511,7 @@
     });
     form.querySelectorAll("[data-remove-out]").forEach((chip) => {
       chip.addEventListener("click", () => {
+        if (guardDemoReadOnly()) return;
         removeEdge(node.id, chip.dataset.removeOut, `已移除依赖 ${node.id} → ${chip.dataset.removeOut}`);
         state.selectedNodeId = node.id;
         renderGraph({ preserveView: true });
@@ -2384,6 +2605,7 @@
   }
 
   function addEdge(from, to) {
+    if (guardDemoReadOnly()) return false;
     if (from === to) {
       showToast("不能连接到任务自身", "error");
       return false;
@@ -2408,6 +2630,7 @@
   }
 
   function removeEdge(from, to, message) {
+    if (guardDemoReadOnly()) return false;
     const before = (state.plan.edges || []).length;
     state.plan.edges = (state.plan.edges || []).filter(
       (edge) => !(edge.from === from && edge.to === to)
@@ -2443,6 +2666,7 @@
   }
 
   function addNodeAction() {
+    if (guardDemoReadOnly()) return;
     const id = nextNodeId();
     const selected = state.selectedNodeId ? state.computed.nodeMap.get(state.selectedNodeId) : null;
     const agentId = Object.keys(AGENTS)[0] || "backend";
@@ -2491,6 +2715,7 @@
   // 连线模式
   // ------------------------------------------------------------------
   function setLinkMode(enabled) {
+    if (enabled && guardDemoReadOnly()) return;
     state.linkMode = enabled;
     state.linkSource = null;
     $("btn-link-mode").classList.toggle("is-active", enabled);
@@ -2531,6 +2756,7 @@
   // 保存 / 导出 / 模态
   // ------------------------------------------------------------------
   async function savePlan() {
+    if (guardDemoReadOnly()) return false;
     if (state.saving) return false;
     state.saving = true;
     const button = $("btn-save");
@@ -2575,7 +2801,9 @@
 
   function updateSaveState() {
     if (state.saving) return;
-    if (state.dirty) {
+    if (state.demoLocked) {
+      setSaveState("演示案例 · 只读回放", "is-saved");
+    } else if (state.dirty) {
       setSaveState("有未保存修改", "is-dirty");
     } else if (state.lastSavedAt) {
       setSaveState(`已保存 ${state.lastSavedAt}`, "is-saved");
@@ -2594,6 +2822,7 @@
   }
 
   async function approvePlan() {
+    if (guardDemoReadOnly()) return;
     const reviewer = ($("approval-reviewer")?.value || "").trim();
     const scope = ($("approval-scope")?.value || "").trim();
     const status = $("approval-status");
@@ -2632,7 +2861,7 @@
     $("execution-empty").hidden = !!state.execution;
     $("execution-download").hidden = !state.execution;
     if (!state.execution) {
-      start.hidden = false;
+      start.hidden = state.demoLocked;
       start.textContent = "▶ 开始执行";
       stop.hidden = true;
       indicator.hidden = true;
@@ -2640,9 +2869,9 @@
     }
     const status = state.execution.status;
     const active = status === "running" || status === "waiting_human";
-    start.hidden = active;
+    start.hidden = state.demoLocked || active;
     start.textContent = "▶ 再次执行";
-    stop.hidden = !active;
+    stop.hidden = state.demoLocked || !active;
     const tasks = Object.values(state.execution.tasks || {});
     const completed = tasks.filter((task) => task.status === "completed").length;
     const labels = {
@@ -2659,7 +2888,13 @@
   }
 
   function applyExecution(execution, { refresh = true } = {}) {
+    const previousRunId = state.execution?.run_id || null;
     state.execution = execution;
+    if (!execution || execution.run_id !== previousRunId) {
+      state.executionFiles = [];
+      state.executionFilesFor = null;
+      state.executionFilesAt = 0;
+    }
     if (refresh) renderGraph({ preserveView: true });
     renderExecutionCard();
     renderInspector();
@@ -2669,19 +2904,95 @@
     }
   }
 
+  function clearExecutionTimers() {
+    if (state.execTimer) clearTimeout(state.execTimer);
+    if (state.execPollTimer) clearTimeout(state.execPollTimer);
+    state.execTimer = null;
+    state.execPollTimer = null;
+  }
+
   function scheduleExecutionStep(delay = 700) {
     if (state.execTimer) clearTimeout(state.execTimer);
     state.execTimer = setTimeout(executionStep, delay);
   }
 
+  function scheduleExecutionPoll(delay = 1000) {
+    if (state.execPollTimer) clearTimeout(state.execPollTimer);
+    state.execPollTimer = setTimeout(executionPoll, delay);
+  }
+
+  function notifyAgentExecutionEnd(previous, payload) {
+    if (!payload || payload.status === previous?.status) return;
+    if (payload.status === "completed") {
+      showToast("Agent 真实执行完成，并通过最终交付验收", "success");
+    } else if (payload.status === "completed_with_issues") {
+      showToast("执行结束，但存在跳过或阻塞任务，请查看执行结果", "error");
+    } else if (payload.status === "failed") {
+      showToast("执行未通过最终交付验收，请查看验收证据", "error");
+    } else if (payload.status === "waiting_human") {
+      showToast("需要人工处理，请查看当前任务的验收反馈", "error");
+    }
+  }
+
+  async function executionPoll() {
+    if (!state.execution || (
+      state.execution.status !== "running"
+      && state.execution.deliverable?.status !== "publishing"
+    )) {
+      updateExecutionToolbar();
+      return;
+    }
+    const previous = state.execution;
+    try {
+      const response = await fetch(`/api/plan/${encodeURIComponent(state.planId)}/execution`);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (response.status === 404) {
+          state.execution = null;
+          state.executionFiles = [];
+          state.executionFilesFor = null;
+          renderGraph({ preserveView: true });
+          renderExecutionCard();
+          renderInspector();
+          updateExecutionToolbar();
+        }
+        throw new Error(payload.error || `HTTP ${response.status}`);
+      }
+      applyExecution(payload);
+      if (payload.status === "running") {
+        scheduleExecutionPoll(1000);
+      } else {
+        if (isAgentExecution(payload)) refreshExecutionFiles(payload.run_id, true);
+        notifyAgentExecutionEnd(previous, payload);
+        if (payload.deliverable?.status === "publishing") {
+          scheduleExecutionPoll(600);
+        }
+      }
+    } catch (error) {
+      if (state.execution && (
+        state.execution.status === "running"
+        || state.execution.deliverable?.status === "publishing"
+      )) {
+        scheduleExecutionPoll(2000);
+      }
+      showToast(`执行状态刷新失败：${error.message || "网络错误"}`, "error");
+    }
+  }
+
   async function startExecution() {
+    if (guardDemoReadOnly()) return;
     if (state.execution && ["running", "waiting_human"].includes(state.execution.status)) {
       if (!window.confirm("当前已有执行会话，确定重新开始吗？")) return;
+      if (isAgentExecution(state.execution) && state.execution.status === "running") {
+        showToast("真实 Agent 正在执行，请先点击停止再开始新的执行", "error");
+        return;
+      }
     }
     if (state.dirty) {
       const saved = await savePlan();
       if (!saved) return;
     }
+    clearExecutionTimers();
     try {
       const response = await fetch(
         `/api/plan/${encodeURIComponent(state.planId)}/execution/start`,
@@ -2696,8 +3007,13 @@
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
       applyExecution(payload);
-      showToast("任务执行开始；节点会按依赖顺序高亮", "success");
-      scheduleExecutionStep(300);
+      if (isAgentExecution(payload)) {
+        showToast("Agent 真实执行开始；每个任务完成后会显示独立验收结果", "success");
+        scheduleExecutionPoll(300);
+      } else {
+        showToast("任务执行开始；节点会按依赖顺序高亮", "success");
+        scheduleExecutionStep(300);
+      }
     } catch (error) {
       showToast(`无法开始执行：${error.message || "网络错误"}`, "error");
     }
@@ -2706,6 +3022,10 @@
   async function executionStep() {
     if (!state.execution || state.execution.status !== "running") {
       updateExecutionToolbar();
+      return;
+    }
+    if (isAgentExecution(state.execution)) {
+      scheduleExecutionPoll(300);
       return;
     }
     try {
@@ -2733,9 +3053,10 @@
   }
 
   async function stopExecution() {
+    if (guardDemoReadOnly()) return;
     if (!state.execution) return;
     if (!window.confirm("确定停止本次执行吗？已完成的任务结果会保留。")) return;
-    if (state.execTimer) clearTimeout(state.execTimer);
+    clearExecutionTimers();
     try {
       const response = await fetch(
         `/api/plan/${encodeURIComponent(state.planId)}/execution/stop`,
@@ -2744,6 +3065,10 @@
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
       applyExecution(payload);
+      if (isAgentExecution(payload)) {
+        state.executionFilesFor = null;
+        refreshExecutionFiles(payload.run_id, true);
+      }
       showToast("执行已停止", "success");
     } catch (error) {
       showToast(`停止失败：${error.message || "网络错误"}`, "error");
@@ -2757,7 +3082,9 @@
     $("human-task").textContent = `${human.task_id} · ${human.task_name}`;
     $("human-problem").textContent = human.problem || "执行遇到无法自动解决的冲突";
     $("human-detail").textContent = human.detail || "";
-    $("human-attempts").textContent = `系统已连续自我调整 ${human.attempts || 3} 次，仍未解决。请选择下一步：`;
+    $("human-attempts").textContent = isAgentExecution(execution)
+      ? `当前任务已累计尝试 ${human.attempts || 1} 次，仍未通过独立验收。请选择下一步：`
+      : `系统已连续自我调整 ${human.attempts || 3} 次，仍未解决。请选择下一步：`;
     $("human-note").value = "";
     $("human-options").innerHTML = (human.options || [])
       .map(
@@ -2781,6 +3108,7 @@
   }
 
   async function decideHuman(option) {
+    if (guardDemoReadOnly()) return;
     const note = $("human-note") ? $("human-note").value.trim() : "";
     try {
       const response = await fetch(
@@ -2797,8 +3125,13 @@
       applyExecution(payload);
       if (payload.status === "running") {
         showToast("已记录人工决定，继续执行", "success");
-        scheduleExecutionStep(400);
+        if (isAgentExecution(payload)) scheduleExecutionPoll(400);
+        else scheduleExecutionStep(400);
       } else {
+        if (isAgentExecution(payload)) {
+          state.executionFilesFor = null;
+          refreshExecutionFiles(payload.run_id, true);
+        }
         showToast("已记录人工决定", "success");
       }
     } catch (error) {
@@ -2812,7 +3145,12 @@
       if (!response.ok) return;
       const payload = await response.json();
       applyExecution(payload);
-      if (payload.status === "running") scheduleExecutionStep(500);
+      if (payload.status === "running") {
+        if (isAgentExecution(payload)) scheduleExecutionPoll(500);
+        else scheduleExecutionStep(500);
+      } else if (payload.deliverable?.status === "publishing") {
+        scheduleExecutionPoll(600);
+      }
     } catch (error) {
       // 页面刚打开时没有执行会话是正常情况，不提示。
     }
@@ -2870,6 +3208,7 @@
   }
 
   function resetPlan() {
+    if (guardDemoReadOnly()) return;
     if (!window.confirm("确定放弃当前编辑，恢复为上次生成 / 保存的方案吗？")) return;
     state.plan = deepClone(state.initialPlan);
     state.selectedNodeId = null;
@@ -3124,6 +3463,14 @@
   function init() {
     populateAgentFilter();
     bindEvents();
+    if (state.demoLocked) {
+      ["btn-save", "btn-add-node", "btn-link-mode", "btn-reset", "btn-doc-save", "btn-doc-regenerate", "btn-approve"].forEach((id) => {
+        const element = $(id);
+        if (element) element.hidden = true;
+      });
+      const docEditor = $("doc-editor");
+      if (docEditor) docEditor.readOnly = true;
+    }
     try {
       renderGraph({ fit: true, preserveView: false });
       state.lastSavedAt = "";

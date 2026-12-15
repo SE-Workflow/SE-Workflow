@@ -1,12 +1,12 @@
 {% set task_plan = task_decomposition.plan %}
 {% set panel_endpoint = 'planner_page' if decomposition_origin == 'planner' else 'index' %}
 <section class="panel task-decomposition-panel" id="task-decomposition" aria-labelledby="task-decomposition-title">
-  <div class="box-head"><h2 id="task-decomposition-title">任务分解</h2><a class="button" href="{{ url_for('planner_page') }}">导入新规格</a></div>
+  <div class="box-head"><h2 id="task-decomposition-title">任务分解</h2>{% if not demo_locked %}<a class="button" href="{{ url_for('planner_page') }}">导入新规格</a>{% endif %}</div>
   <div class="box-body">
     {% if task_decomposition.error %}
     <div class="notice" role="alert" tabindex="-1" {% if focus_decomposition %}data-decomposition-focus{% endif %}>{{ task_decomposition.error }}</div>
     {% endif %}
-    {% if task_decomposition.specs and decomposition_origin != 'result' %}
+    {% if task_decomposition.specs and decomposition_origin != 'result' and not demo_locked %}
     <form class="decomposition-form" id="decomposition-form" method="post" action="{{ url_for('decomposition.generate', _anchor='task-decomposition') }}">
       <label for="decomposition-source">已审批的需求规格</label>
       <select class="input" id="decomposition-source" name="source" required>

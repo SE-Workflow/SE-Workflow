@@ -1,0 +1,535 @@
+"""真实代码 Agent 使用的受控工作区。
+
+工作区负责三件事：
+
+1. 把文件访问限制在一次运行自己的目录内（路径解析后必须仍在根目录下）；
+2. 为子 Agent 提供确定性的文件、搜索与命令工具；
+3. 用 git 记录每个通过验收的任务 checkpoint，并给出本次任务改动的文件。
+
+这不是操作系统级沙箱。Shell 命令仍以当前用户身份运行，因此额外做了
+危险命令/联网安装拦截、超时、输出截断和环境变量脱敏。它适合本机可信
+环境里的展示与开发，不应当用于执行不可信第三方代码。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterable
+
+MAX_READ_CHARS = 60_000
+MAX_WRITE_CHARS = 2_000_000
+MAX_TOOL_OUTPUT_CHARS = 24_000
+MAX_COMMAND_LENGTH = 8_000
+
+IGNORED_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "env",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "dist",
+    "build",
+    ".idea",
+    ".vscode",
+}
+
+_SECRET_ENV_MARKERS = (
+    "API_KEY",
+    "ACCESS_KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "CREDENTIAL",
+    "PRIVATE_KEY",
+)
+
+
+class WorkspaceError(ValueError):
+    """工作区操作不合法（越界、二进制文件、危险命令等）。"""
+
+
+def safe_path_segment(value: str) -> str:
+    """把 plan_id / run_id 变成安全的单层目录名。"""
+    raw = str(value or "").strip()
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._-")
+    return (cleaned or "run")[:120]
+
+
+def _truncate(text: str, limit: int) -> tuple[str, bool]:
+    if len(text) <= limit:
+        return text, False
+    return text[:limit] + f"\n\n…（已截断，原始长度 {len(text)} 字符）", True
+
+
+def _decode_output(raw: bytes) -> str:
+    for encoding in ("utf-8", "utf-8-sig", "gb18030"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+class AgentWorkspace:
+    """一次运行内所有子 Agent 共享的工作区。"""
+
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        allow_install: bool = False,
+        command_timeout: float = 120.0,
+        max_output_chars: int = MAX_TOOL_OUTPUT_CHARS,
+        initialize_git: bool = True,
+    ) -> None:
+        self.root = Path(root).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.allow_install = bool(allow_install)
+        self.command_timeout = float(command_timeout)
+        self.max_output_chars = int(max_output_chars)
+        self.git_available = shutil.which("git") is not None
+        self.git_error = ""
+        if initialize_git:
+            self._initialize_git()
+
+    # ------------------------------------------------------------------ 路径
+    def resolve(self, relative: str | Path, *, allow_root: bool = False) -> Path:
+        raw = Path(str(relative or ".").strip() or ".")
+        if raw.is_absolute():
+            raise WorkspaceError("文件工具只接受工作区内的相对路径。")
+        candidate = (self.root / raw).resolve()
+        try:
+            inside = candidate == self.root or self.root in candidate.parents
+        except ValueError:
+            inside = False
+        if not inside:
+            raise WorkspaceError("路径越出工作区边界。")
+        if candidate == self.root and not allow_root:
+            raise WorkspaceError("该操作需要一个工作区内的文件路径。")
+        relative_parts = candidate.relative_to(self.root).parts
+        if any(part == ".git" for part in relative_parts):
+            raise WorkspaceError("不允许直接访问 .git 目录。")
+        if candidate.name == ".env" or candidate.name.startswith(".env.") and candidate.name != ".env.example":
+            raise WorkspaceError("不允许读取或写入 .env 密钥文件。")
+        return candidate
+
+    @staticmethod
+    def _relative(root: Path, path: Path) -> str:
+        return path.relative_to(root).as_posix()
+
+    @staticmethod
+    def _ensure_text(content: str) -> None:
+        if len(content) > MAX_WRITE_CHARS:
+            raise WorkspaceError(
+                f"写入内容过大（{len(content)} 字符，上限 {MAX_WRITE_CHARS}）。"
+                "请拆分文件后分多次写入。"
+            )
+
+    # ------------------------------------------------------------------ 文件工具
+    def list_files(self, path: str = ".", max_depth: int = 2, limit: int = 250) -> dict:
+        base = self.resolve(path, allow_root=True)
+        if not base.exists():
+            return {"path": path, "entries": [], "note": "路径不存在"}
+        if base.is_file():
+            return {"path": self._relative(self.root, base), "entries": [self._relative(self.root, base)]}
+        max_depth = max(1, min(int(max_depth or 2), 6))
+        entries: list[str] = []
+        base_depth = len(base.relative_to(self.root).parts)
+        for current, dirs, files in os.walk(base):
+            current_path = Path(current)
+            depth = len(current_path.relative_to(self.root).parts) - base_depth
+            dirs[:] = sorted(
+                d for d in dirs if d not in IGNORED_DIRS and not d.startswith(".browser-")
+            )
+            if depth >= max_depth:
+                dirs[:] = []
+            for name in sorted(files):
+                relative = self._relative(self.root, current_path / name)
+                entries.append(relative)
+                if len(entries) >= limit:
+                    return {
+                        "path": self._relative(self.root, base) or ".",
+                        "entries": entries,
+                        "truncated": True,
+                    }
+        return {"path": self._relative(self.root, base) or ".", "entries": entries}
+
+    def read_file(
+        self,
+        path: str,
+        start_line: int = 1,
+        end_line: int | None = None,
+        limit: int = MAX_READ_CHARS,
+    ) -> dict:
+        target = self.resolve(path)
+        if not target.exists() or not target.is_file():
+            raise WorkspaceError(f"文件不存在：{path}")
+        raw = target.read_bytes()
+        if b"\x00" in raw[:4096]:
+            raise WorkspaceError(f"疑似二进制文件，不支持直接读取：{path}")
+        text = _decode_output(raw)
+        lines = text.splitlines()
+        total_lines = len(lines)
+        start = max(1, int(start_line or 1))
+        end = int(end_line) if end_line is not None else total_lines
+        end = max(start, min(end, total_lines))
+        selected = lines[start - 1 : end]
+        content = "\n".join(selected)
+        content, truncated = _truncate(content, max(1000, int(limit)))
+        return {
+            "path": self._relative(self.root, target),
+            "start_line": start,
+            "end_line": end,
+            "total_lines": total_lines,
+            "content": content,
+            "truncated": truncated,
+        }
+
+    def write_file(self, path: str, content: str) -> dict:
+        if not isinstance(content, str):
+            raise WorkspaceError("content 必须是字符串。")
+        self._ensure_text(content)
+        target = self.resolve(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existed = target.exists()
+        target.write_text(content, encoding="utf-8", newline="\n")
+        return {
+            "path": self._relative(self.root, target),
+            "chars": len(content),
+            "created": not existed,
+        }
+
+    def append_file(self, path: str, content: str) -> dict:
+        """在文件末尾追加文本；用于长文档/长代码分段写入，避免单次输出过长。"""
+        if not isinstance(content, str):
+            raise WorkspaceError("content 必须是字符串。")
+        self._ensure_text(content)
+        target = self.resolve(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existed = target.exists()
+        current = target.read_text(encoding="utf-8") if existed else ""
+        if len(current) + len(content) > MAX_WRITE_CHARS:
+            raise WorkspaceError(
+                f"追加后文件过大（上限 {MAX_WRITE_CHARS} 字符）。请拆分为多个文件。"
+            )
+        with target.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+        return {
+            "path": self._relative(self.root, target),
+            "chars": len(content),
+            "created": not existed,
+        }
+
+    def edit_file(
+        self,
+        path: str,
+        old_text: str,
+        new_text: str,
+        replace_all: bool = False,
+    ) -> dict:
+        target = self.resolve(path)
+        if not target.exists() or not target.is_file():
+            raise WorkspaceError(f"文件不存在：{path}")
+        if not isinstance(old_text, str) or not old_text:
+            raise WorkspaceError("old_text 不能为空。")
+        if not isinstance(new_text, str):
+            raise WorkspaceError("new_text 必须是字符串。")
+        text = target.read_text(encoding="utf-8")
+        count = text.count(old_text)
+        if count == 0:
+            raise WorkspaceError("未找到 old_text；请先 read_file 确认原文。")
+        if count > 1 and not replace_all:
+            raise WorkspaceError(
+                f"old_text 出现 {count} 次；请提供更精确的片段，或设置 replace_all=true。"
+            )
+        self._ensure_text(text)
+        updated = text.replace(old_text, new_text) if replace_all else text.replace(old_text, new_text, 1)
+        if len(updated) > MAX_WRITE_CHARS:
+            raise WorkspaceError(f"修改后文件过大（{len(updated)} 字符）。")
+        target.write_text(updated, encoding="utf-8", newline="\n")
+        return {
+            "path": self._relative(self.root, target),
+            "replaced": count if replace_all else 1,
+        }
+
+    def search_files(
+        self,
+        pattern: str,
+        path: str = ".",
+        file_glob: str = "*",
+        limit: int = 120,
+    ) -> dict:
+        base = self.resolve(path, allow_root=True)
+        if not pattern:
+            raise WorkspaceError("pattern 不能为空。")
+        try:
+            regex = re.compile(pattern, re.IGNORECASE)
+        except re.error:
+            regex = re.compile(re.escape(pattern), re.IGNORECASE)
+        matches: list[dict] = []
+        if base.is_file():
+            files: Iterable[Path] = [base]
+        else:
+            files = []
+            for current, dirs, names in os.walk(base):
+                dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
+                for name in sorted(names):
+                    files.append(Path(current) / name)
+        for file_path in files:
+            try:
+                if not file_path.match(file_glob or "*"):
+                    continue
+                if file_path.stat().st_size > 2_000_000:
+                    continue
+                raw = file_path.read_bytes()
+                if b"\x00" in raw[:4096]:
+                    continue
+                text = _decode_output(raw)
+            except OSError:
+                continue
+            for number, line in enumerate(text.splitlines(), start=1):
+                if regex.search(line):
+                    matches.append(
+                        {
+                            "path": self._relative(self.root, file_path),
+                            "line": number,
+                            "text": line.strip()[:400],
+                        }
+                    )
+                    if len(matches) >= limit:
+                        return {"pattern": pattern, "matches": matches, "truncated": True}
+        return {"pattern": pattern, "matches": matches}
+
+    # ------------------------------------------------------------------ 命令
+    def _sanitized_env(self) -> dict[str, str]:
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if not any(marker in key.upper() for marker in _SECRET_ENV_MARKERS)
+        }
+        # 不把平台自己的模型配置交给生成项目里的命令。
+        for key in list(env):
+            upper = key.upper()
+            if upper.startswith(("LLM_", "CODING_", "MODEL_", "EXECUTION_", "OPENAI_")):
+                env.pop(key, None)
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+        return env
+
+    @staticmethod
+    def _dangerous_reason(command: str, *, allow_install: bool) -> str:
+        lowered = command.lower().strip()
+        if len(command) > MAX_COMMAND_LENGTH:
+            return "命令过长。"
+        if not lowered:
+            return "命令为空。"
+        hard_blocks = (
+            r"\bformat(?:\.com)?\b",
+            r"\bshutdown\b",
+            r"\brestart-computer\b",
+            r"\bstop-computer\b",
+            r"\breg(?:\.exe)?\s+delete\b",
+            r"\bbcdedit\b",
+            r"\bdiskpart\b",
+            r"\bmkfs(?:\.\w+)?\b",
+            r"\b(?:rm|del|erase)\b[^\n]*(?:/|\\\\)(?:\s|$)",
+            r"\bgit\s+push\b",
+            r"\b(?:curl|wget)\b",
+            r"\binvoke-webrequest\b",
+            r"\biwr\b",
+            r"\bgit\s+(?:clone|fetch|pull)\b",
+            r"\bnet\s+user\b",
+            r"\bicacls\b",
+            r"\btakeown\b",
+            r"\brm\s+(?:-[a-z]+\s+)*(?:\.|\*)(?:\s|$)",
+            r"\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f)",
+            r"\bremove-item\b[^\n]*(?:-recurse|-r)[^\n]*(?:\.|\*)(?:\s|$)",
+        )
+        for pattern in hard_blocks:
+            if re.search(pattern, lowered):
+                return "检测到危险或需要联网的命令，已拦截。"
+        traversal = re.search(r"(?<![A-Za-z0-9_.])\.\.(?![A-Za-z0-9_.])", command)
+        if traversal:
+            return "命令不能使用 .. 跳出工作区。"
+        if re.search(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]", command):
+            return "命令不能引用工作区之外的绝对路径。"
+        if not allow_install:
+            install = re.search(
+                r"\b(?:pip3?|pipx|npm|pnpm|yarn|apt-get|apt|choco|winget|brew|uv)\b[^\n]*"
+                r"\b(?:install|add)\b",
+                lowered,
+            )
+            if install or re.search(r"\bpython(?:\.exe)?\s+-m\s+pip\s+install\b", lowered):
+                return "当前未开启依赖安装（AGENT_ALLOW_INSTALL=false），已拦截该命令。"
+        return ""
+
+    def run_command(self, command: str, timeout: float | None = None) -> dict:
+        if not isinstance(command, str):
+            raise WorkspaceError("command 必须是字符串。")
+        reason = self._dangerous_reason(command, allow_install=self.allow_install)
+        if reason:
+            raise WorkspaceError(reason)
+        limit = float(timeout or self.command_timeout)
+        limit = max(1.0, min(limit, 1800.0))
+        started = time.perf_counter()
+        try:
+            process = subprocess.run(
+                command,
+                cwd=str(self.root),
+                shell=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=limit,
+                env=self._sanitized_env(),
+            )
+            output = _decode_output(process.stdout or b"")
+            exit_code = process.returncode
+            timed_out = False
+        except subprocess.TimeoutExpired as exc:
+            output = _decode_output(exc.stdout or b"") + f"\n命令超过 {limit:g} 秒被终止。"
+            exit_code = -1
+            timed_out = True
+        output, truncated = _truncate(output, self.max_output_chars)
+        return {
+            "command": command,
+            "exit_code": exit_code,
+            "output": output,
+            "timed_out": timed_out,
+            "truncated": truncated,
+            "duration_ms": int((time.perf_counter() - started) * 1000),
+        }
+
+    # ------------------------------------------------------------------ git checkpoint
+    def _git(self, *args: str, check: bool = False) -> subprocess.CompletedProcess:
+        if not self.git_available:
+            raise WorkspaceError("当前环境没有 git，无法创建 checkpoint。")
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(self.root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=check,
+        )
+
+    def _initialize_git(self) -> None:
+        if not self.git_available:
+            self.git_error = "当前环境没有 git，任务通过后无法创建 checkpoint。"
+            return
+        try:
+            if not (self.root / ".git").exists():
+                self._git("init", "-q")
+            else:
+                # 已有工作区（例如测试或人工复用）不强行覆盖历史。
+                pass
+            self._git("config", "user.email", "agents@se-workflow.local")
+            self._git("config", "user.name", "SE Workflow Agents")
+            self._git("add", "-A")
+            staged = self._git("diff", "--cached", "--quiet")
+            if staged.returncode != 0:
+                self._git("commit", "-q", "-m", "run: 初始工作区")
+            else:
+                # 空仓库需要一个 HEAD，后续 diff/checkpoint 才有基线。
+                self._git("commit", "--allow-empty", "-q", "-m", "run: 初始工作区")
+        except (OSError, WorkspaceError) as exc:
+            self.git_error = f"git 初始化失败：{exc}"
+
+    def changed_files(self) -> list[str]:
+        if not self.git_available:
+            return []
+        self._git("add", "-A")
+        result = self._git("diff", "--cached", "--name-only", "--diff-filter=ACMR")
+        if result.returncode != 0:
+            return []
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def commit(self, message: str) -> dict:
+        if not self.git_available:
+            return {"ok": False, "error": "当前环境没有 git"}
+        if not message:
+            message = "task: checkpoint"
+        message = " ".join(message.split())[:200]
+        try:
+            self._git("add", "-A")
+            staged = self._git("diff", "--cached", "--quiet")
+            if staged.returncode == 0:
+                head = self._git("rev-parse", "--short", "HEAD")
+                return {"ok": True, "commit": head.stdout.strip(), "changed": False}
+            commit = self._git("commit", "-q", "-m", message)
+            if commit.returncode != 0:
+                return {
+                    "ok": False,
+                    "error": _truncate(commit.stdout.strip(), 1000)[0],
+                }
+            head = self._git("rev-parse", "--short", "HEAD")
+            return {"ok": True, "commit": head.stdout.strip(), "changed": True}
+        except OSError as exc:
+            return {"ok": False, "error": f"git checkpoint 失败：{exc}"}
+
+    def head(self) -> str:
+        if not self.git_available:
+            return ""
+        result = self._git("rev-parse", "--short", "HEAD")
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    # ------------------------------------------------------------------ 产物
+    def iter_files(self) -> Iterable[Path]:
+        for current, dirs, names in os.walk(self.root):
+            dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
+            for name in sorted(names):
+                yield Path(current) / name
+
+    def artifact_list(self) -> list[str]:
+        return [self._relative(self.root, path) for path in self.iter_files()]
+
+    def snapshot_meta(self) -> dict:
+        return {
+            "root": str(self.root),
+            "head": self.head(),
+            "git_available": self.git_available,
+            "git_error": self.git_error,
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+
+def workspace_for_run(root: str | Path, plan_id: str, run_id: str) -> Path:
+    """返回并创建本次运行独立的工作区目录。"""
+    base = Path(root).expanduser().resolve()
+    target = base / safe_path_segment(plan_id) / safe_path_segment(run_id)
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def normalize_artifact_path(root: str | Path, artifact: str) -> Path:
+    """把执行结果中展示的相对路径限制在运行工作区内。"""
+    base = Path(root).expanduser().resolve()
+    candidate = (base / artifact).resolve()
+    if candidate != base and base not in candidate.parents:
+        raise WorkspaceError("产物路径越出工作区边界。")
+    return candidate
+
+
+def zip_workspace(root: str | Path, buffer: Any) -> None:
+    """把工作区打包进一个 zip 文件对象（不含 .git 与缓存目录）。"""
+    import zipfile
+
+    base = Path(root).expanduser().resolve()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for current, dirs, names in os.walk(base):
+            dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
+            for name in sorted(names):
+                path = Path(current) / name
+                archive.write(path, path.relative_to(base).as_posix())

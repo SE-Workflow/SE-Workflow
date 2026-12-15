@@ -982,17 +982,19 @@ class RoutesTests(unittest.TestCase):
         loaded = self.client.get(f"/api/plan/{plan_id}/document").get_json()
         self.assertIn("测试内容", loaded["document"]["markdown"])
 
-        started = self.client.post(f"/api/plan/{plan_id}/execution/start", json={})
-        self.assertEqual(started.status_code, 200)
-        self.assertEqual(started.get_json()["status"], "running")
-        stepped = self.client.post(f"/api/plan/{plan_id}/execution/step")
-        self.assertEqual(stepped.status_code, 200)
-        self.assertIsNotNone(stepped.get_json()["current_task"])
-        state = self.client.get(f"/api/plan/{plan_id}/execution")
-        self.assertEqual(state.status_code, 200)
-        stopped = self.client.post(f"/api/plan/{plan_id}/execution/stop")
-        self.assertEqual(stopped.status_code, 200)
-        self.assertEqual(stopped.get_json()["status"], "cancelled")
+        # 该用例验证的是 simulated 的 step/stop 契约，不依赖操作者本机 .env 当前选择。
+        with patch.dict(os.environ, {"EXECUTION_BACKEND": "simulated"}):
+            started = self.client.post(f"/api/plan/{plan_id}/execution/start", json={})
+            self.assertEqual(started.status_code, 200)
+            self.assertEqual(started.get_json()["status"], "running")
+            stepped = self.client.post(f"/api/plan/{plan_id}/execution/step")
+            self.assertEqual(stepped.status_code, 200)
+            self.assertIsNotNone(stepped.get_json()["current_task"])
+            state = self.client.get(f"/api/plan/{plan_id}/execution")
+            self.assertEqual(state.status_code, 200)
+            stopped = self.client.post(f"/api/plan/{plan_id}/execution/stop")
+            self.assertEqual(stopped.status_code, 200)
+            self.assertEqual(stopped.get_json()["status"], "cancelled")
 
     def test_unknown_plan_and_api_404(self) -> None:
         self.assertEqual(self.client.get("/result/not-found").status_code, 404)

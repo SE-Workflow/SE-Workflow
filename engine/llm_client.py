@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -59,6 +60,35 @@ class ChatResult:
     model: str
     usage: dict = field(default_factory=dict)
     latency_ms: int = 0
+    tool_calls: list = field(default_factory=list)
+    finish_reason: str = ""
+
+
+def _normalize_tool_calls(raw: Any) -> list[dict]:
+    """把模型返回的 tool_calls 归一化为可直接回传的 assistant 消息片段。"""
+    if not isinstance(raw, list):
+        return []
+    calls: list[dict] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        function = item.get("function") if isinstance(item.get("function"), dict) else {}
+        name = str(function.get("name") or "")
+        if not name:
+            continue
+        arguments = function.get("arguments")
+        if isinstance(arguments, (dict, list)):
+            arguments = json.dumps(arguments, ensure_ascii=False)
+        if not isinstance(arguments, str):
+            arguments = "{}"
+        calls.append(
+            {
+                "id": str(item.get("id") or f"call_{index + 1}"),
+                "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            }
+        )
+    return calls
 
 
 def _join_content(content: Any) -> str:
@@ -110,6 +140,8 @@ class LLMClient:
         json_mode: bool | None = None,
         temperature: float | None = None,
         max_tokens: int = 4096,
+        tools: list[dict] | None = None,
+        tool_choice: Any = None,
     ) -> ChatResult:
         if not self.settings.configured:
             raise LLMError(
@@ -119,7 +151,13 @@ class LLMClient:
         if not messages:
             raise LLMError("消息列表为空", hint="请检查 Prompt 构造逻辑。")
 
-        use_json_mode = self.settings.json_mode if json_mode is None else bool(json_mode)
+        # 工具调用与 response_format=json_object 在部分兼容接口上互斥；带工具时
+        # 默认关闭强制 JSON 输出，最终结果由 Agent 层的工具/JSON 协议约束。
+        use_json_mode = (
+            False
+            if tools and json_mode is None
+            else (self.settings.json_mode if json_mode is None else bool(json_mode))
+        )
         payload: dict[str, Any] = {
             "model": self.settings.model,
             "messages": messages,
@@ -129,6 +167,10 @@ class LLMClient:
         }
         if use_json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if tools:
+            payload["tools"] = tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
 
         started = time.perf_counter()
         response = self._post(payload, allow_json_mode_fallback=use_json_mode)
@@ -156,14 +198,16 @@ class LLMClient:
             )
 
         choice = choices[0] or {}
-        content = _join_content((choice.get("message") or {}).get("content"))
+        message = choice.get("message") or {}
+        content = _join_content(message.get("content"))
+        tool_calls = _normalize_tool_calls(message.get("tool_calls"))
         finish_reason = str(choice.get("finish_reason") or "")
         if finish_reason == "length":
             raise LLMError(
                 "模型输出被长度限制截断",
                 hint="请减少任务数量，或在 .env 中调大 LLM_TIMEOUT 并适当调整 max_tokens。",
             )
-        if not content.strip():
+        if not content.strip() and not tool_calls:
             raise LLMError(
                 "模型返回内容为空",
                 hint="请检查模型是否支持 JSON 输出，或稍后重试。",
@@ -175,6 +219,8 @@ class LLMClient:
             model=str(data.get("model") or self.settings.model),
             usage=usage,
             latency_ms=latency_ms,
+            tool_calls=tool_calls,
+            finish_reason=finish_reason,
         )
 
     # ------------------------------------------------------------------ HTTP

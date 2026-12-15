@@ -19,6 +19,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 from flask import Blueprint, jsonify, render_template, request, Response, url_for
 
+from demo_cases import case_for_requirement_run, is_demo_requirement_run
+
 ROOT = Path(__file__).resolve().parent
 MODULE_ROOT = ROOT / "01idea2req_project"
 DATA_ROOT = ROOT / "data" / "idea2req_platform"
@@ -96,6 +98,29 @@ def snapshot(run_id):
               "can_resume": not busy and state.stage not in machine.WAITING | {machine.Stage.COMPLETED, machine.Stage.CANCELLED},
               "gate": m["core_human"].gate(state) if core else None}
     result["retry_budget"] = exhausted_call_budget(state, m) if result["can_resume"] else None
+    demo_case = case_for_requirement_run(run_id)
+    if demo_case:
+        # 演示案例是只读回放：不提供任何会改变流程状态的操作。
+        result["actions"] = ()
+        result["can_resume"] = False
+        result["demo"] = True
+        result["demo_case"] = {
+            "id": demo_case.get("id"),
+            "title": demo_case.get("title"),
+            "summary": demo_case.get("summary"),
+            "plan_id": demo_case.get("plan_id"),
+            "scope": demo_case.get("scope"),
+            "scope_note": demo_case.get("scope_note"),
+        }
+        plan_id = demo_case.get("plan_id")
+        result["handoff"] = {
+            "kind": "demo_case",
+            "label": "下一步：查看任务分解与编排 →",
+            "help": "继续查看该演示案例的任务分解、Agent 编排、真实执行和交付物。",
+            "url": f"/result/{plan_id}#decompose" if plan_id else None,
+            "plan_id": plan_id,
+        }
+        return result
     if core:
         if state.stage == machine.Stage.COMPLETED:
             try:
@@ -129,6 +154,9 @@ def snapshot(run_id):
 def background(run_id):
     """Run until A naturally waits for human input, fails, or completes."""
     m = modules()
+    # 需求流程可能在另一个进程里创建；恢复运行时（resume/重启后）也必须重新
+    # 读取根目录 .env，否则真实模型模式会因为未加载 LLM_API_KEY 而失败。
+    m["config"].load_environment()
 
     async def segment():
         state = store().load(run_id)
@@ -165,6 +193,51 @@ def background(run_id):
             _active.discard(run_id)
 
 
+def install_demo_requirements_state(run_id: str, payload: dict) -> dict:
+    """把完成的需求流程快照灌入现有 SQLite，作为只读演示数据。
+
+    历史工件展示需要按 ``source_revision`` 读取快照。为了让项目内演示
+    不携带完整事件数据库，这里把所有工件的来源修订指向最终快照（最终
+    状态仍保留全部版本），从而只需一个快照即可查看各阶段产物。
+    """
+    m = modules()
+    from idea2req.schemas import FlowState, utc_now
+
+    state = FlowState.model_validate(payload)
+    final_revision = max(1, int(state.revision or 0))
+    state.revision = final_revision
+    for artifact in state.artifacts:
+        artifact.source_revision = final_revision
+    serialized = state.model_dump_json()
+    at = utc_now().isoformat()
+    records = store()
+    with sqlite3.connect(records.path, timeout=10) as db:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("DELETE FROM snapshots WHERE run_id=?", (run_id,))
+        db.execute("DELETE FROM runs WHERE run_id=?", (run_id,))
+        db.execute(
+            "INSERT INTO runs VALUES (?, ?, ?, ?, ?)",
+            (run_id, final_revision, state.stage.value, at, serialized),
+        )
+        db.execute(
+            "INSERT INTO snapshots VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                final_revision,
+                state.stage.value,
+                at,
+                serialized,
+                "demo_snapshot",
+                json.dumps({"source": "demo_case"}, ensure_ascii=False),
+            ),
+        )
+    return {
+        "run_id": run_id,
+        "revision": final_revision,
+        "stage": state.stage.value,
+    }
+
+
 def launch(run_id):
     if run_id in _active:
         raise ValueError("此流程正在运行，请勿重复启动")
@@ -184,6 +257,14 @@ def error(exc):
 
 @bp.get("/requirements")
 def page():
+    demo_id = request.args.get("demo")
+    if demo_id:
+        try:
+            from app import install_demo_case
+
+            install_demo_case(demo_id)
+        except Exception:  # noqa: BLE001 - 页面仍可打开已保存的其他流程
+            logging.getLogger(__name__).exception("装入需求演示案例失败：%s", demo_id)
     example = (MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
     return render_template("requirements.html", mock_example=example)
 
@@ -250,6 +331,8 @@ def events(run_id):
 @bp.post("/api/requirements/runs/<run_id>/respond")
 def respond(run_id):
     payload = request.get_json(silent=True) or {}
+    if is_demo_requirement_run(run_id):
+        return jsonify(error="演示案例仅支持只读回放，不能提交人工决定。"), 403
     with _lock:
         checked_id(run_id)
         actor, note = payload.get("actor", ""), payload.get("note", "")
@@ -278,6 +361,8 @@ def respond(run_id):
 
 @bp.post("/api/requirements/runs/<run_id>/resume")
 def resume(run_id):
+    if is_demo_requirement_run(run_id):
+        return jsonify(error="演示案例仅支持只读回放，不能恢复或重跑流程。"), 403
     with _lock:
         checked_id(run_id)
         if run_id in _active:
