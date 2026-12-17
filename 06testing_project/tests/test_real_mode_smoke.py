@@ -28,7 +28,9 @@ pytestmark = pytest.mark.skipif(
 def _m1_settings():
     from idea2req import config
     config.load_environment()
-    return config.load_settings(REPO_ROOT / "01idea2req_project" / "config" / "settings.yaml")
+    return config.load_settings(
+        REPO_ROOT / "backend" / "features" / "design_spec" / "engine" / "config" / "settings.yaml"
+    )
 
 
 def _studio_configured():

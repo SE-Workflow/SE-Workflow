@@ -31,7 +31,7 @@ from backend.shared.config import load_settings
 
 _M5_IMPORT_ERROR: Exception | None = None
 try:  # M5 缺失时给出页面级错误，而不是导入期崩溃
-    import taskplan_m5  # noqa: F401  确保仓库内 spec2plan 优先于 site-packages
+    import backend.features.task_planning.adapter  # noqa: F401  确保仓库内 spec2plan 优先于 site-packages
 except ImportError as exc:  # pragma: no cover - 安装损坏时的兜底
     _M5_IMPORT_ERROR = exc
 

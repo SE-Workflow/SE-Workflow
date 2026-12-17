@@ -153,8 +153,8 @@ def load_settings(path: Path) -> Settings:
 
 
 def load_environment() -> None:
-    # 根目录 .env 是主项目唯一的用户配置；01idea2req_project/.env 仅保留给独立运行。
-    root_env = ROOT.parent / ".env"
+    # 项目根目录 .env 是主项目的用户配置；功能内 engine/.env 保留给独立运行。
+    root_env = Path(__file__).resolve().parents[5] / ".env"
     if root_env.is_file():
         load_dotenv(root_env)
     load_dotenv(ROOT / ".env")

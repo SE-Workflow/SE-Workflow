@@ -21,8 +21,8 @@ from flask import Blueprint, jsonify, render_template, request, Response, url_fo
 
 from backend.app.demo_cases import case_for_requirement_run, is_demo_requirement_run
 
-ROOT = Path(__file__).resolve().parent
-MODULE_ROOT = ROOT / "01idea2req_project"
+ROOT = Path(__file__).resolve().parents[3]
+MODULE_ROOT = Path(__file__).resolve().parent / "engine"
 DATA_ROOT = ROOT / "data" / "idea2req_platform"
 bp = Blueprint("requirements", __name__)
 _lock = threading.RLock()
@@ -44,7 +44,7 @@ def modules():
                             ("config", "workflow", "model", "mock", "store", "human", "reports", "state_machine",
                              "approval", "artifacts", "core_human")}
             except ImportError as exc:
-                raise RuntimeError("需求模块依赖未安装或版本不兼容，请运行 python -m pip install -r 01idea2req_project/requirements.txt") from exc
+                raise RuntimeError("需求模块依赖未安装或版本不兼容，请运行 python -m pip install -r backend/features/design_spec/engine/requirements.txt") from exc
         return _modules
 
 
@@ -294,7 +294,7 @@ def create():
         m = modules()
         m["config"].load_environment()
         if mode == "model" and not m["config"].api_key():
-            raise ValueError("需求模块缺少 MODEL_API_KEY；请配置 01idea2req_project/.env 后重启平台")
+            raise ValueError("需求模块缺少 MODEL_API_KEY；请配置项目根目录 .env（或 backend/features/design_spec/engine/.env）后重启平台")
         settings = m["config"].load_settings(MODULE_ROOT / "config" / "settings.yaml")
         if mode == "mock" and settings.workflow.mode != "core":
             idea = (MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")

@@ -3,7 +3,7 @@ from hashlib import sha256
 
 from flask import Blueprint, Response, jsonify
 
-from platform_a import checked_id, modules, store
+from backend.features.design_spec.api import checked_id, modules, store
 
 source_bp = Blueprint("decomposition_source", __name__)
 

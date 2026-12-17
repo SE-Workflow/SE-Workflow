@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-import platform_a
+import backend.features.design_spec.api as platform_a
 from backend.app.main import app
 from backend.shared.engine import PipelineError, build_view, generate, validate_saved_plan
 from backend.shared.config import MAX_TASKS, MIN_TASKS

@@ -23,8 +23,8 @@ python -m pip install -r requirements.txt
 python app.py
 python 06testing_project/run_all.py
 python -m pytest tests -q
-python -m pytest 01idea2req_project/tests -q
-python -m pytest 05taskplan_project/tests -q
+python -m pytest backend/features/design_spec/engine/tests -q
+python -m pytest backend/features/task_planning/engine/tests -q
 python -m pytest 06testing_project/tests -q
 ```
 

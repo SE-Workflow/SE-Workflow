@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import pytest
 
-import platform_a
+import backend.features.design_spec.api as platform_a
 from backend.app.main import app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

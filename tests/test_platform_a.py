@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-import platform_a
+import backend.features.design_spec.api as platform_a
 from backend.app.main import app
 
 

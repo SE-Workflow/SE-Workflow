@@ -13,7 +13,7 @@ backend/
 └─ integrations/ # 平台接入，例如 Studio 面板
 ```
 
-还在迁移中的功能模块随后会放到：
+已按功能归位的模块位于：
 
 ```text
 backend/features/
@@ -23,7 +23,7 @@ backend/features/
 └─ quality/         # 测试与质量入口
 ```
 
-当前按约定采用稳妥方案：`backend/shared/engine/` 暂时整体保留平台引擎，后续再逐步拆分到功能目录。`design_spec` 和 `task_planning` 各自的独立引擎包仍会保留在对应功能内。
+当前按约定采用稳妥方案：`backend/shared/engine/` 暂时整体保留平台引擎，后续再逐步拆分到功能目录。`design_spec` 和 `task_planning` 各自的独立引擎包保留在对应功能内；`task_execution` 和 `quality` 当前先保留功能入口，执行引擎仍在共享引擎层，质量门禁测试仍在 `06testing_project/`。
 
 ## 启动
 

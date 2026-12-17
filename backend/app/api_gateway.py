@@ -480,7 +480,7 @@ def _expected_revision(payload: dict | None = None) -> int | None:
 @bp.get("/task-plans/health")
 def task_plans_health():
     try:
-        import taskplan_m5  # noqa: F401
+        import backend.features.task_planning.adapter  # noqa: F401
 
         from taskplan_service import service
         from taskplan_service.taskplan_schema import (
@@ -508,7 +508,7 @@ def task_plans_health():
 
 @bp.get("/task-plans/schema")
 def task_plans_schema():
-    import taskplan_m5  # noqa: F401
+    import backend.features.task_planning.adapter  # noqa: F401
 
     from taskplan_service.taskplan_schema import TASKPLAN_JSON_SCHEMA
 
@@ -536,7 +536,7 @@ def task_plans_from_spec():
     if scope_map is not None and not isinstance(scope_map, dict):
         return jsonify({"error": "scope_map 必须是需求到路径数组的 JSON 对象"}), 400
     try:
-        import taskplan_m5  # noqa: F401
+        import backend.features.task_planning.adapter  # noqa: F401
 
         from spec2plan.pipeline import GenerationOptions
         from taskplan_service import service
@@ -579,7 +579,7 @@ def task_plans_from_spec():
 @bp.post("/task-plans/<plan_id>/freeze")
 def task_plans_freeze(plan_id: str):
     from backend.app.main import store
-    import taskplan_m5  # noqa: F401
+    import backend.features.task_planning.adapter  # noqa: F401
 
     from taskplan_service.taskplan_schema import freeze_taskplan
 
@@ -609,7 +609,7 @@ def task_plans_freeze(plan_id: str):
 @bp.post("/task-plans/generate")
 def task_plans_generate():
     """按模块 1 的已审批交接生成 TaskPlan（进程内，无外部服务）。"""
-    from platform_a import checked_id, modules, store as requirement_store
+    from backend.features.design_spec.api import checked_id, modules, store as requirement_store
 
     from backend.integrations.se_workflow_studio.source import approved_spec, design_bundle
 
@@ -634,7 +634,7 @@ def task_plans_generate():
             spec = state.specs[handoff.requirements_version - 1]
         else:
             spec = approved_spec(run_id, version)
-        import taskplan_m5  # noqa: F401
+        import backend.features.task_planning.adapter  # noqa: F401
 
         from spec2plan.pipeline import GenerationOptions
         from taskplan_service import service
@@ -683,7 +683,7 @@ def task_plans_import():
     if not isinstance(task_plan, dict):
         return jsonify({"error": "请求体需要包含 task_plan 对象"}), 400
     try:
-        import taskplan_m5  # noqa: F401
+        import backend.features.task_planning.adapter  # noqa: F401
 
         from taskplan_service.taskplan import audit_imported_taskplan
         from taskplan_service.taskplan_schema import validate_taskplan

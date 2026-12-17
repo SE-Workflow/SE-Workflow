@@ -7,10 +7,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-for folder in ("02taskdoc_project", "03assignment_project", "04execution_project"):
-    path = str(ROOT / folder)
-    if path not in sys.path:
-        sys.path.insert(0, path)
+REFERENCE_ROOT = ROOT / "reference" / "m2_m4"
+if str(REFERENCE_ROOT) not in sys.path:
+    sys.path.insert(0, str(REFERENCE_ROOT))
 
 import assign  # noqa: E402
 import executor  # noqa: E402

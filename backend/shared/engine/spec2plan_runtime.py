@@ -20,7 +20,7 @@ UI_SCHEMA_VERSION = "2.0.0"
 
 
 def _service():
-    import taskplan_m5  # noqa: F401  (确保 05taskplan_project 在 sys.path 上)
+    import backend.features.task_planning.adapter  # noqa: F401  (确保 05taskplan_project 在 sys.path 上)
 
     from taskplan_service import handoff as handoff_module
     from taskplan_service import taskplan as taskplan_module
@@ -29,7 +29,7 @@ def _service():
 
 
 def _models():
-    import taskplan_m5  # noqa: F401
+    import backend.features.task_planning.adapter  # noqa: F401
 
     from spec2plan.models import Agent, SourceRef, Task
 
@@ -171,7 +171,7 @@ def agent_models(task_plan: dict | None):
 
 def rebuild_taskplan(plan: dict):
     """根据当前节点重排，并重建 TaskPlan（保留来源与需求上下文）。"""
-    import taskplan_m5  # noqa: F401  (确保 05taskplan_project 在 sys.path 上)
+    import backend.features.task_planning.adapter  # noqa: F401  (确保 05taskplan_project 在 sys.path 上)
 
     handoff_module, taskplan_module = _service()
     task_plan = plan.get("task_decomposition") or {}
@@ -354,7 +354,7 @@ def _merge_baseline(rebuilt: dict, baseline: list[dict], plan: dict | None = Non
 
 
 def _orchestrate_api():
-    import taskplan_m5  # noqa: F401
+    import backend.features.task_planning.adapter  # noqa: F401
 
     from spec2plan.orchestrate import orchestrate
     from spec2plan.render import render_outputs
@@ -455,7 +455,7 @@ def apply(plan: dict) -> dict:
     )
     # 门禁字段与 validation_result 同源：编辑重排/放行后 meta 不得保留
     # 上一修订版的旧门禁，否则“validation blocked、meta ready”双账本。
-    import taskplan_m5  # noqa: F401
+    import backend.features.task_planning.adapter  # noqa: F401
 
     from taskplan_service.taskplan import gate_meta_fields
 

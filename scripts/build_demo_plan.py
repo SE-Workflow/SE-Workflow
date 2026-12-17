@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
 
 from backend.app.main import app, store  # noqa: E402
 from backend.shared.engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
-import taskplan_m5  # noqa: E402, F401
+import backend.features.task_planning.adapter  # noqa: E402, F401
 from spec2plan.pipeline import GenerationOptions  # noqa: E402
 from taskplan_service import service  # noqa: E402
 

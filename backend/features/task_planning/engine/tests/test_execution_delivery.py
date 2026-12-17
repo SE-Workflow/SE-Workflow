@@ -8,9 +8,10 @@ import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[5]
+VENDOR_ROOT = ROOT / "vendor"
 MODULE_ROOT = Path(__file__).resolve().parents[1]
-for path in (ROOT, MODULE_ROOT):
+for path in (ROOT, MODULE_ROOT, VENDOR_ROOT):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 

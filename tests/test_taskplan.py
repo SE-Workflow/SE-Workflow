@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-MODULE_ROOT = Path(__file__).resolve().parents[1] / "05taskplan_project"
+MODULE_ROOT = Path(__file__).resolve().parents[1] / "backend" / "features" / "task_planning" / "engine"
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
 

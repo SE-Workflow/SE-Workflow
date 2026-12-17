@@ -22,7 +22,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from flask import Blueprint, Response, current_app, redirect, render_template, request, url_for
 
 from backend.shared.config import load_settings
-from platform_a import checked_id, modules, store as requirement_store
+from backend.features.design_spec.api import checked_id, modules, store as requirement_store
 
 from .source import design_bundle, is_approved_spec, saved_states, source_bp
 
@@ -49,7 +49,7 @@ class TaskServiceError(Exception):
 
 
 def _service():
-    import taskplan_m5  # noqa: F401  确保 05taskplan_project 在 sys.path 上
+    import backend.features.task_planning.adapter  # noqa: F401  确保 05taskplan_project 在 sys.path 上
 
     from taskplan_service import service
 

@@ -23,7 +23,7 @@
 | 1 | 添加目标结构文档和 Agent 指南 | 检查 diff、确认不触碰运行代码 | ✅ 已完成 |
 | 2 | 将当前前端迁到 `frontend/` 并更新模板/静态引用 | 平台测试 + 页面/资源检查 | ✅ 已完成 |
 | 3 | 将 Flask 平台壳与公共后端迁到 `backend/` | 平台测试 + 启动检查 | ✅ 已完成 |
-| 4 | 将功能模块、第三方和参考实现归位 | 平台/M1/M5/M6 测试 | ☐ 待开始 |
+| 4 | 将功能模块、第三方和参考实现归位 | 平台/M1/M5/M6 测试 | ✅ 已完成 |
 | 5 | 重组测试、质量门禁、脚本和 CI 路径 | 完整门禁 | ☐ 待开始 |
 | 6 | 更新项目文档、完成最终验证 | 完整门禁 + 页面冒烟 | ☐ 待开始 |
 
@@ -62,3 +62,14 @@
 - 完整门禁：平台 328 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed）。
 - 根启动入口、首页、设置、测试页、任务计划页和前端静态资源均可正常访问。
 - 计划提交信息：`style(backend) : 迁移后端平台壳与共享模块`。
+
+## 阶段 4 验证记录
+
+- M1 归位到 `backend/features/design_spec/engine/`，需求平台适配层归位到 `backend/features/design_spec/api.py`。
+- M5 归位到 `backend/features/task_planning/engine/`，M5 适配层归位到 `backend/features/task_planning/adapter.py`。
+- `agent_orchestrator` 归位到 `vendor/agent_orchestrator/`。
+- M2/M3/M4 参考实现归位到 `reference/m2_m4/`。
+- 新增 M1、M5 测试路径引导；更新测试、运行门禁、依赖引用和多个硬编码路径。
+- 平台测试：328 passed；M1：127 passed；M5：通过；M6：721 passed（4 skipped, 1 xfailed）。
+- 根启动入口、需求页、设置页、测试页和任务计划页可正常打开；三个演示构建脚本的 `--help` 均可执行。
+- 计划提交信息：`style(features) : 按功能迁移业务模块和第三方代码`。

@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import pytest
 
-import platform_a
+import backend.features.design_spec.api as platform_a
 from backend.app.main import app
 from backend.shared.config import load_settings
 

@@ -107,7 +107,7 @@ app.config["JSON_SORT_KEYS"] = False
 
 store = PlanStore()
 
-from platform_a import bp as requirements_blueprint, install_demo_requirements_state
+from backend.features.design_spec.api import bp as requirements_blueprint, install_demo_requirements_state
 from backend.app.demo_cases import (
     case_for_plan,
     demo_case_for_plan,
@@ -425,7 +425,7 @@ def planner_from_spec():
             400,
         )
     try:
-        import taskplan_m5  # noqa: F401
+        import backend.features.task_planning.adapter  # noqa: F401
 
         import json
 
@@ -724,7 +724,7 @@ def api_save_plan(plan_id: str):
         )
     if isinstance(plan.get("task_decomposition"), dict):
         try:
-            import taskplan_m5  # noqa: F401
+            import backend.features.task_planning.adapter  # noqa: F401
 
             from taskplan_service.taskplan_schema import validate_taskplan
 

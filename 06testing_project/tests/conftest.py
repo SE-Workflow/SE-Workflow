@@ -3,7 +3,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULE_ROOTS = (
-    REPO_ROOT / "01idea2req_project",
+    REPO_ROOT / "backend" / "features" / "design_spec" / "engine",
     REPO_ROOT,
 )
 for path in MODULE_ROOTS:
