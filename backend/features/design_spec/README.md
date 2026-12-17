@@ -5,7 +5,7 @@
 ## 组成
 
 - `api.py`：需求平台 Blueprint 与 M1 的适配接口。
-- `engine/`：原来的 `01idea2req_project`，包含 `idea2req` 包、Prompt、配置、示例和测试。
+- `engine/`：原 M1 需求模块，包含 `idea2req` 包、Prompt、配置、示例和测试。
 - `engine/tests/`：M1 回归测试。
 
 ## 边界

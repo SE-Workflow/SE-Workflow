@@ -63,7 +63,7 @@ M2/M3/M4 的契约测试**直接对准产品真实实现**：任务文档用 `ba
 
 ## 已发现的上游问题（未在本模块修改）
 
-- **`platform_a.py:218` 条件写反**：`mode == "mock" and settings.workflow.mode != "core"` 在出厂 core 配置下恒为假，Mock 不再替换为课程案例原文，用户输入的短句会被直接当作已分析对象。该缺陷由 `test_platform_core_flow.py::TestKnownDefects` 以 xfail 记录，修复后会自动转为 XPASS 提醒删除标记
+- **`backend/features/design_spec/api.py` 条件写反**：`mode == "mock" and settings.workflow.mode != "core"` 在出厂 core 配置下恒为假，Mock 不再替换为课程案例原文，用户输入的短句会被直接当作已分析对象。该缺陷由 `test_platform_core_flow.py::TestKnownDefects` 以 xfail 记录，修复后会自动转为 XPASS 提醒删除标记
 - **鉴权前缀不全**：`backend/app/api_gateway.py` 的 `_is_external_api()` 未包含 `/api/analyze` 与 `/api/requirements/*`，配置 `API_ACCESS_KEY` 后这两个端点仍可无鉴权调用（实测分别返回 400 与 409，均已通过鉴权）
 - **CI 覆盖缺口**：`.github/workflows/ci.yml` 只跑 `tests/platform`、`tests/vendor` 与 `backend/features/task_planning/engine/tests`，M6 与 M1 共 838 例不在流水线内
 - 保存方案接口对重复节点编号、自环、悬空引用采取静默修复而非报错，集成时应以返回体中的规范化 plan 为准

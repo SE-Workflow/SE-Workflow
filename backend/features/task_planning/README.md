@@ -5,7 +5,7 @@
 ## 组成
 
 - `adapter.py`：仓库内 M5 引擎的定位和导入适配层。
-- `engine/`：原来的 `05taskplan_project`，包含 `spec2plan`、`taskplan_service`、Schema、测试和独立打包配置。
+- `engine/`：原 M5 任务规划模块，包含 `spec2plan`、`taskplan_service`、Schema、测试和独立打包配置。
 - 任务分解和任务编排暂时共用这个引擎；当前不拆分其内部实现。
 
 ## 说明

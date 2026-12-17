@@ -106,20 +106,20 @@ python -m spec2plan.cli -i design.md `
 
 ## 独立 API 服务（不依赖 Studio）
 
-`05taskplan_project/api_server.py` 是独立进程，直接复用 `taskplan_service`、`spec2plan` 和本模块的 TaskPlan 存储；不导入 `app.py`、`engine` 或 Studio 的 `PlanStore`。
+`backend/features/task_planning/engine/api_server.py` 是独立进程，直接复用 `taskplan_service`、`spec2plan` 和本模块的 TaskPlan 存储；不导入 `backend/app/main.py`、`backend/shared/engine` 或 Studio 的 `PlanStore`。
 
 ### 启动
 
 ```powershell
 cd D:\SE\SE-Workflow
-pip install -r 05taskplan_project\requirements-api.txt
-python 05taskplan_project\api_server.py --host 127.0.0.1 --port 8020
+pip install -r backend/features/task_planning/engine/requirements-api.txt
+python backend/features/task_planning/engine/api_server.py --host 127.0.0.1 --port 8020
 # 或安装后：
-pip install -e "05taskplan_project[api]"
+pip install -e "backend/features/task_planning/engine[api]"
 spec2plan-api
 ```
 
-默认监听 `127.0.0.1:8020`，数据写到 `~/.spec2plan/taskplans`（可用 `TASKPLAN_DATA_DIR` 覆盖），模型配置写到 `SPEC2PLAN_SETTINGS_DIR` 或 `~/.spec2plan`。可复制 `05taskplan_project/api.env.example` 为 `.env`；启动时会读取当前目录或模块目录下的 `.env`。
+默认监听 `127.0.0.1:8020`，数据写到 `~/.spec2plan/taskplans`（可用 `TASKPLAN_DATA_DIR` 覆盖），模型配置写到 `SPEC2PLAN_SETTINGS_DIR` 或 `~/.spec2plan`。可复制 `backend/features/task_planning/engine/api.env.example` 为 `.env`；启动时会读取当前目录或模块目录下的 `.env`。
 
 ### 关键环境变量
 
@@ -242,7 +242,7 @@ PUT /api/v1/model-routing
 
 ```powershell
 cd D:\SE\SE-Workflow
-python -m pytest 05taskplan_project/tests/test_standalone_api.py -q
+python -m pytest backend/features/task_planning/engine/tests/test_standalone_api.py -q
 ```
 
 覆盖独立进程 app factory、生成/读取/原始下载/冻结/导入、API Key 与远程默认拒绝、生成并发 429、请求体上限、Provider/路由 CRUD 与 revision 冲突、spec insights 引文定位、plan review 未知 ID 标记、模型失败不影响确定性计划、advisory 持久化。
@@ -250,19 +250,19 @@ python -m pytest 05taskplan_project/tests/test_standalone_api.py -q
 ## 与 Studio 的集成
 
 - `integrations/se_workflow_studio/` 在 Flask 进程内调用本模块，不再启动 8010 服务。
-- `engine/taskplan_bridge.py` 把 TaskPlan 转成 Studio 节点/边/阶段，排期直接采用本模块结果。
-- `engine/spec2plan_runtime.py` 负责网页编辑后的重排：把节点还原成 Task，重新调度并重建两份文档，需求号、验收号、设计模块与来源引用完整往返。
+- `backend/shared/engine/taskplan_bridge.py` 把 TaskPlan 转成 Studio 节点/边/阶段，排期直接采用本模块结果。
+- `backend/shared/engine/spec2plan_runtime.py` 负责网页编辑后的重排：把节点还原成 Task，重新调度并重建两份文档，需求号、验收号、设计模块与来源引用完整往返。
 - Web 端 `POST /tools/planner` 是统一生成入口：接受模块 1 SDD Markdown、模块 1 交接 JSON 或自定义设计规格，生成后重定向到任务工作台；输入区提供 `acceptance_contract`（需求 ID → 验收语句/命令/探针）人工补齐验收，不填时保持输入规格的显式验收或空缺口。`POST /tools/planner/from-spec` 和 API `POST /api/v1/task-plans/from-spec`、`POST /api/v1/task-plans/generate` 同样接受 `acceptance_contract`。API `from-spec`/`generate` 还接受 `verification_plan` 与 `scope_map`；未知验收契约需求 ID 会返回错误，不会静默丢弃。旧控制台 `POST /tools/taskplan` 仅作兼容保留。
 - `GET /api/v1/task-plans/schema` 返回公开 JSON Schema；`GET /api/v1/task-plans/<id>/documents/json` 返回原始 TaskPlan（不套统一 envelope）；`POST /api/v1/task-plans/<id>/freeze` 冻结计划。
 
 ## 测试与工程门禁
 
 ```powershell
-python -m pytest 05taskplan_project/tests -q
+python -m pytest backend/features/task_planning/engine/tests -q
 ```
 
 覆盖：真实交接形状、通用规格兜底、模块 1 SDD Markdown 的模块级验收绑定与追溯缺口、编辑后重排的追溯保持，以及 P2 不变量：空依赖 WBS-05、验收 ID 分配、策略名、阶段等待数、密钥掩码、verification_map 主任务选择。新增覆盖人工验收契约（需求 ID → 验收语句/命令/探针）在通用规格与模块 1 交接两条路径的绑定、未知需求 ID 拒绝、Test Plan 不产生伪验收、设计任务不复制需求验收、契约元数据持久化，以及 API/Web 主入口的契约输入。人工验证计划仍覆盖真实验证任务生成、设计模块 `scope_paths` 进入执行任务、编排文档执行包索引、API `from-spec` 的验证计划/写域输入。拓扑专项覆盖轻量单 Dev 顺序、分层 `Router → 区块负责人 → Workers`、区块入口/出口、review 回退闭包和人工决策点。执行交付专项覆盖设计模块写域绑定、验收命令/探针保留、人工取证、三件套哈希校验以及编辑后重排的字段保持。
 
-根目录 `requirements.lock` 固定运行时直接依赖（含 pytest-cov）；`.github/workflows/ci.yml` 在 Python 3.11/3.12 上执行 `compileall`、`ruff check 05taskplan_project`、根集成面 `ruff --select E9,F`、平台 + M5 全量回归并带覆盖率棘轮 `--cov=spec2plan --cov-fail-under=60`（2026-12-13 实测基线 64%，随测试补齐上调）；独立 venv 只装 M5 包跑 `tests_standalone`，dev 工具版本在 CI 中显式 pin。M5 API 的访问日志包含 `request_id`、路径、状态和耗时；`/api/v1/health` 与 `/api/v1/task-plans/health` 返回 TaskPlan schema 与生成器版本。
+根目录 `requirements.lock` 固定运行时直接依赖（含 pytest-cov）；`.github/workflows/ci.yml` 在 Python 3.11/3.12 上执行 `compileall`、`ruff check backend/features/task_planning/engine`、根集成面 `ruff --select E9,F`、平台 + M5 全量回归并带覆盖率棘轮 `--cov=spec2plan --cov-fail-under=60`（2026-12-13 实测基线 64%，随测试补齐上调）；独立 venv 只装 M5 包跑 `tests_standalone`，dev 工具版本在 CI 中显式 pin。M5 API 的访问日志包含 `request_id`、路径、状态和耗时；`/api/v1/health` 与 `/api/v1/task-plans/health` 返回 TaskPlan schema 与生成器版本。
 
 加固不变量（`tests/test_hardening_api.py`）：导入服务端重算审计、不采信客户端结论；冻结前重算；人工放行递增 revision、冻结拒绝、审计 trail 可查询；存储更新在锁内做乐观锁复核（并发写只有一个成功）。

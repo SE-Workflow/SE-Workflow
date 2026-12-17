@@ -4,7 +4,7 @@ Studio 通过 `install(app, save_plan=…, get_plan=…)` 注册任务分解工�
 
 - 入口：`GET /tools/planner` 是任务与编排统一入口（模块 1 输出或自定义规格 → 工作台）；`GET /tools/decomposition?run=…&version=…&design=…` 仍用于核对模块 1 的已审批需求与设计交接。
 - 人工验收契约：`POST /tools/planner`、`POST /tools/taskplan` 和 API 的 `acceptance_contract` 字段按需求 ID 输入验收语句/命令/探针；未填时只使用规格显式验收，不会从 Test Plan/Summary 推测。
-- 生成：`POST /tools/planner/decomposition` 在 Flask 进程内调用 `05taskplan_project`（M5 / Spec2Plan），保存为 Studio plan 后跳转结果页。
+- 生成：`POST /tools/planner/decomposition` 在 Flask 进程内调用 `backend/features/task_planning/engine`（M5 / Spec2Plan），保存为 Studio plan 后跳转结果页。
 - 下载：`GET /tools/decomposition/<plan_id>/download/<md|json>` 读取随 plan 保存的 TaskPlan 文档。
 - 演示：`GET /tools/taskplan/course-demo/import` 使用 `fixtures/course-demo/TaskPlan.json`，不参与真实生成。
 
