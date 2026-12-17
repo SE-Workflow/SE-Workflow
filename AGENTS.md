@@ -21,11 +21,11 @@
 ```text
 python -m pip install -r requirements.txt
 python app.py
-python 06testing_project/run_all.py
-python -m pytest tests -q
+python tests/quality_gate/run_all.py
+python -m pytest tests/platform tests/vendor -q
 python -m pytest backend/features/design_spec/engine/tests -q
 python -m pytest backend/features/task_planning/engine/tests -q
-python -m pytest 06testing_project/tests -q
+python -m pytest tests/quality_gate -q
 ```
 
 测试运行需要可写的临时目录；不要为了让测试跳过必要依赖而修改测试逻辑。

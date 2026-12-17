@@ -10,7 +10,7 @@ from pathlib import Path
 from backend.app.main import app
 
 FIXTURE = (
-    Path(__file__).resolve().parent.parent
+    Path(__file__).resolve().parents[2]
     / "backend"
     / "integrations"
     / "se_workflow_studio"

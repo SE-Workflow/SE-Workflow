@@ -676,7 +676,7 @@ class LLMFlowTests(unittest.TestCase):
 # ======================================================================
 class StorageTests(unittest.TestCase):
     def test_plan_store_roundtrip(self) -> None:
-        directory = Path(__file__).resolve().parent.parent / "data" / "_store_test"
+        directory = Path(__file__).resolve().parents[2] / "data" / "_store_test"
         directory.mkdir(parents=True, exist_ok=True)
         try:
             store = PlanStore(directory)
@@ -883,7 +883,7 @@ class RoutesTests(unittest.TestCase):
         self.client = flask_app.test_client()
         self._old_store = app_module.store
         # 放在工作区 data/ 下，避免 Windows 沙箱对系统 Temp / 新建 ACL 目录的写入限制
-        self._tempdir = Path(__file__).resolve().parent.parent / "data" / "_test_plans"
+        self._tempdir = Path(__file__).resolve().parents[2] / "data" / "_test_plans"
         self._tempdir.mkdir(parents=True, exist_ok=True)
         app_module.store = PlanStore(self._tempdir, memory_limit=5, disk_limit=5)
 

@@ -23,7 +23,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-MODULE_ROOT = Path(__file__).resolve().parents[1] / "backend" / "features" / "task_planning" / "engine"
+MODULE_ROOT = Path(__file__).resolve().parents[2] / "backend" / "features" / "task_planning" / "engine"
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
 
@@ -49,7 +49,7 @@ ACCEPTANCE_CONTRACT = {
     }
 }
 LEGACY_FIXTURE = (
-    Path(__file__).resolve().parents[1]
+    Path(__file__).resolve().parents[2]
     / "backend"
     / "integrations"
     / "se_workflow_studio"

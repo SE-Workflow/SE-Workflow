@@ -1,6 +1,6 @@
 """M6 契约测试：core 模式（出厂配置）下的平台人工审批链与工件绑定。
 
-`01idea2req_project/config/settings.yaml` 里 `workflow.mode: core`，此时流程要经过
+`backend/features/design_spec/engine/config/settings.yaml` 里 `workflow.mode: core`，此时流程要经过
 五个人工节点，且每次审批都必须绑定「当前工件 + 修订号 + 版本号」。
 `test_platform_api_contract.py` 通过 autouse 夹具把 mode 强制改成 lightweight 以保留
 旧契约，因此 core 链路由本文件覆盖。

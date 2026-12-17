@@ -9,12 +9,24 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SUITES = [
-    ("平台与 V5 引擎", ROOT / "tests", "平台与 V5 引擎"),
-    ("M1 idea2req", ROOT / "backend" / "features" / "design_spec" / "engine" / "tests", "M1 需求分析"),
-    ("M5 任务分解与编排", ROOT / "backend" / "features" / "task_planning" / "engine" / "tests", "M5 任务分解与编排"),
-    ("M6 测试模块", ROOT / "06testing_project" / "tests", "M6 测试模块"),
+    (
+        "平台与 V5 引擎",
+        (ROOT / "tests" / "platform", ROOT / "tests" / "vendor"),
+        "平台与 V5 引擎",
+    ),
+    (
+        "M1 idea2req",
+        (ROOT / "backend" / "features" / "design_spec" / "engine" / "tests",),
+        "M1 需求分析",
+    ),
+    (
+        "M5 任务分解与编排",
+        (ROOT / "backend" / "features" / "task_planning" / "engine" / "tests",),
+        "M5 任务分解与编排",
+    ),
+    ("M6 测试模块", (ROOT / "tests" / "quality_gate",), "M6 测试模块"),
 ]
 TEMPLATE = ROOT / "frontend" / "templates" / "features" / "quality" / "testing.html"
 CLAIM = "用例数为当前收集值"
@@ -46,10 +58,11 @@ def main() -> int:
     failed = False
     actual: dict[str, int] = {}
     passed_counts: dict[str, int] = {}
-    for name, path, label in SUITES:
-        print(f"\n=== {name}  {path.relative_to(ROOT)} ===")
+    for name, paths, label in SUITES:
+        shown = ", ".join(str(path.relative_to(ROOT)) for path in paths)
+        print(f"\n=== {name}  {shown} ===")
         counter = _Counter()
-        failed = failed or pytest.main([str(path), "-q", "--no-header",
+        failed = failed or pytest.main([*[str(path) for path in paths], "-q", "--no-header",
                                         "-p", "no:cacheprovider"], plugins=[counter]) != 0
         actual[label] = counter.collected
         passed_counts[label] = counter.passed

@@ -23,7 +23,7 @@ backend/features/
 └─ quality/         # 测试与质量入口
 ```
 
-当前按约定采用稳妥方案：`backend/shared/engine/` 暂时整体保留平台引擎，后续再逐步拆分到功能目录。`design_spec` 和 `task_planning` 各自的独立引擎包保留在对应功能内；`task_execution` 和 `quality` 当前先保留功能入口，执行引擎仍在共享引擎层，质量门禁测试仍在 `06testing_project/`。
+当前按约定采用稳妥方案：`backend/shared/engine/` 暂时整体保留平台引擎，后续再逐步拆分到功能目录。`design_spec` 和 `task_planning` 各自的独立引擎包保留在对应功能内；`task_execution` 和 `quality` 当前先保留功能入口，执行引擎仍在共享引擎层，质量门禁测试位于 `tests/quality_gate/`。
 
 ## 启动
 
@@ -34,7 +34,7 @@ python app.py
 根目录的 `app.py` 只负责转调 `backend.app.main`。完整测试：
 
 ```text
-python 06testing_project/run_all.py
+python tests/quality_gate/run_all.py
 ```
 
 ## 约束

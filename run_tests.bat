@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 echo ============================================
 echo   一键运行全部测试
-echo   平台与 V5 + M1 需求分析 + M6 测试模块
+echo   平台与 V5 + M1 需求分析 + M5 任务规划 + M6 测试模块
 echo ============================================
 echo.
 
@@ -26,7 +26,7 @@ if errorlevel 1 (
     )
 )
 
-python 06testing_project\run_all.py
+python tests\quality_gate\run_all.py
 echo.
 echo 运行结束。看到“门禁结果：全部通过”就是成功。
 pause

@@ -14,7 +14,7 @@ from backend.app.main import app
 
 class RequirementsPlatformTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / "data")
+        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2] / "data")
         self.old_root = platform_a.DATA_ROOT
         platform_a.DATA_ROOT = Path(self.temp.name)
         self.client = app.test_client()
