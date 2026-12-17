@@ -22,7 +22,7 @@ htmlcov/
 data/
 storage/
 workspaces/
-01idea2req_project/outputs/
+backend/features/design_spec/engine/outputs/
 plan.json
 !demo_cases/*/plan.json
 *.log

@@ -1,0 +1,27 @@
+{% extends "app/base.html" %}
+{% block title %}任务分解 · {{ spec.overview.product_name }}{% endblock %}
+{% block content %}
+<main class="studio-workspace">
+  <section class="heading"><div><h1>{{ spec.overview.product_name }}</h1>
+    <p>{% if handoff %}已加载设计 {{ handoff.design_artifact_id }} 与需求 {{ handoff.requirements_artifact_id }}{% else %}已加载确认的需求规格 v{{ spec.version }}{% endif %}</p>
+  </div><a class="button" href="{{ url_for('planner_page', manual=1) }}">手动输入任务需求</a></section>
+  <div class="stage-tabs"><span class="stage-tab active">任务分解</span><span class="stage-tab">工作流程图 · 等待生成</span><span class="stage-tab">编排文档 · 等待生成</span></div>
+  <section class="panel"><div class="box-body">
+    <h2 id="generation-title">生成任务计划</h2>
+    <p id="generation-status" role="status">{% if handoff and handoff.run_mode == 'mock' %}Mock 将根据这份设计在本地生成任务分解与编排（不调用模型）。{% else %}提交时在进程内完成 Spec2Plan 任务分解与资源受限排期，不调用大模型。{% endif %}</p>
+    {% if handoff %}
+    <details><summary>设计模块与需求编号</summary><ul>
+      {% for module in handoff.design_modules %}<li>{{ module.design_id }} · {{ module.name }} · {{ module.requirement_ids|join('、') }}</li>{% endfor %}
+    </ul></details>
+    {% endif %}
+    <form id="generation-form" action="{{ url_for('decomposition.generate') }}" method="post">
+      <input type="hidden" name="source" value="{{ run_id }}:{{ spec.version }}">
+      {% if handoff %}<input type="hidden" name="design_version" value="{{ handoff.design_version }}">{% endif %}
+      <input type="hidden" name="request_id" value="{{ request_id }}">
+      <button class="button primary" id="generation-retry">开始任务分解</button>
+    </form>
+    <a class="button" href="/requirements#{{ run_id }}">查看来源规格</a>
+  </div></section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="/static/js/features/task_planning/task_generation.js" defer></script>{% endblock %}

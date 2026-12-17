@@ -1,0 +1,13 @@
+{% extends "app/base.html" %}
+{% block title %}需求与规格 · SE Workflow Studio{% endblock %}
+{% block content %}<main class="studio-workspace" id="requirements-root">{% include "features/design_spec/requirements_panel.html" %}</main>{% endblock %}
+{% block scripts %}<script src="/static/js/features/design_spec/requirement_decision.js"></script><script src="/static/js/features/design_spec/requirements.js"></script><script>
+(function () {
+  const params = new URLSearchParams(location.search);
+  window.RequirementsWorkspace.mount(
+    document.getElementById('requirements-root'),
+    location.hash.slice(1),
+    { stage: params.get('stage') || '', demo: params.get('demo') || '' }
+  );
+})();
+</script>{% endblock %}

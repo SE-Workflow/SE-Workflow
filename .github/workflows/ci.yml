@@ -26,17 +26,17 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.lock
-          python -m pip install -r 01idea2req_project/requirements.txt
+          python -m pip install -r backend/features/design_spec/engine/requirements.txt
       - name: Compile
-        run: python -m compileall -q app.py api_gateway.py engine integrations 05taskplan_project
+        run: python -m compileall -q app.py backend vendor reference
       - name: Lint M5
         run: |
           python -m pip install ruff==0.17.6
-          ruff check 05taskplan_project
+          ruff check backend/features/task_planning/engine
       - name: Lint platform integration surface
-        run: ruff check --select E9,F app.py api_gateway.py engine integrations config agent_orchestrator
+        run: ruff check --select E9,F app.py backend/app backend/shared backend/integrations vendor
       - name: Regression (platform + M5) with coverage ratchet
-        run: python -m pytest tests 05taskplan_project/tests -q --cov=spec2plan --cov-fail-under=60 --cov-report=term-missing
+        run: python -m pytest tests/platform tests/vendor backend/features/task_planning/engine/tests -q --cov=spec2plan --cov-fail-under=60 --cov-report=term-missing
 
   m5-standalone:
     name: M5 installed-package regression
@@ -51,13 +51,13 @@ jobs:
           python -m venv .m5-venv
           . .m5-venv/bin/activate
           python -m pip install --upgrade pip
-          python -m pip install "./05taskplan_project[api,dev]"
+          python -m pip install "./backend/features/task_planning/engine[api,dev]"
           python -m pip install "pytest==9.2.0" "pytest-cov==7.1.0" "jsonschema==4.23.0" "ruff==0.17.6"
       - name: Run standalone tests without repository shim
         run: |
           . .m5-venv/bin/activate
           cd /tmp
-          python -m pytest "$GITHUB_WORKSPACE/05taskplan_project/tests_standalone" -q
+          python -m pytest "$GITHUB_WORKSPACE/backend/features/task_planning/engine/tests_standalone" -q
       - name: Verify API starts without Studio modules
         run: |
           . .m5-venv/bin/activate

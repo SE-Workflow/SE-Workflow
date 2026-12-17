@@ -1,0 +1,346 @@
+{% extends "app/base.html" %}
+
+{% block title %}工作流程图 · {{ plan.requirement.raw[:32] }}{% endblock %}
+{% block body_class %}page-result{% endblock %}
+
+{% block nav_actions %}
+<button class="btn-ghost btn-nav" type="button" id="btn-json" title="查看底层 JSON">JSON</button>
+<button class="btn-ghost btn-nav" type="button" id="btn-export" title="导出方案 JSON">导出</button>
+<button class="btn-primary small btn-nav" type="button" id="btn-save" title="保存到服务端">保存</button>
+{% endblock %}
+
+{% block content %}
+<script id="bootstrap-data" type="application/json">{{ {"plan": plan, "view": view, "plan_id": plan_id, "settings": settings, "agents_catalog": agents_catalog, "prompt_version": prompt_version} | tojson }}</script>
+
+<main class="result-page">
+  {% set schedule_stale = plan.orchestration and plan.orchestration.stale %}
+  {% set has_schedule = plan.stats.schedule_makespan is not none
+    and plan.orchestration and not schedule_stale %}
+  <form class="task-project-switch" action="{{ url_for('planner_page') }}" method="get">
+    <label for="task-project">当前项目</label><select name="plan_id" id="task-project">
+      {% for project in task_projects %}<option value="{{ project.id }}" {% if project.id == plan_id %}selected{% endif %}>{{ project.title }}{{ ' · Mock' if project.demo else '' }} · {{ project.id[:6] }}</option>{% endfor %}
+    </select><button class="button" type="submit">切换项目</button><a class="button" href="{{ url_for('planner_page') }}">导入新规格</a><a class="button" href="/requirements">新建或继续需求</a>
+  </form>
+  {% if demo_locked %}
+  <div class="notice demo-case-banner">
+    <b>演示案例{% if demo_case %} · {{ demo_case.title }}{% endif %} · 只读回放</b>
+    — 当前展示的是已完成的真实运行结果，不能修改任务、文档、审批或重新启动执行。
+    {% if demo_case and demo_case.scope == 'mvp' %}<span class="muted">执行计划聚焦首版 MVP：任务增删改、完成标记、页面打开时的一次性提醒与 SQLite 持久化。</span>{% endif %}
+    {% if demo_case and demo_case.requirement_run_id %}
+    <a class="inline-link" href="/requirements?demo={{ demo_case.id }}&stage=discussion#{{ demo_case.requirement_run_id }}">回看需求讨论</a>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if plan.meta.mock_demo %}<div class="notice"><b>课程任务编排演示</b>：当前使用预置任务计划，不是本次需求实时分解的结果。可查看编排图、Agent 排期和文档，并在“执行任务”体验模拟运行。</div>{% endif %}
+  <section class="result-head">
+    <div class="req-block">
+      <p class="eyebrow">WORKFLOW GRAPH · 任务分解 + Agent 编排</p>
+      <h1 class="req-title">{{ plan.requirement.raw }}</h1>
+      <p class="req-summary">{{ plan.requirement.summary }}</p>
+      <div class="meta-chips" id="meta-chips">
+        {% if plan.requirement.domain %}<span class="chip domain">{{ plan.requirement.domain }}</span>{% endif %}
+        {% if plan.requirement.scale %}<span class="chip scale">{{ plan.requirement.scale }}</span>{% endif %}
+        {% for platform in plan.requirement.platforms %}<span class="chip">{{ platform }}</span>{% endfor %}
+        <span class="chip mode {{ 'is-llm' if plan.meta.engine != 'mock' else 'is-mock' }}">{{ plan.meta.engine_label }}</span>
+        {% if plan.meta.model %}<span class="chip muted-chip">{{ plan.meta.model }}</span>{% endif %}
+        <span class="chip muted-chip">生成于 {{ plan.meta.generated_at }}</span>
+        {% if plan.meta.edited %}<span class="chip edited-chip">已编辑</span>{% endif %}
+        {% if schedule_stale %}<span class="chip edited-chip">排期待重算</span>{% endif %}
+      </div>
+    </div>
+    <div class="stat-strip" id="stat-strip">
+      <div class="stat-card"><span class="stat-value">{{ plan.stats.nodes }}</span><span class="stat-label">任务方框</span></div>
+      <div class="stat-card"><span class="stat-value">{{ plan.stats.edges }}</span><span class="stat-label">依赖连线</span></div>
+      <div class="stat-card"><span class="stat-value">{{ plan.stats.agents }}</span><span class="stat-label">承接 Agent</span></div>
+      <div class="stat-card"><span class="stat-value">{{ plan.stats.stages }}</span><span class="stat-label">执行阶段</span></div>
+      <div class="stat-card" title="CPM 无资源估算 {{ plan.stats.cpm_makespan or plan.stats.critical_days }} 天"><span class="stat-value">{{ plan.stats.schedule_makespan if plan.stats.schedule_makespan is not none else plan.stats.critical_days }}<small>天</small></span><span class="stat-label">{{ "编排工期" if plan.stats.schedule_makespan is not none else "CPM 工期（未排期）" }}</span></div>
+      <div class="stat-card"><span class="stat-value">{{ plan.stats.total_effort }}<small>人天</small></span><span class="stat-label">总工作量</span></div>
+    </div>
+  </section>
+
+  {% if plan.warnings %}
+  <section class="warning-banner {{ 'is-degraded' if plan.meta.degraded else '' }}" id="warning-banner">
+    <span class="warning-icon" aria-hidden="true">{{ '⚠' if plan.meta.degraded else 'ℹ' }}</span>
+    <div>
+      <b>{{ '已降级生成' if plan.meta.degraded else '生成提示' }}</b>
+      <ul>
+        {% for warning in plan.warnings %}<li>{{ warning }}</li>{% endfor %}
+      </ul>
+    </div>
+    <button class="banner-close" type="button" id="btn-close-banner" aria-label="关闭提示">×</button>
+  </section>
+  {% endif %}
+
+  {% set orch = plan.meta.orchestrator %}
+  <section class="handoff-banner {{ 'is-degraded' if not orch else '' }} {{ 'is-stale' if schedule_stale else '' }}">
+    <div class="handoff-head">
+      <span class="handoff-icon" aria-hidden="true">⇄</span>
+      <div>
+        <h2>模块承接链路：任务分解 → Agent 编排</h2>
+        <p class="handoff-sub">是同一批任务：任务分解负责把需求“拆”成任务，编排负责把这些任务“派给 Agent、排出先后与时间”。</p>
+      </div>
+    </div>
+    {% if orch %}
+    <div class="handoff-flow">
+      <div class="handoff-step">
+        <span class="hs-tag">分解</span>
+        <b>任务分解</b>
+        <span class="hs-meta">{{ plan.stats.nodes }} 个可执行任务</span>
+      </div>
+      <span class="handoff-arrow" aria-hidden="true">→</span>
+      <div class="handoff-step is-active">
+        <span class="hs-tag">编排</span>
+        <b>Agent 编排 · {{ orch.name }}</b>
+        <span class="hs-meta">policy={{ orch.policy }} · {% if has_schedule %}{{ orch.name }} 工期 {{ (orch.metrics.makespan if orch.metrics else plan.stats.schedule_makespan)|round(1) }} · 指派 {{ plan.stats.heft_assigned }}/{{ plan.stats.nodes }}{% else %}排期待重算（当前显示 CPM 估算）{% endif %}</span>
+      </div>
+    </div>
+    {% if has_schedule %}
+    <p class="handoff-note">下方「工作流程图」的方框就是分解出的任务；每个方框的承接 Agent、排期与等待原因都已回填到节点。完整甘特图、资源子车道与关键链可在「Agent 排期」Tab 查看。</p>
+    {% else %}
+    <p class="handoff-note">当前方案没有可用的编排快照：下方显示 CPM 估算，保存或重新生成后会重新排期。</p>
+    {% endif %}
+    <p class="handoff-note"><a class="inline-link" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">打开完整编排报告 ↗</a></p>
+    {% else %}
+    <p class="handoff-note">编排快照暂不可用，当前保留任务分解给出的 Agent 指派；重新生成或保存后会按最新任务图重排。</p>
+    {% endif %}
+  </section>
+
+  <div class="view-tabs" role="tablist" aria-label="结果视图切换">
+    <button class="view-tab" role="tab" id="tab-decompose" type="button" data-view="decompose" aria-selected="false" aria-controls="pane-decompose">
+      <span class="vt-icon" aria-hidden="true">▦</span>任务分解
+      <small class="vt-count">{{ plan.stats.nodes }}</small>
+    </button>
+    <button class="view-tab is-active" role="tab" id="tab-graph" type="button" data-view="graph" aria-selected="true" aria-controls="pane-graph">
+      <span class="vt-icon" aria-hidden="true">⇄</span>工作流程图
+      <small class="vt-count">{{ plan.stats.edges }}</small>
+    </button>
+    <button class="view-tab" role="tab" id="tab-document" type="button" data-view="document" aria-selected="false" aria-controls="pane-document">
+      <span class="vt-icon" aria-hidden="true">▤</span>编排文档
+      <small class="vt-count">DOC</small>
+    </button>
+    <button class="view-tab" role="tab" id="tab-schedule" type="button" data-view="schedule" aria-selected="false" aria-controls="pane-schedule">
+      <span class="vt-icon" aria-hidden="true">▥</span>Agent 排期
+      <small class="vt-count">{{ (plan.meta.orchestrator.name if plan.meta.orchestrator else "排期") if has_schedule else "CPM" }}</small>
+    </button>
+    <button class="view-tab" role="tab" id="tab-execution" type="button" data-view="execution" aria-selected="false" aria-controls="pane-execution"><span class="vt-icon" aria-hidden="true">▶</span>执行任务</button>
+  </div>
+
+  <div class="view-pane" id="pane-graph" role="tabpanel" aria-labelledby="tab-graph">
+  <section class="graph-toolbar" aria-label="流程图工具栏">
+    <div class="toolbar-group toolbar-search">
+      <input type="search" id="search-input" class="input" placeholder="搜索任务名 / 模块…" aria-label="搜索任务">
+    </div>
+    <div class="toolbar-group">
+      <select id="filter-agent" class="select" aria-label="按 Agent 筛选"><option value="">全部 Agent</option></select>
+      <select id="filter-priority" class="select" aria-label="按优先级筛选">
+        <option value="">全部优先级</option>
+        <option value="P0">P0 · 必须</option>
+        <option value="P1">P1 · 重要</option>
+        <option value="P2">P2 · 增强</option>
+      </select>
+      <select id="layout-select" class="select" aria-label="布局方式">
+        <option value="hierarchical">分层布局</option>
+        <option value="force">力导向布局</option>
+      </select>
+    </div>
+    <div class="toolbar-group">
+      <label class="switch" title="保留关键链和每个任务的主依赖；选中任务看上下游，取消勾选查看全部依赖"><input type="checkbox" id="toggle-critical" checked> 必要依赖</label>
+      <button class="btn-mini" type="button" id="btn-link-mode" title="点击起点方框，再点终点方框，创建依赖连线">连线模式</button>
+      <button class="btn-mini" type="button" id="btn-add-node">＋ 新增任务</button>
+    </div>
+    <div class="toolbar-group"><button class="btn-mini" id="btn-open-execution" type="button">下一步：执行任务 →</button></div>
+    <div class="toolbar-group toolbar-right">
+      <button class="btn-mini" type="button" id="btn-relayout" title="清除手动拖拽位置，恢复自动分层排版">重排</button>
+      <button class="btn-mini" type="button" id="btn-reset" title="放弃本次编辑，恢复生成时的方案">还原</button>
+      <div class="segmented" role="group" aria-label="缩放">
+        <button type="button" id="btn-zoom-in" title="放大">＋</button>
+        <button type="button" id="btn-zoom-out" title="缩小">－</button>
+        <button type="button" id="btn-fit" title="适应窗口（查看全图）">⤢</button>
+      </div>
+    </div>
+  </section>
+
+  <p class="link-mode-hint" id="link-mode-hint" hidden>
+    连线模式：先点击起点任务，再点击终点任务；按 <kbd>Esc</kbd> 退出。
+  </p>
+
+  <section class="workspace">
+    <div class="canvas-column">
+      <div class="canvas-card">
+        <div id="graph" class="graph-canvas" role="application" aria-label="可编辑的工作流程图"></div>
+        <div class="graph-empty" id="graph-empty" hidden>
+          <p>当前筛选条件下没有任务。</p>
+          <button class="btn-ghost" type="button" id="btn-clear-filters">清除筛选</button>
+        </div>
+        <div class="graph-tip">点击方框编辑 · 拖拽方框自由移动 · 点「重排」恢复自动布局 · 滚轮缩放</div>
+        <div class="save-state" id="save-state"></div>
+      </div>
+      <div class="legend" id="legend"></div>
+    </div>
+
+    <aside class="inspector-column">
+      <div class="side-card inspector-card" id="inspector"></div>
+
+      <div class="side-card" id="stage-card"></div>
+      <div class="side-card" id="agent-card"></div>
+      <div class="side-card" id="parallel-card"></div>
+    </aside>
+  </section>
+  </div><!-- /pane-graph -->
+
+  <div class="view-pane" id="pane-decompose" role="tabpanel" aria-labelledby="tab-decompose" hidden>
+    {% include "task_decomposition_panel.html" %}
+  </div><!-- /pane-decompose -->
+
+  <div class="view-pane" id="pane-document" role="tabpanel" aria-labelledby="tab-document" hidden>
+    <section class="doc-toolbar">
+      <div>
+        <p class="eyebrow">AGENT WORK DOCUMENT</p>
+        <h2>Agent 编排任务文档</h2>
+        <p class="doc-sub">按 Agent 汇总每个子 Agent 的工作任务、依赖、计划时间、验收标准与交接关系。文档可直接编辑，保存后会随方案一起持久化。</p>
+      </div>
+      <div class="doc-actions">
+        <a class="btn-ghost" id="doc-source-design" hidden>下载来源设计</a>
+        <button class="btn-mini" type="button" id="btn-doc-regenerate">重新生成</button>
+        <button class="btn-ghost" type="button" id="btn-doc-download">导出 Markdown</button>
+        <button class="btn-primary small" type="button" id="btn-doc-save">保存文档</button>
+      </div>
+    </section>
+    <p class="doc-state" id="doc-state"></p>
+    <div class="doc-workspace">
+      <div class="doc-editor-wrap">
+        <div class="doc-pane-head"><span>Markdown 编辑</span><span class="muted" id="doc-count"></span></div>
+        <textarea id="doc-editor" spellcheck="false" aria-label="Agent 编排任务文档编辑器"></textarea>
+      </div>
+      <div class="doc-preview-wrap">
+        <div class="doc-pane-head"><span>预览</span><span class="muted">轻量 Markdown 渲染</span></div>
+        <article class="doc-preview" id="doc-preview"></article>
+      </div>
+    </div>
+    <p class="doc-hint">提示：保存文档不会改变任务图；如果任务图已修改，建议点「重新生成」再用编辑后的版本覆盖。</p>
+  </div><!-- /pane-document -->
+
+  <div class="view-pane" id="pane-schedule" role="tabpanel" aria-labelledby="tab-schedule" hidden>
+    <section class="schedule-shell">
+      <div class="schedule-head">
+        <div>
+          <p class="eyebrow">{{ "SCHEDULE SNAPSHOT" if has_schedule else "CPM ESTIMATE · 尚无编排快照" }}</p>
+          <h2>Agent 排期甘特</h2>
+          <p class="doc-sub">{% if has_schedule %}数据来自任务编排快照：同一份 plan、同一组工期，不再由前端重算 CPM。含并发子车道、等待段、截止期与关键链。{% else %}当前方案没有可用的编排快照，先显示 CPM 估算；保存或重新生成后会按最新依赖重算排期。{% endif %}</p>
+        </div>
+        <a class="btn-ghost" id="schedule-open" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">新窗口打开 ↗</a>
+      </div>
+      <div class="task-trace-context" id="schedule-task-context" tabindex="-1" hidden>
+        <div><strong data-task-name></strong><p data-task-status></p></div>
+        <button class="btn-ghost" type="button" data-trace-view="graph">返回任务详情</button>
+      </div>
+      <iframe id="schedule-frame" class="schedule-frame" title="Agent 编排排期甘特图"
+        data-src="/result/{{ plan_id }}/orchestration-report"></iframe>
+    </section>
+  </div><!-- /pane-schedule -->
+
+  <div class="view-pane" id="pane-execution" role="tabpanel" aria-labelledby="tab-execution" hidden>
+    <section class="panel"><div class="box-body">
+      <h2>执行任务</h2>
+      <div class="task-trace-context" id="execution-task-context" tabindex="-1" hidden>
+        <div><strong data-task-name></strong><p data-task-status></p></div>
+        <button class="btn-ghost" type="button" data-trace-view="graph">返回任务详情</button>
+      </div>
+      <p class="notice"><b>当前执行方式 · {{ '内置代码 Agent（真实执行）' if settings.execution_backend == 'agent' else ('HTTP 执行' if settings.execution_backend == 'http' else '模拟执行') }}</b>
+      {% if execution_block %}
+      <br>{{ execution_block.error }}{% if execution_block.hint %}。{{ execution_block.hint }}{% endif %}
+      {% elif execution_gate %}
+      <br>计划未通过执行就绪门禁。{{ execution_gate }}
+      {% elif settings.execution_backend == 'agent' %}
+      <br>每个任务由内置子 Agent 在独立工作区真实读写文件、执行命令并运行测试；完成后由独立验收 Agent 核验，通过后记录 git checkpoint。验收失败会自动返工，超过上限才进入人工干预。
+      {% elif settings.execution_backend == 'http' %}
+      <br>服务地址已配置。任务将发送给执行服务，验收区会显示服务回传的检查结果。
+      {% else %}
+      <br>按任务依赖推进，显示模拟检查记录和人工处理过程。实际交付物需由执行服务生成。
+      {% if http_gate %}<br>切换到 HTTP 执行前需先处理就绪缺口。{{ http_gate }}{% endif %}
+      {% endif %}</p>
+      {% set taskplan_validation = (plan.get('task_decomposition') or {}).get('validation_result') or {} %}
+      {% if http_gate and not execution_block and taskplan_validation.get('passed') == true and not demo_locked %}
+      <div class="toolbar-group">
+        <input class="input" id="approval-reviewer" placeholder="reviewer" aria-label="reviewer">
+        <input class="input" id="approval-scope" placeholder="scope（放行范围）" aria-label="scope">
+        <button class="btn-mini" type="button" id="btn-approve">人工放行</button>
+        <span class="muted" id="approval-status" role="status"></span>
+      </div>
+      {% endif %}
+      <ol class="execution-guide"><li>先在“工作流程图”中检查任务依赖和负责人。</li><li>点击下方“开始执行”，查看进度；需要你决定时会暂停提示。</li><li>完成后展开任务查看结果，也可下载本次执行记录。</li></ol>
+    <div class="toolbar-group exec-toolbar-group">
+      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if execution_block or execution_gate %}disabled{% endif %}{% if demo_locked %} hidden{% endif %}>▶ 开始执行</button>
+      <button class="btn-mini" type="button" id="btn-execute-stop" hidden>■ 停止</button>
+      <label class="switch exec-demo-switch" title="演示连续自我调整与人工干预" {% if settings.execution_backend in ['http', 'agent'] %}hidden{% endif %}>
+        <input type="checkbox" id="exec-inject-conflict"> 模拟冲突
+      </label>
+      <span class="exec-indicator" id="exec-indicator" role="status" hidden></span>
+    </div>
+
+      <p id="execution-empty" class="muted">尚未开始执行。点击“开始执行”后，这里会显示任务进度和结果。</p>
+      <a class="button" id="execution-download" href="/api/plan/{{ plan_id }}/execution" download="execution.json" hidden>下载本次执行记录</a>
+    </div></section>
+    <div class="side-card execution-results" id="execution-card"></div>
+    <section class="panel"><div class="box-body"><h3>执行之后：测试交付物</h3>
+      {% if settings.execution_backend == 'agent' %}
+      <p>真实执行完成后，每个任务都会保留独立验收结果、工具调用记录和改动文件；通过的任务可下载产物，整体交付验收结果会显示在执行记录中。</p>
+      {% else %}
+      <p>项目产物的自动验收待接入。现有“测试与质量”用于检查平台接口和流程。</p>
+      {% endif %}
+      <a class="button" href="/testing">查看平台自检说明</a></div></section>
+  </div><!-- /pane-execution -->
+</main>
+
+<footer class="result-footer">
+  <span>SE Workflow Studio · 方框是任务，连线与排版是 Agent 编排</span>
+  <span id="footer-meta">{{ plan.stats.nodes }} 个任务 · {{ plan.stats.edges }} 条依赖 · {{ plan.stats.agents }} 个 Agent</span>
+</footer>
+
+<div class="modal" id="json-modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="json-modal-title">
+    <header class="modal-head">
+      <h2 id="json-modal-title">方案 JSON</h2>
+      <button class="modal-close" type="button" id="btn-json-close" aria-label="关闭">×</button>
+    </header>
+    <pre class="json-pre" id="json-view"></pre>
+    <footer class="modal-foot">
+      <span class="muted" id="json-meta"></span>
+      <div class="modal-actions">
+        <button class="btn-ghost" type="button" id="btn-copy-json">复制 JSON</button>
+        <button class="btn-primary small" type="button" id="btn-download-json">下载 plan.json</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<div class="modal" id="exec-human-modal" hidden>
+  <div class="modal-card human-card" role="dialog" aria-modal="true" aria-labelledby="human-title">
+    <header class="modal-head">
+      <h2 id="human-title">需要人工干预</h2>
+      <button class="modal-close" type="button" id="btn-human-close" aria-label="稍后处理">×</button>
+    </header>
+    <div class="human-body">
+      <p class="human-kicker" id="human-task"></p>
+      <h3 class="human-problem" id="human-problem"></h3>
+      <p class="human-detail" id="human-detail"></p>
+      <p class="human-attempts" id="human-attempts"></p>
+      <div class="human-options" id="human-options"></div>
+      <label class="field"><span>补充说明（可选）</span>
+        <textarea id="human-note" rows="2" maxlength="500" placeholder="记录你的判断依据，便于后续追溯。"></textarea>
+      </label>
+    </div>
+    <footer class="modal-foot">
+      <span class="muted">多次自动调整仍未解决，需要你决定下一步。</span>
+      <button class="btn-ghost" type="button" id="btn-human-later">稍后处理</button>
+    </footer>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='vendor/vis-network.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/app/result.js') }}" defer></script>
+{% endblock %}

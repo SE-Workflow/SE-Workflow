@@ -4,7 +4,7 @@ requests>=2.31,<3.0
 beautifulsoup4>=4.12,<5.0
 cryptography>=42,<50
 pytest>=8.0,<10.0
--r 01idea2req_project/requirements.txt
+-r backend/features/design_spec/engine/requirements.txt
 
-# Agent orchestrator is vendored in agent_orchestrator/ and uses only the
+# Agent orchestrator is vendored in vendor/agent_orchestrator/ and uses only the
 # Python standard library; no extra runtime dependency is required.

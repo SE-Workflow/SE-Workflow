@@ -1,0 +1,21 @@
+{% extends "app/base.html" %}
+{% block title %}任务与编排 · SE Workflow Studio{% endblock %}
+{% block content %}<main class="studio-workspace">
+<section class="heading"><div><h1>{{ '手动输入任务需求' if manual else '还没有可以继续的任务' }}</h1>
+  <p>从已确认设计进入工作台，或在任务与编排页粘贴模块 1 输出的设计规格或自定义规格。</p></div>
+  <a class="button" href="/requirements">打开需求与规格 →</a></section>
+{% if error %}<div class="notice" role="alert">{{ error }}</div>{% endif %}
+<section class="panel"><div class="box-body">
+  <h2>任务分解与编排</h2>
+  <p class="muted">把模块 1 输出的设计规格或自定义设计规格粘贴到输入框，或上传 <code>.md</code> / 交接 <code>.json</code>；生成后直接进入任务工作台，继续编辑、排期并下载任务分解文档、任务编排文档和 TaskPlan JSON。</p>
+  <div class="hero-actions"><a class="button primary" href="{{ url_for('planner_page') }}">打开任务与编排 →</a></div>
+</div></section>
+<section class="panel"><form class="box-body" method="post" action="{{ url_for('analyze_route') }}">
+  <h2>旧版：从一句需求生成</h2>
+  <p class="muted">这条路径仍由旧版 LLM 编排生成演示计划，不读取设计规格文档；正式任务分解请使用上面的独立控制台。</p>
+  <label for="manual-requirement">任务需求</label>
+  <textarea id="manual-requirement" name="requirement" rows="6" class="input full" maxlength="20000" required></textarea>
+  <label for="manual-mode">运行方式</label><select id="manual-mode" name="mode"><option value="mock">Mock</option><option value="model">真实模型</option></select>
+  <button class="button primary">生成任务与编排</button>
+</form></section>
+</main>{% endblock %}

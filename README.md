@@ -1,6 +1,8 @@
 # SE Workflow Studio · V5
 
-> 新手先看：[任务执行流程说明.md](任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
+> 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
+> 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
+> 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -10,13 +12,13 @@
 
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
-需求工作页连接 `01idea2req_project`，新运行依次完成**想法、讨论、建设方案、评审、需求规格、设计规格**。阶段产物支持历史版本、原文和决策追踪、人工审批、局部返工及 Markdown／JSON 导出。Mock 可填入课程案例，也可按「名称、目标、用户、范围、验收」分行填写自定义输入。真实模型连接读取根目录 `.env` 的 `LLM_*`，独立需求模块也识别 `MODEL_*`。
+需求工作页连接 `backend/features/design_spec/engine`，新运行依次完成**想法、讨论、建设方案、评审、需求规格、设计规格**。阶段产物支持历史版本、原文和决策追踪、人工审批、局部返工及 Markdown／JSON 导出。Mock 可填入课程案例，也可按「名称、目标、用户、范围、验收」分行填写自定义输入。真实模型连接读取根目录 `.env` 的 `LLM_*`，独立需求模块也识别 `MODEL_*`。
 
 需求记录保存于 `data/idea2req_platform/workflows.sqlite3`，页面每 3 秒同步状态。单服务进程运行时，工作线程在人工门暂停，重启后可根据已保存快照继续当前节点。旧记录依照创建时的流程配置运行。
 
-设计获批后可在 `/tools/planner` 直接加载指定的 SRS 与 SDD，再由 M5（Spec2Plan）在进程内完成任务分解与资源受限编排。结果保留需求、设计与任务的关联，来源修订后显示过期提示。手动输入任务需求和离线 Mock 预览仍可从编排工作台进入。 [六阶段使用说明](01idea2req_project/WORKFLOW.md)
+设计获批后可在 `/tools/planner` 直接加载指定的 SRS 与 SDD，再由 M5（Spec2Plan）在进程内完成任务分解与资源受限编排。结果保留需求、设计与任务的关联，来源修订后显示过期提示。手动输入任务需求和离线 Mock 预览仍可从编排工作台进入。 [六阶段使用说明](backend/features/design_spec/engine/WORKFLOW.md)
 
-公共主题由 `templates/base.html` 与 `static/css/` 提供。`templates/requirements_panel.html` 与 `static/js/requirements.js` 根据 `platform_a.py` 返回的合法动作展示人工操作。
+公共主题由 `frontend/templates/app/base.html` 与 `frontend/static/css/` 提供。`frontend/templates/features/design_spec/requirements_panel.html` 与 `frontend/static/js/features/design_spec/requirements.js` 根据 `backend/features/design_spec/api.py` 返回的合法动作展示人工操作。
 
 验证命令见「测试与质量」。集成测试使用 Mock 和本地假模型服务。
 
@@ -44,28 +46,28 @@ python app.py
 
 ## 任务分解与编排（M5 / Spec2Plan）
 
-- 模块位置：`05taskplan_project/`（核心包 `spec2plan/` + 应用层 `taskplan_service/`），整条链路在 Flask 进程内执行，不再启动 8010 端口，也不依赖 `requests` 或 FastAPI 后端。
+- 模块位置：`backend/features/task_planning/engine/`（核心包 `spec2plan/` + 应用层 `taskplan_service/`），整条链路在 Flask 进程内执行，不再启动 8010 端口，也不依赖 `requests` 或 FastAPI 后端。
 - 输入：模块 1 的设计交接（`DesignHandoff` + `RequirementsSpec`）、模块 1 的 SDD Markdown，或任意自定义设计/需求规格正文。`taskplan_service/handoff.py` 会把结构化需求、验收用例、设计模块、约束重新编排成一份可解析的规格，避免把 `DES-001` 误当成需求编号。
 - 输出：TaskPlan（WBS / 工作包 / 任务 / 依赖 / 追溯矩阵 / 文档），其中 `documents.tasks_md` 是任务分解文档，`documents.orchestration_md` 是任务编排文档。
-- 结果页：`engine/taskplan_bridge.py` 把 TaskPlan 转成 Studio `nodes` / `edges` / `stages`，排期直接采用 M5 的资源受限结果；网页编辑保存后，`engine/spec2plan_runtime.py` 会把节点送回 M5 重排并重建两份文档，需求号、验收号、设计模块和来源引用都会保留。
+- 结果页：`backend/shared/engine/taskplan_bridge.py` 把 TaskPlan 转成 Studio `nodes` / `edges` / `stages`，排期直接采用 M5 的资源受限结果；网页编辑保存后，`backend/shared/engine/spec2plan_runtime.py` 会把节点送回 M5 重排并重建两份文档，需求号、验收号、设计模块和来源引用都会保留。
 - 通用输入：`taskplan_service.generate_from_spec(text)` 可直接接收任意设计/需求规格正文；没有 `FR-001` 编号时，会把带“必须/不得/应当”等规范词的条目提升为 `REQ-###` 再生成，不会补造验收证据。
 - 任务与编排：`/tools/planner` 是整合后的唯一入口，同一个输入框接受模块 1 SDD Markdown、模块 1 交接 JSON 或自定义设计规格（也可上传 `.md` / `.json`）；生成后直接进入任务工作台，继续编辑任务图、查看 Agent 排期，并下载 `tasks.md`、`orchestration.md`、`TaskPlan.json`。页面下方列出最近的任务计划，旧地址 `/tools/taskplan` 会重定向到这里。
-- 演示：`GET /tools/taskplan/course-demo/import` 仍可打开固定的课程样例（不参与真实生成）。 [Idea2Req 工作流程](01idea2req_project/WORKFLOW.md)
+- 演示：`GET /tools/taskplan/course-demo/import` 仍可打开固定的课程样例（不参与真实生成）。 [Idea2Req 工作流程](backend/features/design_spec/engine/WORKFLOW.md)
 
-![任务分解面板](docs/task-decomposition.png)
+![任务分解面板](docs/images/task-decomposition.png)
 
-![结果页任务分解 Tab](docs/task-decomposition-result.png)
+![结果页任务分解 Tab](docs/images/task-decomposition-result.png)
 
 ## 测试与质量
 
-- M6 通用契约与集成测试位于 `06testing_project/tests/`，直接覆盖产品实现 `engine/agent_document.py`、`agent_orchestrator` 和 `engine/execution_runtime.py`。
-- 已纳入 M2/M3/M4 参考实现：`02taskdoc_project/`、`03assignment_project/`、`04execution_project/`，供 M6 契约测试使用，后续可替换为真实实现。
-- 平台使用 `python -m unittest discover -s tests`，M1 在 `01idea2req_project` 中使用 `python -m pytest tests -q`。最近验证结果见 [测试说明](06testing_project/README.md)。
+- M6 通用契约与集成测试位于 `tests/quality_gate/`，直接覆盖产品实现 `backend/shared/engine/agent_document.py`、`agent_orchestrator` 和 `backend/shared/engine/execution_runtime.py`。
+- 已纳入 M2/M3/M4 参考实现：`reference/m2_m4/taskdoc/`、`reference/m2_m4/assign/`、`reference/m2_m4/executor/`，供 M6 契约测试使用，后续可替换为真实实现。
+- 平台测试：`python -m pytest tests/platform tests/vendor -q`；M1/M5 测试在各自 `backend/features/.../engine/tests/`；完整门禁：`python tests/quality_gate/run_all.py`。最近验证结果见 [测试说明](tests/quality_gate/README.md)。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
-- 或执行 `python 06testing_project/run_all.py`。
-- 完整操作步骤见 [操作流程.md](操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
+- 或执行 `python tests/quality_gate/run_all.py`。
+- 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
 
-![测试与质量](docs/testing.png)
+![测试与质量](docs/images/testing.png)
 
 ## 统一 API（给其他人接入）
 
@@ -129,20 +131,20 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 
 ## Agent 编排、编排文档与任务执行
 
-- 外部包已复制到 `agent_orchestrator/`，纯标准库、无第三方运行时依赖；来源与 MIT 许可见 `agent_orchestrator/UPSTREAM.md`。
+- 外部包已复制到 `vendor/agent_orchestrator/`，纯标准库、无第三方运行时依赖；来源与 MIT 许可见 `vendor/agent_orchestrator/UPSTREAM.md`。
 - 任务分解与排期分两条路：从模块 1 交接或任意设计规格进入时走 M5（`spec2plan`）的确定性分解与资源受限调度；只有首页 `/analyze` 的旧 LLM 路径仍使用外部 `agent_orchestrator`（HEFT）。两条路的快照结构统一，结果页和执行模块不需要区分来源。
 - **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，节点仍然可点击编辑；「Agent 排期」Tab 复用同一份快照，不再二次重算。
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
 - **执行门禁分两种模式**：模拟执行只检查任务与依赖结构（节点唯一、无环、结构校验未失败），conditional 计划也可以演示推进；真实 HTTP 执行必须 `validation_result.execution_ready=true`（零验收、审计/发布 blocked 会被 409 拒绝），可先通过结果页或 `/api/plan/<id>/approval` 记录 reviewer/scope 人工放行。`passed=false` 的计划在两种模式下都不允许执行。
-- 相关代码：`engine/orchestrator_bridge.py`、`engine/agent_document.py`、`engine/execution_runtime.py`、`engine/pipeline.py`、`app.py`、`templates/result.html`、`static/js/result.js`。
+- 相关代码：`backend/shared/engine/orchestrator_bridge.py`、`backend/shared/engine/agent_document.py`、`backend/shared/engine/execution_runtime.py`、`backend/shared/engine/pipeline.py`、`backend/app/main.py`、`frontend/templates/app/result.html`、`frontend/static/js/app/result.js`。
 - API：`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
 
-![Agent 编排文档](docs/document.png)
+![Agent 编排文档](docs/images/document.png)
 
-![任务执行中的流程图](docs/execution.png)
+![任务执行中的流程图](docs/images/execution.png)
 
-![人工干预](docs/human-intervention.png)
+![人工干预](docs/images/human-intervention.png)
 
 ### 接真实 HTTP Agent 执行服务
 
@@ -202,7 +204,7 @@ EXECUTION_TIMEOUT=300
 - 执行服务超时/HTTP 错误 → 同样走自调整与人工干预；
 - `output`、`artifacts`、`checks` 会显示在节点详情和右侧执行卡片中。
 
-相关代码：[engine/task_executor.py](engine/task_executor.py)、[engine/execution_runtime.py](engine/execution_runtime.py)、[config/settings.py](config/settings.py)、[.env.example](.env.example)。
+相关代码：[backend/shared/engine/task_executor.py](backend/shared/engine/task_executor.py)、[backend/shared/engine/execution_runtime.py](backend/shared/engine/execution_runtime.py)、[backend/shared/config/settings.py](backend/shared/config/settings.py)、[.env.example](.env.example)。
 
 ### 内置代码 Agent 真实执行
 
@@ -230,7 +232,7 @@ AGENT_TOOL_PROTOCOL=auto
 - 执行页面通过后台线程实时更新任务状态、工具调用、命令输出、验收证据、文件列表与产物下载；不需要手动调用 `step`。
 - 仅操作工作区内的相对路径，拦截危险/联网安装命令，设置命令超时与输出截断，并在子进程环境中移除模型和执行相关的密钥。它**不是容器级安全沙箱**，不要用它执行不可信代码。
 - 工具调用优先使用 OpenAI 兼容的 native tool calling；模型不支持时自动切换 JSON 工具协议。
-- 相关代码：`engine/agent_execution.py`、`engine/coding_agent.py`、`engine/agent_workspace.py`、`engine/llm_client.py`。
+- 相关代码：`backend/shared/engine/agent_execution.py`、`backend/shared/engine/coding_agent.py`、`backend/shared/engine/agent_workspace.py`、`backend/shared/engine/llm_client.py`。
 - 产物接口：`GET /api/plan/<plan_id>/execution/workspace`、`GET /api/plan/<plan_id>/execution/file?path=...`、`GET /api/plan/<plan_id>/execution/workspace.zip`。
 
 > 当前 `/execution/step` 是同步调用：执行服务耗时会占用该次 HTTP 请求，已用 `EXECUTION_TIMEOUT` 限制。生产环境建议把执行服务放到独立 worker/队列，前端继续轮询状态；不要把执行 endpoint 直接暴露到公网，务必配置认证、超时、资源隔离和审计。
@@ -246,9 +248,9 @@ AGENT_TOOL_PROTOCOL=auto
 - **真实 LLM**：兼容 OpenAI / DeepSeek / 通义 / Moonshot 等 OpenAI 风格接口，Key 只放在 `.env`。
 - **无 Key 可演示**：Mock 模式复用项目自带的规则引擎，仍能生成一张有业务含义的流程图。
 
-![首页](docs/home.png)
+![首页](docs/images/home.png)
 
-![工作流程图](docs/result.png)
+![工作流程图](docs/images/result.png)
 
 > 截图为 Mock 演示模式；结果页会明确标注「Mock 规则模拟」，不会伪装成 LLM 结果。真实 LLM 模式下，方框、连线与分层规则完全一致。
 
@@ -337,7 +339,7 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 
 ## 配置 `.env`
 
-`config/settings.py` 通过 `python-dotenv` 读取项目根目录的 `.env`；如果没有安装 `python-dotenv`，会退化为内置的 `KEY=VALUE` 解析器，保证仍可启动。
+`backend/shared/config/settings.py` 通过 `python-dotenv` 读取项目根目录的 `.env`；如果没有安装 `python-dotenv`，会退化为内置的 `KEY=VALUE` 解析器，保证仍可启动。
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -392,7 +394,7 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 
 ## 工作原理：任务分解 + 外部 HEFT 编排
 
-> 结果页的任务分解来自已审批的规格：`approved spec → M5 规格编排 → TaskPlan → engine/taskplan_bridge.py → 统一 plan`。下图及本节描述 `/analyze` 和 `/api/analyze` 保留的 LLM 分解兼容流程，它仍使用 HEFT；M5 路径复用同一套节点、文档和执行能力。
+> 结果页的任务分解来自已审批的规格：`approved spec → M5 规格编排 → TaskPlan → backend/shared/engine/taskplan_bridge.py → 统一 plan`。下图及本节描述 `/analyze` 和 `/api/analyze` 保留的 LLM 分解兼容流程，它仍使用 HEFT；M5 路径复用同一套节点、文档和执行能力。
 
 ```mermaid
 flowchart LR
@@ -410,7 +412,7 @@ flowchart LR
 
 ### 阶段一：任务分解
 
-Prompt 位于 `config/prompts.py`，要求模型只输出 JSON：
+Prompt 位于 `backend/shared/config/prompts.py`，要求模型只输出 JSON：
 
 ```json
 {
@@ -433,11 +435,11 @@ Prompt 位于 `config/prompts.py`，要求模型只输出 JSON：
 }
 ```
 
-约束：任务数量 8–24 个；`id` 从 `T01` 连续编号；`priority` 只能是 `P0/P1/P2`；`effort` 为 0.5–10 人天；`agent` 必须来自 `config/agents.py` 的 Agent 清单。
+约束：任务数量 8–24 个；`id` 从 `T01` 连续编号；`priority` 只能是 `P0/P1/P2`；`effort` 为 0.5–10 人天；`agent` 必须来自 `backend/shared/config/agents.py` 的 Agent 清单。
 
 ### 阶段二：外部 Agent 编排（HEFT）
 
-阶段二默认由 `agent_orchestrator/`（外部包 v1.2.0）接管，接口在 `engine/orchestrator_bridge.py`：
+阶段二默认由 `vendor/agent_orchestrator/`（外部包 v1.2.0）接管，接口在 `backend/shared/engine/orchestrator_bridge.py`：
 
 1. 当前任务清单 → `TaskSpec`；
 2. 若启用 LLM，`LLMClientAdapter` 把当前 `.env` 模型接入外部 `LLMOrchestrator`，只生成**依赖/Agent/并行组/风险提示**；
@@ -449,7 +451,7 @@ Prompt 位于 `config/prompts.py`，要求模型只输出 JSON：
 
 外部引擎失败时：
 
-- 先回退原 `engine/orchestrate.py` 的 LLM 编排；
+- 先回退原 `backend/shared/engine/orchestrate.py` 的 LLM 编排；
 - 仍失败则回退规则串行依赖；
 - 阶段一失败则按既有策略回退 Mock。
 
@@ -457,9 +459,9 @@ Prompt 位于 `config/prompts.py`，要求模型只输出 JSON：
 
 ### JSON 校验、纠错与降级
 
-1. `engine/json_utils.py` 从模型输出中提取 JSON，兼容代码围栏、前后解释文字、中文引号、尾逗号；
-2. `engine/schema.py` 做字段归一化：别名映射、类型收敛、ID 去重、边端点对齐、环检测、Agent 名称归一化；
-3. 解析或校验失败时，`engine/llm_json.py` 会把**错误信息 + 上一次输出**回传给模型，要求只修复 JSON，最多重试 `LLM_MAX_RETRIES` 次；外部 `agent_orchestrator.llm` 也会对编排提示做最多 3 次 JSON 纠错；
+1. `backend/shared/engine/json_utils.py` 从模型输出中提取 JSON，兼容代码围栏、前后解释文字、中文引号、尾逗号；
+2. `backend/shared/engine/schema.py` 做字段归一化：别名映射、类型收敛、ID 去重、边端点对齐、环检测、Agent 名称归一化；
+3. 解析或校验失败时，`backend/shared/engine/llm_json.py` 会把**错误信息 + 上一次输出**回传给模型，要求只修复 JSON，最多重试 `LLM_MAX_RETRIES` 次；外部 `agent_orchestrator.llm` 也会对编排提示做最多 3 次 JSON 纠错；
 4. 仍失败时：
    - 阶段一失败 → 整个方案回退 Mock（`LLM_ALLOW_MOCK=true` 时），结果页显示降级原因；
    - 阶段二外部编排失败 → 先回退原 LLM 编排，再失败回退规则串行依赖；
@@ -544,7 +546,7 @@ Prompt 位于 `config/prompts.py`，要求模型只输出 JSON：
 - 兼容接口显式请求 Mock，如 `POST /api/analyze` 传入 `mock: true`；
 - 真实调用失败且 `LLM_ALLOW_MOCK=true`（结果页会显示降级原因）。
 
-Mock 的数据来自 `engine/legacy/` 中保留的规则引擎：它读取 `config/modules.py` 的领域模块模板，将模块展开为任务、依赖、优先级与工作量；随后同样交给外部 HEFT 引擎计算 Agent 指派、阶段、时间线与报告，因此 Mock 和真实模式共用同一套编排算法与看板。
+Mock 的数据来自 `backend/shared/engine/legacy/` 中保留的规则引擎：它读取 `backend/shared/config/modules.py` 的领域模块模板，将模块展开为任务、依赖、优先级与工作量；随后同样交给外部 HEFT 引擎计算 Agent 指派、阶段、时间线与报告，因此 Mock 和真实模式共用同一套编排算法与看板。
 
 特点：
 
@@ -557,88 +559,59 @@ Mock 的数据来自 `engine/legacy/` 中保留的规则引擎：它读取 `conf
 ## 目录结构
 
 ```text
-se-workflow/
-├── app.py                     # Flask 入口：页面 + JSON API + 方案存储
-├── api_gateway.py             # /api/v1 统一入口 / X-API-Key / OpenAPI
-├── requirements.txt           # Flask 等运行时依赖（任务分解不再需要 FastAPI）
-├── .env.example               # 配置模板（复制为 .env）
-├── .gitignore                 # 忽略 .env、data/ 等
-├── start_windows.bat          # Windows 一键启动
-├── run_tests.bat              # Windows 一键运行全部测试
-├── 操作流程.md                # 极简使用说明
+SE-Workflow/
+├─ README.md
+├─ AGENTS.md
+├─ CONTRIBUTING.md
+├─ requirements.txt / requirements.lock
+├─ .env.example
+├─ .gitignore
+├─ app.py                         # 根启动入口，转调 backend/app/main.py
+├─ start_windows.bat
+├─ run_tests.bat
+├─ .github/workflows/ci.yml
 │
-├── config/                    # ★ 配置层（改这里即可调优，不用动引擎）
-│   ├── settings.py            #   .env → Settings；API Key 掩码
-│   ├── prompts.py             #   任务分解 Prompt + 编排兜底 Prompt
-│   ├── agents.py              #   Agent 类型 / 职责 / 颜色 / 别名归一化
-│   ├── rules.py               #   任务数量、工作量、阶段名、示例需求
-│   ├── domains.py             #   规则引擎（Mock）使用的领域关键词
-│   └── modules.py             #   规则引擎（Mock）使用的任务模块模板
+├─ frontend/
+│  ├─ README.md
+│  ├─ templates/
+│  │  ├─ app/                     # 全局页面壳、首页、设置、工作台、result
+│  │  └─ features/                # design_spec / task_planning / quality
+│  └─ static/
+│     ├─ css/
+│     ├─ js/app/                  # 全局交互与跨功能 result.js
+│     ├─ js/features/             # design_spec / task_planning
+│     └─ vendor/
 │
-├── engine/
-│   ├── pipeline.py            #   任务分解 → 外部 HEFT 编排 → 统一 plan
-│   ├── llm_client.py          #   OpenAI 兼容客户端（超时 / 重试 / 错误映射）
-│   ├── llm_json.py            #   JSON 解析 + 纠错重试
-│   ├── json_utils.py          #   从脏输出中提取 JSON
-│   ├── decompose.py           #   阶段一：任务分解
-│   ├── orchestrate.py         #   原 LLM 编排（外部引擎失败时的兜底）
-│   ├── orchestrator_bridge.py #   当前 plan ↔ 外部 agent-orchestrator 桥接
-│   ├── taskplan_bridge.py     #   TaskPlan → 当前 plan（M5 排期优先，HEFT 仅兼容旧数据）
-│   ├── spec2plan_runtime.py   #   M5 快照回填 / 编辑后重排 / 文档重建
-│   ├── agent_document.py      #   按子 Agent 生成可编辑的编排任务文档
-│   ├── execution_runtime.py   #   可视化执行、冲突自调整、人工干预状态机
-│   ├── task_executor.py       #   模拟 / HTTP Agent 执行器适配
-│   ├── schema.py              #   归一化 / 校验 / 计划组装 / 编辑回写
-│   ├── graph.py               #   DAG 校验、分层、CPM 关键路径、并行分组
-│   ├── render.py              #   页面统计 / 图例 / 阶段视图模型
-│   ├── mock.py                #   规则引擎 → V5 流程图
-│   ├── store.py               #   内存 LRU + data/plans/*.json 持久化
-│   └── legacy/                #   Mock 使用的早期规则引擎
+├─ backend/
+│  ├─ README.md
+│  ├─ app/                        # Flask 平台壳、API 网关、演示案例注册
+│  ├─ shared/
+│  │  ├─ config/                  # .env、配置、Prompt、Agent/规则数据
+│  │  └─ engine/                  # 当前平台共享引擎（稳妥方案，暂不拆）
+│  ├─ integrations/               # Studio 面板接入
+│  └─ features/
+│     ├─ design_spec/             # M1：api.py + engine/ + README
+│     ├─ task_planning/           # M5：adapter.py + engine/ + README
+│     ├─ task_execution/          # 任务执行功能入口
+│     └─ quality/                 # 测试与质量功能入口
 │
-├── agent_orchestrator/        # ★ 外部 Agent 编排引擎 v1.2.0（MIT，见 UPSTREAM.md）
-│   ├── service.py             #   OrchestrationService（HEFT 门面）
-│   ├── scheduler.py           #   HEFT 调度
-│   ├── ranks.py               #   CPM / 关键路径 / 浮动分析
-│   ├── visualization.py       #   后端调试用自包含 HTML 编排报告
-│   └── ...                    #   模型、DAG、指标、执行模拟、上游 TaskPlan 对接
-│
-├── 05taskplan_project/        # ★ M5 任务分解与编排（Spec2Plan）
-│   ├── spec2plan/             #   通用解析 / 分解 / 资源受限编排 / 文档渲染
-│   ├── taskplan_service/      #   交接适配、TaskPlan 组装、覆盖校验
-│   ├── schemas/               #   TaskPlan JSON Schema
-│   └── tests/                 #   服务层回归
-│
-├── integrations/
-│   └── se_workflow_studio/    # Studio 接入：面板 / WBS / 文档 / 演示数据
-│       ├── templates/         #   task_decomposition_panel.html / 文档
-│       ├── static/            #   decomposition.css / .js
-│       └── fixtures/          #   course-demo TaskPlan
-│
-├── 02taskdoc_project/         # M2 任务文档参考实现
-├── 03assignment_project/      # M3 分配算法参考实现
-├── 04execution_project/       # M4 执行与时间线参考实现
-├── 06testing_project/         # M6 质量门禁（637 个 pytest 用例，4 个可选跳过）
-│
-├── templates/
-│   ├── base.html              #   全局头部 / 导航 / 模式徽标
-│   ├── workspace.html         #   工作台与需求记录
-│   ├── task_generation.html   #   从已审批规格生成任务计划
-│   ├── tasks_empty.html       #   尚无任务计划时的入口
-│   ├── result.html            #   任务、流程图、文档、排期与执行
-│   ├── settings.html          #   LLM 配置 / 测试连接 / Prompt 预览
-│   └── message.html           #   提示页
-│
-├── static/
-│   ├── css/style.css
-│   ├── js/workspace.js        #   工作台与需求记录
-│   ├── js/task_generation.js  #   生成任务计划与重试提示
-│   ├── js/result.js           #   vis-network 图、编辑、保存、文档、任务执行
-│   ├── js/settings.js         #   测试连接
-│   └── vendor/vis-network.min.js
-│
-├── tests/                     # 项目测试 + tests/orchestrator_suite/（外部 196 个测试）
-└── data/                      # 运行数据（git 忽略）
-    └── plans/<plan_id>.json   # 生成 / 保存的方案
+├─ vendor/agent_orchestrator/     # 第三方 HEFT 引擎
+├─ reference/m2_m4/               # M2/M3/M4 参考实现
+├─ tests/
+│  ├─ platform/                   # 平台测试
+│  ├─ vendor/                     # 第三方引擎测试
+│  ├─ frontend/                   # 浏览器 JS 测试
+│  └─ quality_gate/               # 质量门禁与 run_all.py
+├─ docs/
+│  ├─ guides/                     # 操作流程、任务执行流程说明
+│  ├─ architecture/               # 结构总览与迁移记录
+│  └─ images/                     # 页面截图
+├─ scripts/
+├─ examples/                      # 演示案例
+├─ demo_cases/                    # 案例回放数据
+├─ deliverables/                  # 正常任务生成的交付物
+├─ data/                          # 运行时数据（git 忽略）
+└─ workspaces/                    # 运行时工作区（git 忽略）
 ```
 
 ---
@@ -647,23 +620,24 @@ se-workflow/
 
 | 层 | 文件 | 职责 |
 | --- | --- | --- |
-| 配置层 | `config/settings.py` | 读取 `.env`、类型收敛、掩码 Key、运行模式 |
-| 配置层 | `config/prompts.py` | 任务分解 Prompt 与编排兜底 Prompt（集中管理） |
-| LLM 客户端 | `engine/llm_client.py` | `/chat/completions` 调用、超时、HTTP 错误翻译 |
-| 任务分解与编排（M5） | `05taskplan_project/` | 设计规格 / 设计交接 → WBS / 依赖 / 追溯 / 资源受限排期 / 两份文档 |
-| TaskPlan 桥接 | `engine/taskplan_bridge.py` + `engine/spec2plan_runtime.py` | TaskPlan → Studio plan；M5 排期回填、编辑后重排 |
-| 旧 LLM 分解（兼容） | `engine/decompose.py` + `schema.normalize_decomposition` | 原输入页的 LLM 阶段一，保留兼容 |
-| Agent 编排 | `agent_orchestrator/` + `engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
-| 编排文档 | `engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
-| 任务执行 | `engine/execution_runtime.py` + `engine/task_executor.py` + `engine/agent_execution.py` | DAG 顺序执行、节点状态、simulated/http 执行器；内置代码 Agent 的真实工作区、验收、返工与交付 |
-| 测试与质量 | `06testing_project/` + `run_tests.bat` | 平台、M1、M5 和 M6 质量门禁 |
-| 兼容兜底 | `engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
-| 图计算 | `engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
-| 计划组装 | `engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
-| 渲染视图 | `engine/render.py` + `static/js/result.js` | 服务端视图模型 + vis-network 交互图 + 文档/执行 UI |
-| 持久化 | `engine/store.py` | `data/plans/*.json` + 内存 LRU |
-| Web | `app.py` | 页面路由、API、TaskPlan 导入、文档与执行接口 |
-| 统一 API | `api_gateway.py` | `/api/v1` 别名、X-API-Key、统一响应、OpenAPI、M5 进程内接口 |
+| 配置层 | `backend/shared/config/settings.py` | 读取 `.env`、类型收敛、掩码 Key、运行模式 |
+| 配置层 | `backend/shared/config/prompts.py` | 任务分解 Prompt 与编排兜底 Prompt |
+| LLM 客户端 | `backend/shared/engine/llm_client.py` | `/chat/completions` 调用、超时、HTTP 错误翻译 |
+| 需求与设计（M1） | `backend/features/design_spec/` | 需求讨论、需求规格、设计规格流程 |
+| 任务分解与编排（M5） | `backend/features/task_planning/engine/` | 设计规格 / 交接 → WBS / 依赖 / 追溯 / 资源受限排期 / 两份文档 |
+| TaskPlan 桥接 | `backend/shared/engine/taskplan_bridge.py` + `backend/shared/engine/spec2plan_runtime.py` | TaskPlan → Studio plan；M5 排期回填、编辑后重排 |
+| 旧 LLM 分解（兼容） | `backend/shared/engine/decompose.py` + `schema.normalize_decomposition` | 原输入页的 LLM 阶段一，保留兼容 |
+| Agent 编排 | `vendor/agent_orchestrator/` + `backend/shared/engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
+| 编排文档 | `backend/shared/engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
+| 任务执行 | `backend/shared/engine/execution_runtime.py` + `task_executor.py` + `agent_execution.py` | DAG 顺序执行、节点状态、simulated/http 执行器；内置代码 Agent 的真实工作区、验收、返工与交付 |
+| 测试与质量 | `tests/quality_gate/` + `run_tests.bat` | 平台、M1、M5 和 M6 质量门禁 |
+| 兼容兜底 | `backend/shared/engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
+| 图计算 | `backend/shared/engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
+| 计划组装 | `backend/shared/engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
+| 渲染视图 | `backend/shared/engine/render.py` + `frontend/static/js/app/result.js` | 服务端视图模型 + vis-network 交互图 + 文档/执行 UI |
+| 持久化 | `backend/shared/engine/store.py` | `data/plans/*.json` + 内存 LRU |
+| Web | `backend/app/main.py` | 页面路由、API、TaskPlan 导入、文档与执行接口 |
+| 统一 API | `backend/app/api_gateway.py` | `/api/v1` 别名、X-API-Key、统一响应、OpenAPI、M5 进程内接口 |
 
 ---
 
@@ -732,7 +706,7 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 
 ## 数据结构
 
-完整方案由 `engine/schema.finalize_plan()` 产出，前端与导出 JSON 使用同一结构：
+完整方案由 `backend/shared/engine/schema.finalize_plan()` 产出，前端与导出 JSON 使用同一结构：
 
 ```json
 {
@@ -845,17 +819,19 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 }
 ```
 
-编辑保存时，服务端通过 `engine/schema.rebuild_plan()` 重新计算层级、关键路径、Agent 聚合与统计，避免前端与后端数据不一致。`agent_document` 随方案持久化；任务执行状态保存在服务进程内，不写入方案 JSON。
+编辑保存时，服务端通过 `backend/shared/engine/schema.rebuild_plan()` 重新计算层级、关键路径、Agent 聚合与统计，避免前端与后端数据不一致。`agent_document` 随方案持久化；任务执行状态保存在服务进程内，不写入方案 JSON。
 
 ---
 
 ## 测试
 
 ```bash
-python -m unittest discover -s tests -v
+python tests/quality_gate/run_all.py
+# 或分项运行
+python -m pytest tests/platform tests/vendor -q
 ```
 
-测试覆盖：平台与契约用例、M5 任务分解与编排、M6 质量门禁 637 项（其中 4 项为可选外部依赖跳过）。最近一次完整回归：平台 + M5 365 项通过，M6 633 项通过、4 项跳过。
+最近一次完整本地门禁（2026-12-17）：平台与第三方 328 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。页面自检仍会报告既有的展示数字偏差：平台 318/328、M6 725/726、合计 1239/1250。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
@@ -889,19 +865,19 @@ python -m unittest discover -s tests -v
 | 想改什么 | 改哪里 |
 | --- | --- |
 | 换模型 / 换服务商 | `.env` 的 `LLM_BASE_URL`、`LLM_MODEL` |
-| 调整任务数量、工作量边界 | `config/rules.py` 的 `MIN_TASKS` / `MAX_TASKS` / `MIN_EFFORT` / `MAX_EFFORT` |
-| 改 Prompt 口径 | `config/prompts.py` |
-| 增加 Agent 类型 | `config/agents.py` 的 `AGENTS`；Prompt 与前端下拉框自动读取 |
-| 改阶段默认名称 | `config/rules.py` 的 `PHASE_LABELS`；前端 `static/js/result.js` 中有同名的兜底常量 |
-| 改图样式 / 交互 | `static/js/result.js` 的 `networkOptions()` / `nodeView()` / `edgeView()` |
-| 改页面样式 | `static/css/style.css` |
-| 改 Mock 的任务模板 | `config/modules.py`、`config/domains.py`（规则引擎） |
-| 调 HEFT 权重 / 通信成本 / 阶段命名 | `agent_orchestrator/ports.py` 的 `OrchestrationConfig`、`WeightProfile` |
-| 改编排文档模板 | `engine/agent_document.py` 的 `generate_agent_document()` |
-| 改执行规则 / 冲突判定 / 自调整上限 | `engine/execution_runtime.py` 的 `MAX_ADJUSTMENTS`、`_detect_issue()` |
-| 改编排报告样式（后端调试） | `agent_orchestrator/visualization.py` |
-| 升级外部编排包 | 替换 `agent_orchestrator/`，检查 `engine/orchestrator_bridge.py` 的 API 兼容性 |
-| 换持久化 | `engine/store.py`（当前为本地 JSON 文件 + 内存 LRU） |
+| 调整任务数量、工作量边界 | `backend/shared/config/rules.py` 的 `MIN_TASKS` / `MAX_TASKS` / `MIN_EFFORT` / `MAX_EFFORT` |
+| 改 Prompt 口径 | `backend/shared/config/prompts.py` |
+| 增加 Agent 类型 | `backend/shared/config/agents.py` 的 `AGENTS`；Prompt 与前端下拉框自动读取 |
+| 改阶段默认名称 | `backend/shared/config/rules.py` 的 `PHASE_LABELS`；前端 `frontend/static/js/app/result.js` 中有同名的兜底常量 |
+| 改图样式 / 交互 | `frontend/static/js/app/result.js` 的 `networkOptions()` / `nodeView()` / `edgeView()` |
+| 改页面样式 | `frontend/static/css/style.css` |
+| 改 Mock 的任务模板 | `backend/shared/config/modules.py`、`backend/shared/config/domains.py`（规则引擎） |
+| 调 HEFT 权重 / 通信成本 / 阶段命名 | `vendor/agent_orchestrator/ports.py` 的 `OrchestrationConfig`、`WeightProfile` |
+| 改编排文档模板 | `backend/shared/engine/agent_document.py` 的 `generate_agent_document()` |
+| 改执行规则 / 冲突判定 / 自调整上限 | `backend/shared/engine/execution_runtime.py` 的 `MAX_ADJUSTMENTS`、`_detect_issue()` |
+| 改编排报告样式（后端调试） | `vendor/agent_orchestrator/visualization.py` |
+| 升级外部编排包 | 替换 `vendor/agent_orchestrator/`，检查 `backend/shared/engine/orchestrator_bridge.py` 的 API 兼容性 |
+| 换持久化 | `backend/shared/engine/store.py`（当前为本地 JSON 文件 + 内存 LRU） |
 
 ---
 
@@ -953,7 +929,7 @@ python -m unittest discover -s tests -v
 - **同步两阶段调用**：阶段一 LLM + 阶段二外部 HEFT，没有做流式输出与后台任务队列，生成期间页面显示阶段提示；对普通需求（8–24 个任务）足够。
 - **外部编排的边界**：LLM 只给依赖/Agent 提示，最终方案由 HEFT 决定；报告与节点排期使用同一份 HEFT 快照，CPM 仅作为无资源估算单独标注，不能混读成实际排期。
 - **任务执行默认是模拟器**：默认用于验证可视化联动、结果折叠、3 次自调整与人工干预流程；配置 `EXECUTION_BACKEND=http` 后才会调用真实 Agent 执行服务，真实执行能力取决于该服务。
-- **TaskPlan 与 Studio plan 的映射**：TaskPlan 人时按 8 小时/人天换算；原始快照保存在 `plan.task_decomposition`，网页编辑后由 `engine/spec2plan_runtime.py` 送回 M5 重排并重建文档，需求号、验收号、设计模块和来源引用原样往返。
+- **TaskPlan 与 Studio plan 的映射**：TaskPlan 人时按 8 小时/人天换算；原始快照保存在 `plan.task_decomposition`，网页编辑后由 `backend/shared/engine/spec2plan_runtime.py` 送回 M5 重排并重建文档，需求号、验收号、设计模块和来源引用原样往返。
 - **任务分解无独立服务**：M5 在 Flask 进程内运行，数据随 `data/plans/*.json` 保存；部署时只需保证模块 1 的 `data/idea2req_platform/` 可读。
 - **单用户本地应用**：没有登录、权限与多用户并发冲突处理；请勿直接部署到公网。若要多人使用，需要增加认证、按用户隔离方案存储、CSRF 防护等。
 - **编辑以客户端为主**：前端实时重算并同步 JSON，保存时服务端再校验一次；多人同时编辑同一方案时以最后一次保存为准。
@@ -966,4 +942,4 @@ python -m unittest discover -s tests -v
 
 ## License / 说明
 
-本项目为演示与工程实践用途；vis-network 使用 MIT 许可证（已本地化到 `static/vendor/`）；外部 Agent 编排引擎 `agent_orchestrator/` 来自 agent-orchestrator v1.2.0，MIT 许可，来源见 `agent_orchestrator/UPSTREAM.md`。
+本项目为演示与工程实践用途；vis-network 使用 MIT 许可证（已本地化到 `frontend/static/vendor/`）；外部 Agent 编排引擎 `vendor/agent_orchestrator/` 来自 agent-orchestrator v1.2.0，MIT 许可，来源见 `vendor/agent_orchestrator/UPSTREAM.md`。
