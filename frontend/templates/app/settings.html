@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "app/base.html" %}
 
 {% block title %}设置 · LLM 配置 · SE Workflow Studio{% endblock %}
 {% block body_class %}page-settings{% endblock %}
@@ -120,5 +120,5 @@ LLM_MODEL=deepseek-chat</pre>
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/app/settings.js') }}" defer></script>
 {% endblock %}

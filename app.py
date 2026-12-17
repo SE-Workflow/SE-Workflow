@@ -95,7 +95,12 @@ logging.basicConfig(
 )
 LOGGER = logging.getLogger(__name__)
 
-app = Flask(__name__)
+app = Flask(
+    __name__,
+    template_folder=str(ROOT / "frontend" / "templates"),
+    static_folder=str(ROOT / "frontend" / "static"),
+    static_url_path="/static",
+)
 app.json.ensure_ascii = False
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 app.config["JSON_SORT_KEYS"] = False
@@ -195,7 +200,7 @@ def _base_context(**extra) -> dict:
 def _index_page(*, error: str = "", requirement: str = "", status: int = 200):
     return (
         render_template(
-            "message.html",
+            "app/message.html",
             **_base_context(title="请从需求规格继续", message=error or "请先完成需求规格，再继续任务分解。"),
         ),
         status,
@@ -221,7 +226,7 @@ def taskplan_import(task_plan_id: str):
     if not is_demo:
         return (
             render_template(
-                "message.html",
+                "app/message.html",
                 title="没有找到任务计划",
                 message="请回到任务分解板块重新生成。",
                 settings=load_settings().public(),
@@ -233,7 +238,7 @@ def taskplan_import(task_plan_id: str):
     except TaskServiceError as exc:
         return (
             render_template(
-                "message.html",
+                "app/message.html",
                 title="无法读取任务计划",
                 message=str(exc),
                 settings=load_settings().public(),
@@ -249,7 +254,7 @@ def taskplan_import(task_plan_id: str):
         LOGGER.exception("TaskPlan 转 Studio plan 失败")
         return (
             render_template(
-                "message.html",
+                "app/message.html",
                 title="任务计划无法导入",
                 message=f"任务计划数据不完整：{exc}",
                 settings=load_settings().public(),
@@ -291,7 +296,7 @@ def _is_api() -> bool:
 # ----------------------------------------------------------------------
 @app.get("/")
 def index():
-    return render_template("workspace.html", demo_cases=list_demo_cases())
+    return render_template("app/workspace.html", demo_cases=list_demo_cases())
 
 
 @app.get("/demo/<case_id>")
@@ -301,7 +306,7 @@ def demo_case_entry(case_id: str):
     except ValueError:
         return (
             render_template(
-                "message.html",
+                "app/message.html",
                 title="演示案例不存在",
                 message="请回到首页选择可用的演示案例。",
                 settings=load_settings().public(),
@@ -312,7 +317,7 @@ def demo_case_entry(case_id: str):
         LOGGER.exception("装入演示案例失败：%s", case_id)
         return (
             render_template(
-                "message.html",
+                "app/message.html",
                 title="演示案例暂时无法打开",
                 message=f"案例数据装入失败：{str(exc)[:300]}",
                 settings=load_settings().public(),
@@ -333,7 +338,7 @@ def _planner_home(*, form: dict | None = None, error: str = ""):
     from integrations.se_workflow_studio import taskplan_console as console
 
     return render_template(
-        "planner_home.html",
+        "app/planner_home.html",
         settings=load_settings().public(),
         form=form or console.default_form(),
         plans=store.recent()[:12],
@@ -402,7 +407,7 @@ def planner_from_spec():
     if not spec_text:
         return (
             render_template(
-                "tasks_empty.html",
+                "features/task_planning/tasks_empty.html",
                 settings=load_settings().public(),
                 manual=True,
                 error="请粘贴设计规格正文。",
@@ -412,7 +417,7 @@ def planner_from_spec():
     if len(spec_text) > 2_000_000:
         return (
             render_template(
-                "tasks_empty.html",
+                "features/task_planning/tasks_empty.html",
                 settings=load_settings().public(),
                 manual=True,
                 error="设计规格正文过长（上限 2000000 字符）。",
@@ -447,7 +452,7 @@ def planner_from_spec():
     except Exception as exc:  # noqa: BLE001 - 页面给出可诊断错误
         return (
             render_template(
-                "tasks_empty.html",
+                "features/task_planning/tasks_empty.html",
                 settings=load_settings().public(),
                 manual=True,
                 error=f"设计规格无法生成 TaskPlan：{str(exc)[:500]}",
@@ -459,7 +464,7 @@ def planner_from_spec():
 
 @app.get("/testing")
 def testing_page():
-    return render_template("testing.html", settings=load_settings().public())
+    return render_template("features/quality/testing.html", settings=load_settings().public())
 
 
 @app.post("/analyze")
@@ -483,7 +488,7 @@ def result(plan_id: str):
     if plan is None:
         return (
             render_template(
-                "message.html",
+                "app/message.html",
                 title="方案已过期",
                 message="该方案不存在或已被清理，请回到首页重新输入需求生成。",
                 settings=load_settings().public(),
@@ -507,7 +512,7 @@ def result(plan_id: str):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
     response = make_response(render_template(
-        "result.html",
+        "app/result.html",
         plan=plan,
         view=build_view(plan),
         plan_id=plan_id,
@@ -606,7 +611,7 @@ def settings_page():
         agent_catalog_text(),
     )
     return render_template(
-        "settings.html",
+        "app/settings.html",
         settings=settings.public(),
         decompose_system=decompose_messages[0]["content"],
         decompose_user=decompose_messages[1]["content"],
@@ -1181,7 +1186,7 @@ def not_found(_error):
         return jsonify({"error": "接口不存在"}), 404
     return (
         render_template(
-            "message.html",
+            "app/message.html",
             title="页面不存在",
             message="请回到首页重新开始。",
             settings=load_settings().public(),
@@ -1195,7 +1200,7 @@ def too_large(_error):
     if _is_api():
         return jsonify({"error": "请求体过大"}), 413
     return render_template(
-        "message.html",
+        "app/message.html",
         title="内容过大",
         message="需求或方案数据超过 4MB，请精简后重试。",
         settings=load_settings().public(),
@@ -1208,7 +1213,7 @@ def server_error(_error):
         return jsonify({"error": "服务器内部错误"}), 500
     return (
         render_template(
-            "message.html",
+            "app/message.html",
             title="服务器开小差了",
             message="请稍后重试；如果问题持续存在，请查看启动终端里的日志。",
             settings=load_settings().public(),

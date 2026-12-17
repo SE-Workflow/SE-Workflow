@@ -266,7 +266,7 @@ def page():
         except Exception:  # noqa: BLE001 - 页面仍可打开已保存的其他流程
             logging.getLogger(__name__).exception("装入需求演示案例失败：%s", demo_id)
     example = (MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
-    return render_template("requirements.html", mock_example=example)
+    return render_template("features/design_spec/requirements.html", mock_example=example)
 
 
 @bp.get("/api/requirements/runs")

@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-require('../static/js/requirement_decision.js');
+require('../frontend/static/js/features/design_spec/requirement_decision.js');
 const render = globalThis.RequirementDecisionPanel.render;
 function state(turns = []) {
   return {stage:'HUMAN_ESCALATION',escalation:'discussion',agenda_index:0,

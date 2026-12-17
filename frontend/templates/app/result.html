@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "app/base.html" %}
 
 {% block title %}工作流程图 · {{ plan.requirement.raw[:32] }}{% endblock %}
 {% block body_class %}page-result{% endblock %}
@@ -342,5 +342,5 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='vendor/vis-network.min.js') }}"></script>
-<script src="{{ url_for('static', filename='js/result.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/app/result.js') }}" defer></script>
 {% endblock %}

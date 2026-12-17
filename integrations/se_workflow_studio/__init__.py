@@ -156,7 +156,7 @@ def page():
     except (LookupError, ValueError) as exc:
         return (
             render_template(
-                "message.html",
+                "app/message.html",
                 title="暂时不能继续任务分解",
                 message=str(exc),
                 settings=load_settings().public(),
@@ -164,7 +164,7 @@ def page():
             409,
         )
     return render_template(
-        "task_generation.html",
+        "features/task_planning/task_generation.html",
         spec=spec,
         run_id=run_id,
         handoff=handoff,
@@ -183,7 +183,7 @@ def generate():
     def render_error(message, status):
         return (
             render_template(
-                "message.html",
+                "app/message.html",
                 settings=load_settings().public(),
                 title="任务分解尚未完成",
                 message=message,
@@ -250,12 +250,12 @@ def previous_result(plan_id):
 @bp.get("/tools/planner/decomposition/<plan_id>/download/<fmt>")
 def download(plan_id, fmt):
     if fmt not in {"json", "md"}:
-        return render_template("message.html", title="没有找到任务计划", message="请检查计划链接。"), 404
+        return render_template("app/message.html", title="没有找到任务计划", message="请检查计划链接。"), 404
     if plan_id == DEMO_ID:
         try:
             data = (DEMO_DIR / f"TaskPlan.{fmt}").read_bytes()
         except OSError:
-            return render_template("message.html", title="没有找到演示文档", message="请检查计划文件。"), 404
+            return render_template("app/message.html", title="没有找到演示文档", message="请检查计划文件。"), 404
         return Response(
             data,
             mimetype="text/markdown" if fmt == "md" else "application/json",
@@ -265,7 +265,7 @@ def download(plan_id, fmt):
     cached = load(plan_id)
     task_plan = (cached or {}).get("task_decomposition")
     if not isinstance(task_plan, dict):
-        return render_template("message.html", title="没有找到任务计划", message="请检查计划链接。"), 404
+        return render_template("app/message.html", title="没有找到任务计划", message="请检查计划链接。"), 404
     if fmt == "json":
         data = json.dumps(task_plan, ensure_ascii=False, indent=2)
         filename = "TaskPlan.json"
@@ -277,7 +277,7 @@ def download(plan_id, fmt):
         if not data:
             return (
                 render_template(
-                    "message.html",
+                    "app/message.html",
                     title="没有任务文档",
                     message="该计划尚未生成对应文档。",
                 ),

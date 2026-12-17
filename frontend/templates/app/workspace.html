@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "app/base.html" %}
 {% block title %}工作台 · SE Workflow Studio{% endblock %}
 {% block content %}
 <main class="studio-workspace">
@@ -39,4 +39,4 @@
   <section><div class="section-title"><div><p class="eyebrow">CONTINUE YOUR WORK</p><h2>继续之前的需求流程</h2></div><button class="btn-ghost" id="refresh-runs">刷新记录</button></div><div class="studio-runs" id="recent-runs" aria-live="polite">正在读取服务端记录…</div></section>
 </main>
 {% endblock %}
-{% block scripts %}<script src="/static/js/workspace.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/js/app/workspace.js" defer></script>{% endblock %}

@@ -1,6 +1,6 @@
 """全仓质量门禁：依次运行平台引擎、M1 idea2req 与 M6 测试套件并汇总。
 
-附带页面自检：templates/testing.html 声称「用例数为当前收集值」，但数字是写死的。
+附带页面自检：frontend/templates/features/quality/testing.html 声称「用例数为当前收集值」，但数字是写死的。
 这里把实际通过数与页面数字逐一比对，不一致就明确报出，避免页面长期谎报实时状态。
 """
 import re
@@ -16,7 +16,7 @@ SUITES = [
     ("M5 任务分解与编排", ROOT / "05taskplan_project" / "tests", "M5 任务分解与编排"),
     ("M6 测试模块", ROOT / "06testing_project" / "tests", "M6 测试模块"),
 ]
-TEMPLATE = ROOT / "templates" / "testing.html"
+TEMPLATE = ROOT / "frontend" / "templates" / "features" / "quality" / "testing.html"
 CLAIM = "用例数为当前收集值"
 
 
@@ -63,7 +63,7 @@ def main() -> int:
             drift.append(("合计用例", declared["合计用例"], total))
         if drift:
             claims_live = CLAIM in TEMPLATE.read_text(encoding="utf-8")
-            print("\n页面自检：templates/testing.html 数字与实际不符"
+            print("\n页面自检：frontend/templates/features/quality/testing.html 数字与实际不符"
                   + ("（且页面标称「" + CLAIM + "」）" if claims_live else ""))
             for label, shown, real in drift:
                 print(f"  · {label}：页面 {shown}，实际 {real}")
