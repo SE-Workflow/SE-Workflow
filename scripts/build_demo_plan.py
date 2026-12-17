@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import app, store  # noqa: E402
-from engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
+from backend.app.main import app, store  # noqa: E402
+from backend.shared.engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
 import taskplan_m5  # noqa: E402, F401
 from spec2plan.pipeline import GenerationOptions  # noqa: E402
 from taskplan_service import service  # noqa: E402

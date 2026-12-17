@@ -19,7 +19,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from flask import Blueprint, jsonify, render_template, request, Response, url_for
 
-from demo_cases import case_for_requirement_run, is_demo_requirement_run
+from backend.app.demo_cases import case_for_requirement_run, is_demo_requirement_run
 
 ROOT = Path(__file__).resolve().parent
 MODULE_ROOT = ROOT / "01idea2req_project"
@@ -134,7 +134,7 @@ def snapshot(run_id):
                                      "url": url_for("planner_page", run=run_id, version=handoff.requirements_version,
                                                     design=handoff.design_version)}
         return result
-    from integrations.se_workflow_studio.source import is_approved_spec
+    from backend.integrations.se_workflow_studio.source import is_approved_spec
     approved = next((spec for spec in reversed(state.specs) if is_approved_spec(state, spec)), None)
     handoff = None if approved is None else {
         "kind": "model",
@@ -260,7 +260,7 @@ def page():
     demo_id = request.args.get("demo")
     if demo_id:
         try:
-            from app import install_demo_case
+            from backend.app.main import install_demo_case
 
             install_demo_case(demo_id)
         except Exception:  # noqa: BLE001 - 页面仍可打开已保存的其他流程

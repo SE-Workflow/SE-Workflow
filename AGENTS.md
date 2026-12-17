@@ -36,7 +36,7 @@ python -m pytest 06testing_project/tests -q
 
 - `frontend/`：当前正式前端的模板、JS、CSS；不是临时目录。
 - `backend/app/`：Flask 平台壳、路由注册、API 网关、首页/设置等。
-- `backend/shared/`：跨功能公共设施、配置、存储、LLM、图算法、契约与 schema。
+- `backend/shared/`：跨功能公共设施、配置、存储、LLM、图算法、契约与 schema；当前还包含暂未拆分的共享引擎 `engine/`。
 - `backend/features/`：业务功能，包括 `design_spec`、`task_planning`、`task_execution`、`quality`。
 - `backend/workflow/`：跨功能流水线。
 - `vendor/`：第三方代码；`reference/`：M2-M4 参考实现。

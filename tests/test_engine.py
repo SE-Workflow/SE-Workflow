@@ -25,21 +25,21 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import app as flask_app  # noqa: E402
-import app as app_module  # noqa: E402
-from config import Settings, mask_secret  # noqa: E402
-from engine import PipelineError, PlanStore, build_view, generate, validate_saved_plan  # noqa: E402
-from engine.json_utils import JSONParseError, extract_json  # noqa: E402
-from engine.agent_document import generate_agent_document  # noqa: E402
-from engine.execution_runtime import ExecutionManager  # noqa: E402
-from engine.orchestrator_bridge import (  # noqa: E402
+from backend.app.main import app as flask_app  # noqa: E402
+import backend.app.main as app_module  # noqa: E402
+from backend.shared.config import Settings, mask_secret  # noqa: E402
+from backend.shared.engine import PipelineError, PlanStore, build_view, generate, validate_saved_plan  # noqa: E402
+from backend.shared.engine.json_utils import JSONParseError, extract_json  # noqa: E402
+from backend.shared.engine.agent_document import generate_agent_document  # noqa: E402
+from backend.shared.engine.execution_runtime import ExecutionManager  # noqa: E402
+from backend.shared.engine.orchestrator_bridge import (  # noqa: E402
     agent_catalog,
     apply_schedule_to_plan,
     external_snapshot,
     orchestrate_from_plan,
     render_report,
 )
-from engine.schema import (  # noqa: E402
+from backend.shared.engine.schema import (  # noqa: E402
     ValidationError,
     build_plan,
     finalize_plan,
@@ -257,7 +257,7 @@ class SchemaTests(unittest.TestCase):
         plan["nodes"][0]["scheduled_start"] = 7.0
         external = orchestrate_from_plan(plan)
         before = json.dumps(plan, ensure_ascii=False, sort_keys=True)
-        with patch("engine.schema.finalize_plan", side_effect=RuntimeError("boom")):
+        with patch("backend.shared.engine.schema.finalize_plan", side_effect=RuntimeError("boom")):
             with self.assertRaises(RuntimeError):
                 apply_schedule_to_plan(plan, external)
         self.assertEqual(before, json.dumps(plan, ensure_ascii=False, sort_keys=True))

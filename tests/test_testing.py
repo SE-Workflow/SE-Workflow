@@ -15,7 +15,7 @@ for folder in ("02taskdoc_project", "03assignment_project", "04execution_project
 import assign  # noqa: E402
 import executor  # noqa: E402
 import taskdoc  # noqa: E402
-from app import app  # noqa: E402
+from backend.app.main import app  # noqa: E402
 
 
 class TestingPageTests(unittest.TestCase):
@@ -37,8 +37,8 @@ class TestingPageTests(unittest.TestCase):
 class ReferenceModulesSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        from engine import generate
-        from config import load_settings
+        from backend.shared.engine import generate
+        from backend.shared.config import load_settings
 
         cls.plan = generate("我要做一个小红书", settings=load_settings(), force_mock=True)
 

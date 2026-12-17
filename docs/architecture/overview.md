@@ -73,6 +73,7 @@ SE-Workflow/
 │  │  └─ demo_cases.py
 │  ├─ shared/
 │  │  ├─ config/
+│  │  ├─ engine/                 # 当前平台共享引擎
 │  │  ├─ llm/
 │  │  ├─ storage/
 │  │  ├─ graph/
@@ -97,7 +98,6 @@ SE-Workflow/
 │     ├─ task_execution/
 │     │  ├─ api.py
 │     │  ├─ service.py
-│     │  ├─ engine/
 │     │  ├─ tests/
 │     │  └─ README.md
 │     └─ quality/
@@ -143,11 +143,12 @@ SE-Workflow/
 
 - `backend/app/`：Flask 应用组装、路由注册、API 网关、首页/设置/健康检查等平台能力。
 - `backend/shared/`：跨功能复用的配置、LLM、存储、图算法、渲染、契约和 schema。
+- `backend/shared/engine/`：当前平台共享引擎。按稳妥方案整体保留，暂不把内部计划、编排、执行模块拆散；后续再评估拆分。
 - `backend/workflow/`：需要组合多个功能的流水线。
 - `backend/features/`：业务功能：
   - `design_spec`：M1 需求到设计规格的流程。
   - `task_planning`：M5 的任务分解与任务编排；两者暂时共用一个 M5 引擎。
-  - `task_execution`：simulated / http / 内置代码 Agent 的执行运行时和工作区。
+  - `task_execution`：simulated / http / 内置代码 Agent 的执行功能入口；当前执行引擎仍在 `backend/shared/engine/`。
   - `quality`：质量与测试页面对应的后端能力。
 - `backend/integrations/`：平台对外接入。
 
@@ -178,3 +179,4 @@ SE-Workflow/
 - 不拆微服务。
 - 不在目录迁移阶段重写业务逻辑、不重写页面交互。
 - 不强行拆分 M5 的分解和编排内部代码，不强行拆分跨功能的 `result.*` 页面。
+- 当前不拆分共享 `engine/` 的内部模块。

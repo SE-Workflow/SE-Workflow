@@ -27,11 +27,11 @@ MODULE_ROOT = Path(__file__).resolve().parents[1] / "05taskplan_project"
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
 
-import app as app_module
-from config import load_settings
-from engine.execution_runtime import ExecutionManager
-from engine.store import StoreConflictError
-from engine.taskplan_bridge import plan_from_taskplan
+import backend.app.main as app_module
+from backend.shared.config import load_settings
+from backend.shared.engine.execution_runtime import ExecutionManager
+from backend.shared.engine.store import StoreConflictError
+from backend.shared.engine.taskplan_bridge import plan_from_taskplan
 from taskplan_service import service
 
 SPEC_OK = "# 登录规格\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n"
@@ -50,6 +50,7 @@ ACCEPTANCE_CONTRACT = {
 }
 LEGACY_FIXTURE = (
     Path(__file__).resolve().parents[1]
+    / "backend"
     / "integrations"
     / "se_workflow_studio"
     / "fixtures"
@@ -327,7 +328,7 @@ class AuthProxyTests(unittest.TestCase):
 
     def test_trusted_proxy_uses_leftmost_client(self) -> None:
         settings = replace(load_settings(), trust_proxy=True)
-        with patch("api_gateway.load_settings", return_value=settings):
+        with patch("backend.app.api_gateway.load_settings", return_value=settings):
             local = self.client.get(
                 "/api/plan/auth-plan",
                 environ_base={"REMOTE_ADDR": "127.0.0.1"},
@@ -363,7 +364,7 @@ class SimulatedSemanticsTests(unittest.TestCase):
         bundle = _generate(SPEC_OK, "simulated")
         _save_plan("simulated-plan", bundle.task_plan)
         with patch(
-            "app.load_settings",
+            "backend.app.main.load_settings",
             return_value=replace(load_settings(), execution_backend="simulated"),
         ):
             started = self.client.post("/api/plan/simulated-plan/execution/start", json={})

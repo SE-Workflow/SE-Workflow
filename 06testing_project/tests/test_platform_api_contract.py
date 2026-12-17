@@ -20,7 +20,7 @@ from unittest.mock import patch
 import pytest
 
 import platform_a
-from app import app
+from backend.app.main import app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_IDEA = (platform_a.MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")

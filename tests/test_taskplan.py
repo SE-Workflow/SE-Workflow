@@ -12,13 +12,14 @@ MODULE_ROOT = Path(__file__).resolve().parents[1] / "05taskplan_project"
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
 
-import app as app_module
-from engine.taskplan_bridge import plan_from_taskplan
-from engine.orchestrator_bridge import ExternalOrchestrationError
+import backend.app.main as app_module
+from backend.shared.engine.taskplan_bridge import plan_from_taskplan
+from backend.shared.engine.orchestrator_bridge import ExternalOrchestrationError
 from taskplan_service import service
 
 FIXTURE = (
     Path(__file__).resolve().parent.parent
+    / "backend"
     / "integrations"
     / "se_workflow_studio"
     / "fixtures"
@@ -64,7 +65,7 @@ class TaskPlanBridgeTests(unittest.TestCase):
 
     def test_taskplan_heft_failure_leaves_no_mixed_schedule(self) -> None:
         with patch(
-            "engine.taskplan_bridge.orchestrate_from_plan",
+            "backend.shared.engine.taskplan_bridge.orchestrate_from_plan",
             side_effect=ExternalOrchestrationError("HEFT unavailable"),
         ):
             plan = plan_from_taskplan(self.task_plan)
@@ -128,8 +129,8 @@ class TaskDecompositionPanelTests(unittest.TestCase):
 
     def test_navigation_lists_projects_and_switches_in_result_page(self):
         import tempfile
-        from engine.store import PlanStore
-        with tempfile.TemporaryDirectory() as directory, patch('app.store',PlanStore(Path(directory))):
+        from backend.shared.engine.store import PlanStore
+        with tempfile.TemporaryDirectory() as directory, patch('backend.app.main.store',PlanStore(Path(directory))):
             client=app_module.app.test_client()
             empty=client.get('/tools/planner')
             self.assertEqual(empty.status_code,200)
@@ -172,8 +173,8 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertTrue(saved.get_json()['plan']['meta']['mock_demo'])
         self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
         from dataclasses import replace
-        from config import load_settings
-        with patch('app.load_settings',return_value=replace(load_settings(),execution_backend='simulated')):
+        from backend.shared.config import load_settings
+        with patch('backend.app.main.load_settings',return_value=replace(load_settings(),execution_backend='simulated')):
             started = self.client.post(f'/api/plan/{plan_id}/execution/start',json={})
             self.assertEqual(started.status_code,200)
             state = started.get_json()
@@ -187,7 +188,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
                 self.assertIs(task["result"]["verified"], False)
                 self.assertFalse(task["result"]["output"])
                 self.assertFalse(task["result"]["artifacts"])
-        with patch('app.load_settings',return_value=replace(load_settings(),execution_backend='http',execution_endpoint='http://unused.invalid')):
+        with patch('backend.app.main.load_settings',return_value=replace(load_settings(),execution_backend='http',execution_endpoint='http://unused.invalid')):
             self.assertEqual(self.client.post(f'/api/plan/{plan_id}/execution/start',json={}).status_code,400)
 
     def test_blocked_m5_plan_cannot_start_and_returns_409(self):
@@ -216,11 +217,11 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         plan_id = "blocked-m5-plan"
         app_module.store.save(plan_id, plan)
         from dataclasses import replace
-        from config import load_settings
+        from backend.shared.config import load_settings
 
         # 模拟执行只验证任务/依赖结构：conditional 计划可以直接演示。
         with patch(
-            'app.load_settings',
+            'backend.app.main.load_settings',
             return_value=replace(load_settings(), execution_backend='simulated'),
         ):
             simulated = self.client.post(
@@ -230,7 +231,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
 
         # 真实 HTTP 执行必须通过就绪门禁：未放行 409，人工放行后 200。
         with patch(
-            'app.load_settings',
+            'backend.app.main.load_settings',
             return_value=replace(
                 load_settings(),
                 execution_backend='http',
@@ -277,14 +278,14 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         plan_id = "structure-failed-plan"
         app_module.store.save(plan_id, plan)
         from dataclasses import replace
-        from config import load_settings
+        from backend.shared.config import load_settings
 
         for backend, endpoint in (
             ('simulated', ''),
             ('http', 'http://unused.invalid'),
         ):
             with patch(
-                'app.load_settings',
+                'backend.app.main.load_settings',
                 return_value=replace(
                     load_settings(),
                     execution_backend=backend,

@@ -7,10 +7,11 @@ import os
 import unittest
 from pathlib import Path
 
-from app import app
+from backend.app.main import app
 
 FIXTURE = (
     Path(__file__).resolve().parent.parent
+    / "backend"
     / "integrations"
     / "se_workflow_studio"
     / "fixtures"

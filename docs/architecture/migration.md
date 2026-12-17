@@ -22,7 +22,7 @@
 | --- | --- | --- | --- |
 | 1 | 添加目标结构文档和 Agent 指南 | 检查 diff、确认不触碰运行代码 | ✅ 已完成 |
 | 2 | 将当前前端迁到 `frontend/` 并更新模板/静态引用 | 平台测试 + 页面/资源检查 | ✅ 已完成 |
-| 3 | 将 Flask 平台壳与公共后端迁到 `backend/` | 平台测试 + 启动检查 | ☐ 待开始 |
+| 3 | 将 Flask 平台壳与公共后端迁到 `backend/` | 平台测试 + 启动检查 | ✅ 已完成 |
 | 4 | 将功能模块、第三方和参考实现归位 | 平台/M1/M5/M6 测试 | ☐ 待开始 |
 | 5 | 重组测试、质量门禁、脚本和 CI 路径 | 完整门禁 | ☐ 待开始 |
 | 6 | 更新项目文档、完成最终验证 | 完整门禁 + 页面冒烟 | ☐ 待开始 |
@@ -52,3 +52,13 @@
 - 前端 JS 测试：`node tests/test_requirement_decision.js`，10 passed。
 - 静态资源冒烟：CSS、页面 JS、vendor JS、需求页和任务计划页均返回 200。
 - 计划提交信息：`style(frontend) : 迁移前端模板与静态资源`。
+
+## 阶段 3 验证记录
+
+- 平台壳已迁到 `backend/app/`；公共配置和平台引擎按稳妥方案整体迁到 `backend/shared/config/`、`backend/shared/engine/`；Studio 接入迁到 `backend/integrations/`。
+- 根 `app.py` 保留为启动入口，实际应用在 `backend/app/main.py`。
+- 所有 Python import 已切换到 `backend.*` 包路径；M1、M5 仍是独立子项目。
+- 平台测试：328 passed。
+- 完整门禁：平台 328 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed）。
+- 根启动入口、首页、设置、测试页、任务计划页和前端静态资源均可正常访问。
+- 计划提交信息：`style(backend) : 迁移后端平台壳与共享模块`。

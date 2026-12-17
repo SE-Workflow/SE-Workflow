@@ -5,10 +5,10 @@
 """
 import pytest
 
-from app import app
-from engine import generate
-from engine.agent_document import generate_agent_document
-from engine.orchestrator_bridge import ensure_schedule_snapshot
+from backend.app.main import app
+from backend.shared.engine import generate
+from backend.shared.engine.agent_document import generate_agent_document
+from backend.shared.engine.orchestrator_bridge import ensure_schedule_snapshot
 
 REQUIREMENT = "校园二手交易平台：发布闲置、按校区搜索、站内私聊、线下自提"
 
@@ -47,7 +47,7 @@ class TestDocumentGeneration:
 
     def test_document_follows_task_graph_changes(self, plan):
         import copy
-        from engine import validate_saved_plan
+        from backend.shared.engine import validate_saved_plan
         before = generate_agent_document(plan)["markdown"]
         reduced = copy.deepcopy(plan)
         victim = reduced["nodes"][-1]["id"]

@@ -7,7 +7,7 @@ import json
 import re
 import unittest
 
-from app import app
+from backend.app.main import app
 
 MARKDOWN_SPEC = (
     "# 账号服务设计规格\n\n"

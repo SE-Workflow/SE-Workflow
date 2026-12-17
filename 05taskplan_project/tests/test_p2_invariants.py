@@ -14,9 +14,9 @@ for path in (ROOT, MODULE_ROOT):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from config.settings import Settings  # noqa: E402
-from engine.spec2plan_runtime import _ui_snapshot, resequence  # noqa: E402
-from engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
+from backend.shared.config.settings import Settings  # noqa: E402
+from backend.shared.engine.spec2plan_runtime import _ui_snapshot, resequence  # noqa: E402
+from backend.shared.engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
 from taskplan_service import service  # noqa: E402
 from taskplan_service.contracts import HandoffContext, RequirementFact  # noqa: E402
 from taskplan_service.taskplan import _bind_acceptance_ids, _source_ref_is_grounded  # noqa: E402

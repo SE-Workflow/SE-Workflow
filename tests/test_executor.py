@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from engine.execution_runtime import ExecutionManager
-from engine.task_executor import ExecutorError, HttpTaskExecutor, normalize_result
+from backend.shared.engine.execution_runtime import ExecutionManager
+from backend.shared.engine.task_executor import ExecutorError, HttpTaskExecutor, normalize_result
 
 
 class _FakeResponse:
@@ -86,7 +86,7 @@ class HttpExecutorTests(unittest.TestCase):
                 }
             )
 
-        with patch("engine.task_executor.requests.post", side_effect=fake_post):
+        with patch("backend.shared.engine.task_executor.requests.post", side_effect=fake_post):
             result = executor.execute(
                 {"id": "T01", "name": "测试任务", "acceptance": "验收通过", "agent": "pm"},
                 {"run_id": "r1", "plan_id": "p1", "requirement": "需求", "upstream_results": {}},
@@ -102,7 +102,7 @@ class HttpExecutorTests(unittest.TestCase):
     def test_http_executor_reports_http_error(self) -> None:
         executor = HttpTaskExecutor("http://agent.local/execute")
         with patch(
-            "engine.task_executor.requests.post",
+            "backend.shared.engine.task_executor.requests.post",
             return_value=_FakeResponse(status_code=500, text="boom"),
         ):
             with self.assertRaises(ExecutorError) as context:

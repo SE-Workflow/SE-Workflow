@@ -9,7 +9,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 import platform_a
-from app import app
+from backend.app.main import app
 
 
 class RequirementsPlatformTests(unittest.TestCase):
@@ -133,7 +133,7 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertEqual(result_page.status_code,200)
         self.assertIn('btn-execute',result_page.get_data(as_text=True))
         plan_id = location.split('#',1)[0].rstrip('/').split('/')[-1]
-        from app import store
+        from backend.app.main import store
         plan = store.get(plan_id)
         self.assertEqual(plan['meta']['engine'], 'spec2plan')
         self.assertTrue(plan['task_decomposition']['validation_result']['passed'])

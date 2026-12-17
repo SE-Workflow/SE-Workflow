@@ -13,12 +13,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from config import Settings
-from engine.agent_execution import DELIVERY_ACCEPTANCE, AgentExecutionManager
-from engine.agent_workspace import AgentWorkspace, WorkspaceError
-from engine.coding_agent import CodingAgent
-from engine.llm_client import ChatResult, LLMError
-from engine.store import PlanStore
+from backend.shared.config import Settings
+from backend.shared.engine.agent_execution import DELIVERY_ACCEPTANCE, AgentExecutionManager
+from backend.shared.engine.agent_workspace import AgentWorkspace, WorkspaceError
+from backend.shared.engine.coding_agent import CodingAgent
+from backend.shared.engine.llm_client import ChatResult, LLMError
+from backend.shared.engine.store import PlanStore
 
 
 class FakeLLM:
@@ -412,7 +412,7 @@ class CodingAgentRuntimeTests(unittest.TestCase):
         self.assertEqual(workspace.read_file("ok.txt")["content"], "ok")
 
     def test_app_agent_execution_api_and_workspace_downloads(self):
-        import app as app_module
+        import backend.app.main as app_module
 
         acceptance = "文件 hello.txt 存在且内容为 hello"
         fake = FakeLLM(

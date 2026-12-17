@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from config import MAX_TASKS, MIN_TASKS
-from engine import generate
+from backend.shared.config import MAX_TASKS, MIN_TASKS
+from backend.shared.engine import generate
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REQUIREMENT = "校园二手交易平台：学生发布闲置、按校区和分类搜索、站内私聊议价、线下自提"
@@ -32,7 +32,7 @@ def _m1_settings():
 
 
 def _studio_configured():
-    from config import load_settings
+    from backend.shared.config import load_settings
     return load_settings().configured
 
 
@@ -90,7 +90,7 @@ class TestRealOrchestration:
     def test_orchestration_report_covers_all_tasks(self):
         if not _studio_configured():
             pytest.skip("未配置 LLM_API_KEY")
-        from engine.orchestrator_bridge import ensure_schedule_snapshot, external_snapshot, orchestrate_from_plan
+        from backend.shared.engine.orchestrator_bridge import ensure_schedule_snapshot, external_snapshot, orchestrate_from_plan
 
         plan = ensure_schedule_snapshot(generate(REQUIREMENT))
         snapshot = external_snapshot(orchestrate_from_plan(plan))

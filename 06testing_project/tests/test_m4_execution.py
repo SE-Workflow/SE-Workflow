@@ -5,10 +5,10 @@
 """
 import pytest
 
-from engine import generate
-from engine.execution_runtime import ExecutionManager
-from engine.orchestrator_bridge import ensure_schedule_snapshot
-from engine.task_executor import ExecutorError, normalize_result
+from backend.shared.engine import generate
+from backend.shared.engine.execution_runtime import ExecutionManager
+from backend.shared.engine.orchestrator_bridge import ensure_schedule_snapshot
+from backend.shared.engine.task_executor import ExecutorError, normalize_result
 
 REQUIREMENT = "校园二手交易平台：发布闲置、按校区搜索、站内私聊、线下自提"
 

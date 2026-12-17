@@ -5,9 +5,9 @@
 """
 import pytest
 
-from app import app
-from engine import generate
-from engine.orchestrator_bridge import (
+from backend.app.main import app
+from backend.shared.engine import generate
+from backend.shared.engine.orchestrator_bridge import (
     agent_catalog,
     ensure_schedule_snapshot,
     external_snapshot,

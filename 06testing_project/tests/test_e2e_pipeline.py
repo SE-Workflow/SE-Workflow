@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 import platform_a
-from app import app
-from engine import PipelineError, build_view, generate, validate_saved_plan
-from config import MAX_TASKS, MIN_TASKS
+from backend.app.main import app
+from backend.shared.engine import PipelineError, build_view, generate, validate_saved_plan
+from backend.shared.config import MAX_TASKS, MIN_TASKS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -208,9 +208,9 @@ class TestFullChain:
     """SRS → 分解 → 真实 HEFT 编排 → 任务文档 → 真实执行运行时，四层任务集必须一致。"""
 
     def _chain(self, spec_md):
-        from engine.agent_document import generate_agent_document
-        from engine.execution_runtime import ExecutionManager
-        from engine.orchestrator_bridge import ensure_schedule_snapshot, external_snapshot, orchestrate_from_plan
+        from backend.shared.engine.agent_document import generate_agent_document
+        from backend.shared.engine.execution_runtime import ExecutionManager
+        from backend.shared.engine.orchestrator_bridge import ensure_schedule_snapshot, external_snapshot, orchestrate_from_plan
 
         plan = ensure_schedule_snapshot(generate(spec_md, force_mock=True))
         snapshot = external_snapshot(orchestrate_from_plan(plan))

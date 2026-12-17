@@ -13,8 +13,8 @@ for path in (ROOT, MODULE_ROOT):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
-from engine.spec2plan_runtime import resequence  # noqa: E402
+from backend.shared.engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
+from backend.shared.engine.spec2plan_runtime import resequence  # noqa: E402
 from taskplan_service import service  # noqa: E402
 
 HANDOFF = {
