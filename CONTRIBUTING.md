@@ -1,53 +1,109 @@
 # 贡献指南
 
+感谢你参与 SE-Workflow Studio。本项目当前使用 Python + Flask + Jinja 模板 + 原生 JavaScript，不要求安装前端框架或 TypeScript 工具链。
+
+开始修改前，建议先阅读：
+
+- [README.md](README.md)：项目启动、使用说明和主要模块。
+- [结构总览](docs/architecture/overview.md)：当前目录分层、功能边界和运行时数据位置。
+- [AGENTS.md](AGENTS.md)：给 AI Agent 的入口约定、命令和修改规则。
+
 ## 环境配置
 
-编写代码前，请先本地配置 Nodejs 环境，本项目需要 Nodejs 22+，推荐使用 24
-
-Windows 环境可前往 [nodejs.org](https://nodejs.org/zh-cn/download) 下载 msi 安装包，安装过程中请注意需将 nodejs 添加到环境变量
-
-Linux 和 MacOS 环境请参考 [nodejs.org](https://nodejs.org/zh-cn/download)，使用命令行安装 nvm ，再通过 nvm 安装 nodejs
-
-配置完成 nodejs 后请先运行 `npm install -g typescript` ，全局安装 TypeScript 编译器
+- Python 3.10+；CI 使用 Python 3.11 和 3.12。
+- 运行主项目和测试**不需要** Node.js、npm 或 TypeScript。
+- 只有执行前端 JS 测试时需要 Node.js；建议 Node.js 22+，直接运行 `node tests/frontend/test_requirement_decision.js` 即可，不需要 `npm install`。
+- 真实模型调用需要配置一个可用的 LLM API Key；不配置时可以使用 Mock 模式。
 
 ## 拉取仓库到本地
 
-编写代码前请先使用 Github 的 fork 功能，转到 fork 后的仓库，使用 `git clone` 将新仓库下载到本地
-
-> [!NOTE]
-> 后续在编写代码前，使用 Sync fork 同步上游仓库，再将更改使用 `git pull` 同步到本地，避免不必要的代码冲突
+1. 在 GitHub 上 fork 本仓库。
+2. `git clone` 你 fork 后的仓库。
+3. 在你的 fork 中创建独立开发分支，并在修改前同步上游仓库，避免不必要的冲突。
 
 ## 安装依赖
 
-在命令行中使用 `cd` 命令，将工作目录切换到本仓库的目录，再运行 `npm install` 安装依赖
+在项目根目录执行：
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+配置：
+
+```powershell
+copy .env.example .env
+```
+
+Windows 下使用 `copy`；Linux/macOS 下使用 `cp .env.example .env`。然后按需要填写 `.env` 中的 `LLM_API_KEY`、`LLM_BASE_URL` 和 `LLM_MODEL`。
+
+## 本地启动
+
+```powershell
+python app.py
+```
+
+也可以双击 Windows 的 `start_windows.bat`，然后打开 <http://127.0.0.1:5000>。
+
+## 修改前先看目录约定
+
+当前主要目录：
+
+- `frontend/`：Jinja 模板、原生 JS、CSS，按 `app` 和 `features` 分层。
+- `backend/app/`：Flask 平台壳、路由注册、API 网关和演示案例注册。
+- `backend/shared/config/`：配置、Prompt、Agent 与规则数据。
+- `backend/shared/engine/`：当前平台共享引擎，内部模块暂未拆分。
+- `backend/features/`：需求/设计、任务计划、任务执行、测试与质量等功能入口。
+- `vendor/`：第三方代码；`reference/`：M2-M4 参考实现。
+- `tests/`：平台、前端、第三方和质量门禁测试。
+- `data/`、`workspaces/`：运行时目录，不应提交；`examples/`、`demo_cases/`、`deliverables/` 保持顶层独立。
+
+更完整的目录说明见 [结构总览](docs/architecture/overview.md)。新增代码请遵循现有功能边界，不要直接把某个功能的内部实现导入到另一个功能中。
 
 ## 编写代码时
 
-AI Agent 应当会自动将 `AGENTS.md` 自动注入上下文，该文档会指导 Agent 去读取相关的 SKILL 、指导 Agent 编写和维护相关的文档
+AI Agent 在修改本仓库前应先读取 `AGENTS.md`，并遵守其中的修改边界、测试命令和提交规则。
 
-> [!NOTE]
-> 文档应当是在编码的过程中形成的，而不是后面补写的
+- 文档应在开发过程中同步维护，不要等代码合并后再补。
+- 修改目录、启动命令、测试命令或依赖路径时，同步更新 README、架构说明和 CI。
+- 不要提交 `.env`、API Key、运行时数据库或 `workspaces/` 内容。
 
 ## 提交代码前
 
-贡献代码前，请先检查你的代码是否能通过项目中的单元测试，使用 `npm run test` 运行测试，检查所有测试是否通过。你也需要使用 `npm run dev` 启动开发服务器，检查 WebUI 中的功能是否全部正常
+至少运行与本次修改相关的测试；涉及公共能力或目录/配置变更时，运行完整门禁：
 
-> [!NOTE]
-> 在启动开发服务器前，请先配置环境变量，请参见 [README](README.md)
-
-## 提交并贡献代码
-
-提交代码时，你需要编写 commit message ，请参考以下的规范，编写清晰的 commit message 。
-
-格式如下：
-
+```powershell
+python tests/quality_gate/run_all.py
 ```
+
+分项测试入口：
+
+```powershell
+python -m pytest tests/platform tests/vendor -q
+python -m pytest backend/features/design_spec/engine/tests -q
+python -m pytest backend/features/task_planning/engine/tests -q
+python -m pytest tests/quality_gate -q
+```
+
+如果修改了前端 JS，还可以运行：
+
+```powershell
+node tests/frontend/test_requirement_decision.js
+```
+
+如果修改了页面交互，请启动 `python app.py`，实际检查相关页面和接口后再提交。
+
+## 提交信息规范
+
+提交代码时，请使用下面的 commit message 格式：
+
+```text
 type(scope) : subject
 ```
 
-1. type（必须）: commit 的类别，只允许使用下面几个标识：
+1. `type`（必须）：只允许使用以下标识：
 
-```
+```text
 feat: 新功能
 fix: 修复bug
 docs: 文档变更
@@ -60,8 +116,14 @@ revert: 撤销上一次的 commit
 chore: 构建过程或辅助工具的变动
 ```
 
-2. scope（可选） : 用于说明 commit 影响的范围，比如更改了前端/后端等
+2. `scope`（可选）：说明影响的模块，例如 `frontend`、`backend`、`features`、`tests`、`docs`。
+3. `subject`（必须）：简短、清晰地描述这次提交。
 
-3. subject（必须） : commit 的简短描述
+## 提交与贡献
 
-本地提交代码后，你需要使用 `git push` 将代码同步到 Github 的仓库，完成后点击 Contribute 按钮，为本仓库提交一个 Pull Request ， Pull Request 的标题请参照上述 commit message 的规范，编写一个清晰简洁的标题
+1. 将修改提交到你的开发分支。
+2. 检查测试结果和 `git diff`，确认没有密钥、运行时数据或无关文件。
+3. 将分支推送到你的 fork。
+4. 在 GitHub 上创建 Pull Request。Pull Request 标题同样使用 `type(scope) : subject` 格式。
+
+提交信息、目录约定和测试结果都清楚后，再发起或更新 Pull Request。
