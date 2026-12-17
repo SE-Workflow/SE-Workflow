@@ -2,6 +2,7 @@
 
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
+> 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -561,6 +562,7 @@ Mock 的数据来自 `backend/shared/engine/legacy/` 中保留的规则引擎：
 SE-Workflow/
 ├─ README.md
 ├─ AGENTS.md
+├─ CONTRIBUTING.md
 ├─ requirements.txt / requirements.lock
 ├─ .env.example
 ├─ .gitignore

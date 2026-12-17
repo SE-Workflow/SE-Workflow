@@ -62,6 +62,7 @@ type(scope) : subject
 
 ## 提交约定
 
+- 完整的贡献指南和提交信息规范见 `CONTRIBUTING.md`。
 - 每个阶段或每组独立改动完成后，先在本地验证，再提交本地 commit。
 - 不做未要求的推送。
 - 结构迁移阶段的提交记录保留在 `docs/architecture/migration.md`，后续开发不必沿用历史提交信息。

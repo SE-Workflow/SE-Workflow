@@ -16,6 +16,7 @@
 SE-Workflow/
 ├─ README.md
 ├─ AGENTS.md
+├─ CONTRIBUTING.md
 ├─ requirements.txt
 ├─ requirements.lock
 ├─ .env.example
