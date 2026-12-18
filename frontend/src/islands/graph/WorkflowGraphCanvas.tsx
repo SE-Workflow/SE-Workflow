@@ -1,5 +1,11 @@
-import { useSyncExternalStore } from 'react'
-import { Background, Controls, ReactFlow } from '@xyflow/react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import {
+  Background,
+  Controls,
+  ReactFlow,
+  useNodesState,
+  type ReactFlowInstance,
+} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { Box } from '@mui/material'
 import { buildGraphElements } from './graphPresentation'
@@ -8,16 +14,29 @@ import type { WorkflowGraphController } from './WorkflowGraphController'
 export function WorkflowGraphCanvas({
   controller,
   height = 640,
+  onInit,
 }: {
   controller: WorkflowGraphController
   height?: number | string
+  onInit?: (instance: ReactFlowInstance) => void
 }) {
-  useSyncExternalStore(
+  const version = useSyncExternalStore(
     controller.subscribe,
     controller.getVersion,
     controller.getVersion,
   )
-  const { nodes, edges } = buildGraphElements(controller)
+  const elements = useMemo(
+    () => {
+      void version
+      return buildGraphElements(controller)
+    },
+    [controller, version],
+  )
+  const [nodes, setNodes, onNodesChange] = useNodesState(elements.nodes)
+
+  useEffect(() => {
+    setNodes(elements.nodes)
+  }, [elements.nodes, setNodes])
 
   return (
     <Box
@@ -35,17 +54,34 @@ export function WorkflowGraphCanvas({
     >
       <ReactFlow
         nodes={nodes}
-        edges={edges}
+        edges={elements.edges}
         fitView
         fitViewOptions={{ padding: 0.18 }}
         minZoom={0.15}
         maxZoom={2}
-        nodesDraggable={false}
+        nodesDraggable={!controller.readOnly}
         nodesConnectable={false}
         elementsSelectable={false}
-        onNodeClick={(_, node) => controller.selectNode(node.id)}
-        onEdgeClick={(_, edge) => controller.selectEdge(edge.id)}
-        onPaneClick={() => controller.clearSelection()}
+        deleteKeyCode={null}
+        proOptions={{ hideAttribution: true }}
+        onInit={onInit}
+        onNodesChange={onNodesChange}
+        onNodeClick={(_, node) => {
+          if (controller.linkMode) {
+            controller.handleLinkClick(node.id)
+            return
+          }
+          controller.selectNode(node.id)
+        }}
+        onNodeDragStop={(_, node) =>
+          controller.setNodePosition(node.id, node.position.x, node.position.y)
+        }
+        onEdgeClick={(_, edge) => {
+          if (!controller.linkMode) controller.selectEdge(edge.id)
+        }}
+        onPaneClick={() => {
+          if (!controller.linkMode) controller.clearSelection()
+        }}
       >
         <Background gap={18} size={1} color="#dbe4ef" />
         <Controls showInteractive={false} />

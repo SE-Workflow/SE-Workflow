@@ -131,8 +131,13 @@ export function buildGraphElements(controller: WorkflowGraphController): {
         border: `${borderWidth}px solid ${border}`,
         background,
         boxShadow: '0 4px 12px rgba(15, 23, 42, .09)',
+        cursor: controller.linkMode
+          ? 'crosshair'
+          : controller.readOnly
+            ? 'default'
+            : 'grab',
       },
-      draggable: false,
+      draggable: !controller.readOnly,
     })
   })
 

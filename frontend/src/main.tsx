@@ -11,12 +11,14 @@ const orchestrationDocumentRoot = document.getElementById(
 )
 const scheduleRoot = document.getElementById('schedule-island')
 const executionRoot = document.getElementById('execution-island')
+const workflowGraphRoot = document.getElementById('graph-island')
 
 if (
   taskDocumentRoot ||
   orchestrationDocumentRoot ||
   scheduleRoot ||
-  executionRoot
+  executionRoot ||
+  workflowGraphRoot
 ) {
   if (taskDocumentRoot) {
     const root = taskDocumentRoot
@@ -47,6 +49,14 @@ if (
     void import('./islands/executionMount').then(
       ({ mountExecutionIsland }) => {
         mountExecutionIsland(root)
+      },
+    )
+  }
+  if (workflowGraphRoot) {
+    const root = workflowGraphRoot
+    void import('./islands/graph/graphMount').then(
+      ({ mountWorkflowGraphIsland }) => {
+        mountWorkflowGraphIsland(root)
       },
     )
   }

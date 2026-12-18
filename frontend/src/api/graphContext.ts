@@ -24,3 +24,17 @@ export async function getGraphContext(
     `/api/plan/${encodeURIComponent(planId)}/graph-context`,
   )
 }
+
+export async function saveGraphPlan(
+  planId: string,
+  plan: Record<string, any>,
+): Promise<{ plan: Record<string, any> }> {
+  return requestJson<{ plan: Record<string, any> }>(
+    `/api/plan/${encodeURIComponent(planId)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ plan }),
+    },
+  )
+}
