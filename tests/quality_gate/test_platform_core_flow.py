@@ -336,7 +336,11 @@ class TestCoreSnapshotContract:
             assert blocked.status_code == 400
             page = core_client.get(result_path)
             assert page.status_code == 200
-            assert "演示或 Mock 预览计划" in page.get_data(as_text=True)
+            assert 'id="execution-island"' in page.get_data(as_text=True)
+            context = core_client.get(
+                f"/api/plan/{plan_id}/execution-context"
+            ).get_json()
+            assert "演示或 Mock 预览计划" in context["execution_block"]["error"]
             configure.assert_not_called()
         replay = core_client.post("/tools/planner/decomposition", data=form)
         assert replay.location == generated.location

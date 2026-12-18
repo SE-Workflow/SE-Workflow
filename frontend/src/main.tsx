@@ -10,8 +10,14 @@ const orchestrationDocumentRoot = document.getElementById(
   'orchestration-document-island',
 )
 const scheduleRoot = document.getElementById('schedule-island')
+const executionRoot = document.getElementById('execution-island')
 
-if (taskDocumentRoot || orchestrationDocumentRoot || scheduleRoot) {
+if (
+  taskDocumentRoot ||
+  orchestrationDocumentRoot ||
+  scheduleRoot ||
+  executionRoot
+) {
   if (taskDocumentRoot) {
     const root = taskDocumentRoot
     void import('./islands/taskDecompositionMount').then(
@@ -33,6 +39,14 @@ if (taskDocumentRoot || orchestrationDocumentRoot || scheduleRoot) {
     void import('./islands/agentScheduleMount').then(
       ({ mountAgentScheduleIsland }) => {
         mountAgentScheduleIsland(root)
+      },
+    )
+  }
+  if (executionRoot) {
+    const root = executionRoot
+    void import('./islands/executionMount').then(
+      ({ mountExecutionIsland }) => {
+        mountExecutionIsland(root)
       },
     )
   }

@@ -127,7 +127,7 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertIn('/result/', location)
         result_page = self.client.get(location, follow_redirects=True)
         self.assertEqual(result_page.status_code,200)
-        self.assertIn('btn-execute',result_page.get_data(as_text=True))
+        self.assertIn('execution-island',result_page.get_data(as_text=True))
         plan_id = location.split('#',1)[0].rstrip('/').split('/')[-1]
         from backend.app.main import store
         plan = store.get(plan_id)

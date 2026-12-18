@@ -1075,6 +1075,43 @@ def api_execution_state(plan_id: str):
     return jsonify(state)
 
 
+@app.get("/api/plan/<plan_id>/execution-context")
+def api_execution_context(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    settings = load_settings()
+    simulation = settings.execution_backend not in {"http", "agent"}
+    block = execution_block(plan, settings)
+    gate = execution_gate_reason(plan, simulated=simulation)
+    http_gate = execution_gate_reason(plan)
+    validation = (
+        (plan.get("task_decomposition") or {}).get("validation_result") or {}
+    )
+    demo_locked = bool(
+        is_demo_plan(plan) or case_for_plan(plan_id) is not None
+    )
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "execution_backend": settings.execution_backend,
+            "execution_block": block,
+            "execution_gate": gate,
+            "http_gate": http_gate,
+            "demo_locked": demo_locked,
+            "can_approve": bool(
+                http_gate
+                and not block
+                and validation.get("passed") is True
+                and not demo_locked
+            ),
+            "approval": (plan.get("meta") or {}).get("approval"),
+        }
+    )
+
+
 def _execution_session(plan_id: str) -> dict | None:
     state = AGENT_EXECUTION_MANAGER.get(plan_id)
     if state is None:

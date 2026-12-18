@@ -99,6 +99,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
             f"/api/plan/{plan_id}/task-decomposition"
         ).get_json()
         self.assertIn("T01", [task["task_id"] for task in payload["task_plan"]["tasks"]])
+        self.assertIn('id="execution-island"', html)
 
     def test_import_route_creates_result_plan(self) -> None:
         response = self.client.get("/tools/taskplan/course-demo/import")
@@ -147,6 +148,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn('id="task-decomposition-island"', result_html)
         self.assertIn('id="orchestration-document-island"', result_html)
         self.assertIn('id="schedule-island"', result_html)
+        self.assertIn('id="execution-island"', result_html)
 
         design = app_module._source_design_for_plan(
             {
@@ -176,6 +178,29 @@ class TaskDecompositionPanelTests(unittest.TestCase):
             f"/api/plan/{demo_plan_id}/document"
         ).get_json()
         self.assertTrue(demo_document["read_only"])
+
+    def test_execution_context_api_provides_gate_and_island_flags(self) -> None:
+        from types import SimpleNamespace
+
+        response = self.client.get("/tools/taskplan/course-demo/import")
+        self.assertEqual(response.status_code, 302)
+        plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
+        with patch.object(
+            app_module,
+            "load_settings",
+            return_value=SimpleNamespace(
+                execution_backend="simulated",
+                execution_configured=False,
+            ),
+        ):
+            payload = self.client.get(
+                f"/api/plan/{plan_id}/execution-context"
+            ).get_json()
+        self.assertEqual(payload["execution_backend"], "simulated")
+        self.assertIsNone(payload["execution_block"])
+        self.assertIsNone(payload["execution_gate"])
+        self.assertFalse(payload["demo_locked"])
+        self.assertIn("can_approve", payload)
 
     def test_workspace_is_overview_and_decomposition_links_use_planner(self):
         home=self.client.get('/').get_data(as_text=True)
@@ -223,9 +248,8 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn('aria-controls="pane-execution"',html)
         before_execution, execution = html.split('id="pane-execution"',1)
         self.assertIn('id="btn-open-execution"',before_execution)
-        self.assertNotIn('id="btn-execute"',before_execution)
-        self.assertIn('id="btn-execute"',execution)
-        self.assertIn('id="execution-download"',execution)
+        self.assertNotIn('id="execution-island"',before_execution)
+        self.assertIn('id="execution-island"',execution)
         plan_id = response.request.path.rsplit('/',1)[-1]
         self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
         edited = self.client.get(f'/api/plan/{plan_id}').get_json()['plan']

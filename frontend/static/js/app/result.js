@@ -1826,6 +1826,7 @@
   }
 
   function focusExecutionTask() {
+    if (document.getElementById("execution-island")) return;
     const row = $("execution-card").querySelector(".exec-task.is-traced");
     if (row) {
       row.open = true;
@@ -2908,7 +2909,17 @@
     renderExecutionCard();
     renderInspector();
     updateExecutionToolbar();
-    if (execution && execution.status === "waiting_human" && execution.human) {
+    window.dispatchEvent(
+      new CustomEvent("se:result-execution", {
+        detail: { planId: state.planId, execution },
+      })
+    );
+    if (
+      execution &&
+      execution.status === "waiting_human" &&
+      execution.human &&
+      !document.getElementById("execution-island")
+    ) {
       openHumanModal();
     }
   }
@@ -3085,6 +3096,7 @@
   }
 
   function openHumanModal() {
+    if (document.getElementById("execution-island")) return;
     const execution = state.execution;
     if (!execution || !execution.human) return;
     const human = execution.human;
@@ -3112,7 +3124,9 @@
   }
 
   function closeHumanModal() {
-    $("exec-human-modal").hidden = true;
+    const modal = $("exec-human-modal");
+    if (!modal) return;
+    modal.hidden = true;
     document.body.style.overflow = "";
   }
 
@@ -3314,14 +3328,21 @@
 
     $("btn-link-mode").addEventListener("click", () => setLinkMode(!state.linkMode));
     $("btn-add-node").addEventListener("click", addNodeAction);
-    $("btn-execute").addEventListener("click", startExecution);
-    $("btn-execute-stop").addEventListener("click", stopExecution);
+    const executeButton = $("btn-execute");
+    if (executeButton) executeButton.addEventListener("click", startExecution);
+    const executeStopButton = $("btn-execute-stop");
+    if (executeStopButton) executeStopButton.addEventListener("click", stopExecution);
     if ($("btn-approve")) $("btn-approve").addEventListener("click", approvePlan);
-    $("btn-human-close").addEventListener("click", closeHumanModal);
-    $("btn-human-later").addEventListener("click", closeHumanModal);
-    $("exec-human-modal").addEventListener("click", (event) => {
-      if (event.target === $("exec-human-modal")) closeHumanModal();
-    });
+    const humanClose = $("btn-human-close");
+    if (humanClose) humanClose.addEventListener("click", closeHumanModal);
+    const humanLater = $("btn-human-later");
+    if (humanLater) humanLater.addEventListener("click", closeHumanModal);
+    const humanModal = $("exec-human-modal");
+    if (humanModal) {
+      humanModal.addEventListener("click", (event) => {
+        if (event.target === humanModal) closeHumanModal();
+      });
+    }
     $("btn-relayout").addEventListener("click", relayoutGraph);
     $("btn-reset").addEventListener("click", resetPlan);
     $("btn-zoom-in").addEventListener("click", () => {
@@ -3430,7 +3451,7 @@
 
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
-        if (!$("exec-human-modal").hidden) {
+        if ($("exec-human-modal") && !$("exec-human-modal").hidden) {
           closeHumanModal();
           return;
         }

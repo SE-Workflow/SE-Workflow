@@ -204,55 +204,7 @@
   </div><!-- /pane-schedule -->
 
   <div class="view-pane" id="pane-execution" role="tabpanel" aria-labelledby="tab-execution" hidden>
-    <section class="panel"><div class="box-body">
-      <h2>执行任务</h2>
-      <div class="task-trace-context" id="execution-task-context" tabindex="-1" hidden>
-        <div><strong data-task-name></strong><p data-task-status></p></div>
-        <button class="btn-ghost" type="button" data-trace-view="graph">返回任务详情</button>
-      </div>
-      <p class="notice"><b>当前执行方式 · {{ '内置代码 Agent（真实执行）' if settings.execution_backend == 'agent' else ('HTTP 执行' if settings.execution_backend == 'http' else '模拟执行') }}</b>
-      {% if execution_block %}
-      <br>{{ execution_block.error }}{% if execution_block.hint %}。{{ execution_block.hint }}{% endif %}
-      {% elif execution_gate %}
-      <br>计划未通过执行就绪门禁。{{ execution_gate }}
-      {% elif settings.execution_backend == 'agent' %}
-      <br>每个任务由内置子 Agent 在独立工作区真实读写文件、执行命令并运行测试；完成后由独立验收 Agent 核验，通过后记录 git checkpoint。验收失败会自动返工，超过上限才进入人工干预。
-      {% elif settings.execution_backend == 'http' %}
-      <br>服务地址已配置。任务将发送给执行服务，验收区会显示服务回传的检查结果。
-      {% else %}
-      <br>按任务依赖推进，显示模拟检查记录和人工处理过程。实际交付物需由执行服务生成。
-      {% if http_gate %}<br>切换到 HTTP 执行前需先处理就绪缺口。{{ http_gate }}{% endif %}
-      {% endif %}</p>
-      {% set taskplan_validation = (plan.get('task_decomposition') or {}).get('validation_result') or {} %}
-      {% if http_gate and not execution_block and taskplan_validation.get('passed') == true and not demo_locked %}
-      <div class="toolbar-group">
-        <input class="input" id="approval-reviewer" placeholder="reviewer" aria-label="reviewer">
-        <input class="input" id="approval-scope" placeholder="scope（放行范围）" aria-label="scope">
-        <button class="btn-mini" type="button" id="btn-approve">人工放行</button>
-        <span class="muted" id="approval-status" role="status"></span>
-      </div>
-      {% endif %}
-      <ol class="execution-guide"><li>先在“工作流程图”中检查任务依赖和负责人。</li><li>点击下方“开始执行”，查看进度；需要你决定时会暂停提示。</li><li>完成后展开任务查看结果，也可下载本次执行记录。</li></ol>
-    <div class="toolbar-group exec-toolbar-group">
-      <button class="btn-mini btn-exec" type="button" id="btn-execute" title="按依赖顺序推进任务" {% if execution_block or execution_gate %}disabled{% endif %}{% if demo_locked %} hidden{% endif %}>▶ 开始执行</button>
-      <button class="btn-mini" type="button" id="btn-execute-stop" hidden>■ 停止</button>
-      <label class="switch exec-demo-switch" title="演示连续自我调整与人工干预" {% if settings.execution_backend in ['http', 'agent'] %}hidden{% endif %}>
-        <input type="checkbox" id="exec-inject-conflict"> 模拟冲突
-      </label>
-      <span class="exec-indicator" id="exec-indicator" role="status" hidden></span>
-    </div>
-
-      <p id="execution-empty" class="muted">尚未开始执行。点击“开始执行”后，这里会显示任务进度和结果。</p>
-      <a class="button" id="execution-download" href="/api/plan/{{ plan_id }}/execution" download="execution.json" hidden>下载本次执行记录</a>
-    </div></section>
-    <div class="side-card execution-results" id="execution-card"></div>
-    <section class="panel"><div class="box-body"><h3>执行之后：测试交付物</h3>
-      {% if settings.execution_backend == 'agent' %}
-      <p>真实执行完成后，每个任务都会保留独立验收结果、工具调用记录和改动文件；通过的任务可下载产物，整体交付验收结果会显示在执行记录中。</p>
-      {% else %}
-      <p>项目产物的自动验收待接入。现有“测试与质量”用于检查平台接口和流程。</p>
-      {% endif %}
-      <a class="button" href="/testing">查看平台自检说明</a></div></section>
+    <div id="execution-island" data-plan-id="{{ plan_id }}"></div>
   </div><!-- /pane-execution -->
 </main>
 
@@ -274,29 +226,6 @@
         <button class="btn-ghost" type="button" id="btn-copy-json">复制 JSON</button>
         <button class="btn-primary small" type="button" id="btn-download-json">下载 plan.json</button>
       </div>
-    </footer>
-  </div>
-</div>
-
-<div class="modal" id="exec-human-modal" hidden>
-  <div class="modal-card human-card" role="dialog" aria-modal="true" aria-labelledby="human-title">
-    <header class="modal-head">
-      <h2 id="human-title">需要人工干预</h2>
-      <button class="modal-close" type="button" id="btn-human-close" aria-label="稍后处理">×</button>
-    </header>
-    <div class="human-body">
-      <p class="human-kicker" id="human-task"></p>
-      <h3 class="human-problem" id="human-problem"></h3>
-      <p class="human-detail" id="human-detail"></p>
-      <p class="human-attempts" id="human-attempts"></p>
-      <div class="human-options" id="human-options"></div>
-      <label class="field"><span>补充说明（可选）</span>
-        <textarea id="human-note" rows="2" maxlength="500" placeholder="记录你的判断依据，便于后续追溯。"></textarea>
-      </label>
-    </div>
-    <footer class="modal-foot">
-      <span class="muted">多次自动调整仍未解决，需要你决定下一步。</span>
-      <button class="btn-ghost" type="button" id="btn-human-later">稍后处理</button>
     </footer>
   </div>
 </div>
