@@ -1,7 +1,8 @@
 import { createBrowserRouter, type RouteObject } from 'react-router-dom'
 import { AppShell } from './AppShell'
+import { DecompositionPage } from '../pages/DecompositionPage'
 import { HomePage } from '../pages/HomePage'
-import { PlaceholderPage } from '../pages/PlaceholderPage'
+import { NotFoundPage } from '../pages/NotFoundPage'
 import { PlannerPage } from '../pages/PlannerPage'
 import { RequirementsPage } from '../pages/RequirementsPage'
 import { ResultPage } from '../pages/result/ResultPage'
@@ -15,12 +16,11 @@ export const appRoutes: RouteObject[] = [
       { index: true, element: <HomePage /> },
       { path: 'requirements', element: <RequirementsPage /> },
       { path: 'tools/planner', element: <PlannerPage /> },
-      { path: 'tools/decomposition', element: <PlaceholderPage /> },
+      { path: 'tools/decomposition', element: <DecompositionPage /> },
       { path: 'result/:planId', element: <ResultPage /> },
-      { path: 'demo/:caseId', element: <PlaceholderPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: 'testing', element: <TestingPage /> },
-      { path: '*', element: <PlaceholderPage /> },
+      { path: '*', element: <NotFoundPage /> },
     ],
   },
 ]

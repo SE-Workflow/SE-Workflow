@@ -1,1 +1,0 @@
-import{n as e}from"./rolldown-runtime-Dl_DZoUm.js";import{W as t,l as n,s as r,t as i,z as a}from"./index-B67yGZbC.js";import{t as o}from"./AgentScheduleIsland-DHuXmwj8.js";var s=e(t(),1),c=r(),l=a();function u(e){c.createRoot(e).render(l.jsx(s.StrictMode,{children:l.jsx(n,{theme:i,children:l.jsx(o,{planId:e.dataset.planId||``})})}))}export{u as mountAgentScheduleIsland};

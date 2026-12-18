@@ -226,6 +226,8 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn('<div id="root"></div>', home)
         link=self.client.get('/tools/decomposition?run='+'a'*32+'&version=2')
         self.assertEqual(link.status_code,409)  # Unknown/unapproved source never starts a model call.
+        context=self.client.get('/api/planner/decomposition/context?run='+'a'*32+'&version=2')
+        self.assertEqual(context.status_code,409)
         previous=self.client.get('/tools/decomposition/course-demo')
         self.assertIn('/tools/planner?',previous.headers['Location'])
 

@@ -121,8 +121,18 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertEqual(handoff['version'], version)
         destination = self.client.get(handoff['url'], follow_redirects=True)
         self.assertEqual(destination.status_code, 200)
-        self.assertIn('task_generation.js',destination.get_data(as_text=True))
-        self.assertIn(f'value="{run_id}:{version}"', destination.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>', destination.get_data(as_text=True))
+        context = self.client.get('/api/planner/decomposition/context', query_string={
+            'run': run_id,
+            'version': str(version),
+        })
+        self.assertEqual(context.status_code, 200)
+        context_payload = context.get_json()
+        self.assertEqual(context_payload['source'], f'{run_id}:{version}')
+        self.assertTrue(context_payload['product_name'])
+        if context_payload['handoff'] is not None:
+            self.assertTrue(context_payload['handoff']['design_modules'])
+        self.assertRegex(context_payload['request_id'], r'^[0-9a-f]{32}$')
 
         generated = self.client.post('/tools/planner/decomposition', data={'source':f'{run_id}:{version}', 'request_id':'a'*32})
         self.assertEqual(generated.status_code,303, generated.get_data(as_text=True)[:400])
@@ -137,6 +147,12 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertEqual(plan['meta']['engine'], 'spec2plan')
         self.assertTrue(plan['task_decomposition']['validation_result']['passed'])
         self.assertEqual(plan['task_decomposition']['validation_result']['requirement_coverage'], 100.0)
+        api_generated = self.client.post('/api/planner/decomposition', json={
+            'source': f'{run_id}:{version}',
+            'request_id': 'a' * 32,
+        })
+        self.assertEqual(api_generated.status_code, 200, api_generated.get_json())
+        self.assertEqual(api_generated.get_json()['plan_id'], plan_id)
 
         state = platform_a.store().load(run_id)
         state.specs[-1].overview.core_value += ' approval-time modification'

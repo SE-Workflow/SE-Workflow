@@ -9,7 +9,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -134,6 +134,27 @@ class TestCoreApprovalChain:
         harness, _ = chain
         kinds = {a["kind"] for a in harness.artifacts()}
         assert {"idea", "proposal", "review", "requirements"} <= kinds
+
+    def test_decomposition_context_exposes_design_handoff(self, chain, core_client):
+        harness, _ = chain
+        handoff = core_client.get(
+            f"/api/requirements/runs/{harness.run_id}"
+        ).get_json()["handoff"]
+        query = parse_qs(urlsplit(handoff["url"]).query)
+        response = core_client.get(
+            "/api/planner/decomposition/context",
+            query_string={
+                "run": query["run"][0],
+                "version": query["version"][0],
+                "design": query["design"][0],
+            },
+        )
+        assert response.status_code == 200
+        payload = response.get_json()
+        assert payload["product_name"]
+        assert payload["handoff"]["design_artifact_id"]
+        assert payload["handoff"]["requirements_artifact_id"]
+        assert payload["handoff"]["design_modules"]
 
 
 @pytest.fixture(scope="class")

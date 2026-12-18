@@ -4,7 +4,7 @@ import { mockHomeApi } from './support/home'
 import { mockPlannerApi } from './support/planner'
 import { mockRequirementsApi } from './support/requirements'
 
-test('renders the frontend migration shell and navigates through its routes', async ({
+test('renders the app shell and navigates through its routes', async ({
   page,
 }) => {
   await mockHomeApi(page)

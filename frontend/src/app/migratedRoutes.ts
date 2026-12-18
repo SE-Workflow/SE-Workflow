@@ -2,6 +2,7 @@ const MIGRATED_PATHS = new Set([
   '/',
   '/requirements',
   '/tools/planner',
+  '/tools/decomposition',
   '/result',
   '/settings',
   '/testing',
@@ -9,8 +10,8 @@ const MIGRATED_PATHS = new Set([
 
 /**
  * Pages currently served by React.
- * During migration, links to other routes must use a full page load so Flask
- * can keep serving the old page until that route is migrated.
+ * Links to unregistered routes use a full page load so Flask can keep serving
+ * compatibility/error responses.
  */
 export function isMigratedRoute(path: string): boolean {
   return MIGRATED_PATHS.has(path) || path.startsWith('/result/')

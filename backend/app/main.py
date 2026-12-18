@@ -314,7 +314,12 @@ def _remember(plan: dict, plan_id: str | None = None) -> str:
     return plan_id
 
 
-install_task_decomposition(app, save_plan=_remember, get_plan=lambda plan_id: store.get(plan_id))
+install_task_decomposition(
+    app,
+    save_plan=_remember,
+    get_plan=lambda plan_id: store.get(plan_id),
+    frontend_index=_frontend_index,
+)
 
 
 @app.get("/tools/taskplan/<task_plan_id>/import")

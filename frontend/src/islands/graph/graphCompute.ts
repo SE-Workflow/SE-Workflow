@@ -1,8 +1,7 @@
 // @ts-nocheck
-/* Graph computation ported from frontend/static/js/app/result.js during the
- * React Flow migration. Keep it behavior-compatible with the legacy page until
- * the legacy script is removed. The function intentionally mutates `plan`,
- * matching the legacy computePlan contract.
+/* Graph computation originally ported from frontend/static/js/app/result.js
+ * during the React Flow migration. Keep it behavior-compatible with the legacy
+ * computePlan contract. The function intentionally mutates `plan`.
  */
 
 export interface ComputePlanOptions {
