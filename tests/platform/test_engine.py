@@ -1022,6 +1022,16 @@ class RoutesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("LLM_API_KEY", response.get_json()["error"])
 
+    def test_settings_prompts_api(self) -> None:
+        response = self.client.get("/api/settings/prompts")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertTrue(payload["prompt_version"])
+        self.assertTrue(payload["decompose"]["system"])
+        self.assertTrue(payload["decompose"]["user"])
+        self.assertTrue(payload["orchestrate"]["system"])
+        self.assertTrue(payload["orchestrate"]["user"])
+
 
 if __name__ == "__main__":
     unittest.main()

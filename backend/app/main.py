@@ -596,9 +596,7 @@ def api_plan_orchestration(plan_id: str):
     return jsonify(external_snapshot(result))
 
 
-@app.get("/settings")
-def settings_page():
-    settings = load_settings()
+def _settings_prompts() -> dict:
     decompose_messages = build_decompose_messages(
         "（示例需求）我要做一个小红书",
         agent_catalog_text(),
@@ -610,14 +608,31 @@ def settings_page():
         '[{"id":"T01","name":"需求澄清","module":"规划","priority":"P0","effort":2,"suggested_agent":"pm"}]',
         agent_catalog_text(),
     )
+    return {
+        "prompt_version": PROMPT_VERSION,
+        "decompose": {
+            "system": decompose_messages[0]["content"],
+            "user": decompose_messages[1]["content"],
+        },
+        "orchestrate": {
+            "system": orchestrate_messages[0]["content"],
+            "user": orchestrate_messages[1]["content"],
+        },
+    }
+
+
+@app.get("/settings")
+def settings_page():
+    settings = load_settings()
+    prompts = _settings_prompts()
     return render_template(
         "app/settings.html",
         settings=settings.public(),
-        decompose_system=decompose_messages[0]["content"],
-        decompose_user=decompose_messages[1]["content"],
-        orchestrate_system=orchestrate_messages[0]["content"],
-        orchestrate_user=orchestrate_messages[1]["content"],
-        prompt_version=PROMPT_VERSION,
+        decompose_system=prompts["decompose"]["system"],
+        decompose_user=prompts["decompose"]["user"],
+        orchestrate_system=prompts["orchestrate"]["system"],
+        orchestrate_user=prompts["orchestrate"]["user"],
+        prompt_version=prompts["prompt_version"],
     )
 
 
@@ -1158,6 +1173,11 @@ def api_llm_test():
 def api_settings():
     settings = load_settings()
     return jsonify(settings.public())
+
+
+@app.get("/api/settings/prompts")
+def api_settings_prompts():
+    return jsonify(_settings_prompts())
 
 
 @app.get("/api/health")
