@@ -9,13 +9,14 @@
     GET  /                     输入页（需求 + 示例 + LLM 配置状态）
     POST /analyze              提交需求 → 生成工作流程图 → 跳转结果页
     GET  /result/<plan_id>     结果页（工作流程图 / 任务分解 / 编排文档）
-    GET  /result/<plan_id>/orchestration-report  编排报告 HTML（读取保存的快照）
+    GET  /result/<plan_id>/orchestration-report  React 排期报告页（结果页 iframe / 新窗口共用）
     GET  /settings             LLM 配置状态 / 测试连接 / Prompt 预览
 
 API：
     POST /api/analyze          生成方案（JSON）
     GET  /api/plan/<plan_id>   读取方案
     GET  /api/plan/<plan_id>/orchestration  当前任务图的编排快照
+    GET  /api/plan/<plan_id>/orchestration-report  React 报告页数据
     GET/PUT /api/plan/<plan_id>/document    读取 / 保存编排文档
     POST /api/plan/<plan_id>/document/regenerate  重新生成编排文档
     POST /api/plan/<plan_id>/execution/start|step|stop|decision  任务执行
@@ -98,6 +99,7 @@ from backend.shared.engine.orchestrator_bridge import (
     ensure_schedule_snapshot,
     external_snapshot,
     orchestrate_from_plan,
+    report_payload,
     render_report,
 )
 
@@ -651,26 +653,69 @@ def result(plan_id: str):
     return response
 
 
-@app.get("/result/<plan_id>/orchestration-report")
-def orchestration_report(plan_id: str):
-    """完整 HEFT 可视化报告：可独立打开，也嵌入结果页「Agent 排期」Tab。"""
+def _orchestration_report_result(plan_id: str):
+    """加载 plan 并计算报告结果，返回 (result, kind, exception)。"""
     plan = store.get(plan_id)
     if plan is None:
-        return Response(
-            "<h1>方案不存在或已过期</h1>",
-            status=404,
-            mimetype="text/html; charset=utf-8",
-        )
+        return None, "missing", None
     try:
         snapshot = plan.get("orchestration")
         needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
         plan = ensure_schedule_snapshot(plan)
         if needs_snapshot and plan.get("orchestration"):
             store.save(plan_id, plan)
-        result = orchestrate_from_plan(plan)
-        html = render_report(result)
+        return orchestrate_from_plan(plan), "", None
     except ExternalOrchestrationError as exc:
         LOGGER.warning("生成 Agent 编排报告失败：%s", exc.message)
+        return None, "external", exc
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.exception("生成 Agent 编排报告失败")
+        return None, "internal", exc
+
+
+@app.get("/result/<plan_id>/orchestration-report")
+def orchestration_report_page(plan_id: str):
+    """结果页排期 Tab 与“新窗口打开”共用的独立 React 报告页。"""
+    plan = store.get(plan_id)
+    if plan is None:
+        return (
+            render_template(
+                "app/message.html",
+                title="方案已过期",
+                message="该方案不存在或已被清理，请回到首页重新输入需求生成。",
+                settings=load_settings().public(),
+            ),
+            404,
+        )
+    return _frontend_index()
+
+
+@app.get("/api/plan/<plan_id>/orchestration-report")
+def api_plan_orchestration_report(plan_id: str):
+    """React 报告页使用的数据接口；字段与旧 HTML 报告内嵌 DATA 一致。"""
+    result, kind, exc = _orchestration_report_result(plan_id)
+    if kind == "missing":
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    if kind == "external":
+        return jsonify({**exc.as_dict(), "error": exc.message}), 502
+    if kind == "internal":
+        return jsonify({"error": "生成 Agent 编排报告失败", "detail": str(exc)[:400]}), 500
+    report = jsonify(report_payload(result))
+    report.headers["Cache-Control"] = "no-store"
+    return report
+
+
+@app.get("/api/plan/<plan_id>/orchestration-report.html")
+def orchestration_report(plan_id: str):
+    """保留给 v1 API 和已有脚本的完整 HTML 报告。"""
+    result, kind, exc = _orchestration_report_result(plan_id)
+    if kind == "missing":
+        return Response(
+            "<h1>方案不存在或已过期</h1>",
+            status=404,
+            mimetype="text/html; charset=utf-8",
+        )
+    if kind == "external":
         return Response(
             "<h1>Agent 编排报告生成失败</h1><p>"
             + html_escape(exc.message + (f"；{exc.hint}" if exc.hint else ""))
@@ -678,8 +723,7 @@ def orchestration_report(plan_id: str):
             status=502,
             mimetype="text/html; charset=utf-8",
         )
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.exception("生成 Agent 编排报告失败")
+    if kind == "internal":
         return Response(
             "<h1>Agent 编排报告生成失败</h1><p>"
             + html_escape(str(exc)[:400])
@@ -687,6 +731,7 @@ def orchestration_report(plan_id: str):
             status=500,
             mimetype="text/html; charset=utf-8",
         )
+    html = render_report(result)
     return Response(
         html,
         mimetype="text/html; charset=utf-8",

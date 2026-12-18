@@ -1,5 +1,6 @@
 import { createBrowserRouter, type RouteObject } from 'react-router-dom'
 import { AppShell } from './AppShell'
+import { ReportRoute } from './ReportRoute'
 import { DecompositionPage } from '../pages/DecompositionPage'
 import { HomePage } from '../pages/HomePage'
 import { NotFoundPage } from '../pages/NotFoundPage'
@@ -22,6 +23,10 @@ export const appRoutes: RouteObject[] = [
       { path: 'testing', element: <TestingPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
+  },
+  {
+    path: 'result/:planId/orchestration-report',
+    element: <ReportRoute />,
   },
 ]
 

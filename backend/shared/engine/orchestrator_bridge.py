@@ -558,6 +558,93 @@ def render_report(result: ExternalOrchestrationResult) -> str:
     return render_plan_html(result.plan, result.tasks, result.agents)
 
 
+def _report_task_view(task) -> dict:
+    priority = getattr(task.priority, "value", task.priority)
+    return {
+        "id": task.id,
+        "name": task.name,
+        "description": task.description,
+        "module": task.module,
+        "priority": priority,
+        "effort": task.effort,
+        "acceptance": task.acceptance,
+        "suggested_agent": task.suggested_agent,
+        "required_skills": list(task.required_skills),
+        "resources": dict(task.resources),
+        "release_time": task.release_time,
+        "deadline": task.deadline,
+        "optimistic": task.optimistic,
+        "pessimistic": task.pessimistic,
+        "cost": task.cost,
+        "wbs_code": task.wbs_code,
+    }
+
+
+def _report_agent_view(agent) -> dict:
+    return {
+        "id": agent.id,
+        "name": agent.name,
+        "role": agent.role,
+        "color": agent.color,
+        "icon": agent.icon,
+        "capacity": agent.capacity,
+        "efficiency": agent.efficiency,
+        "enabled": agent.enabled,
+        "resource_capacity": dict(agent.resource_capacity),
+        "cost_weight": agent.cost_weight,
+        "available_from": agent.available_from,
+    }
+
+
+def _annotate_report_edges(plan_payload: dict) -> None:
+    """补充报告默认使用的“关键链 + 每个任务主依赖”标记。"""
+    edges = plan_payload.get("edges") or []
+    assignments = {
+        str(item.get("task_id")): item
+        for item in (plan_payload.get("assignments") or [])
+        if isinstance(item, dict)
+    }
+    incoming: dict[str, list[dict]] = {}
+    for edge in edges:
+        edge["essential"] = bool(edge.get("critical"))
+        incoming.setdefault(str(edge.get("to")), []).append(edge)
+
+    def finish_of(edge: dict) -> float:
+        assignment = assignments.get(str(edge.get("from"))) or {}
+        try:
+            return float(assignment.get("finish"))
+        except (TypeError, ValueError):
+            return 0.0
+
+    for group in incoming.values():
+        primary = sorted(
+            group,
+            key=lambda item: (
+                finish_of(item),
+                1 if item.get("critical") else 0,
+            ),
+            reverse=True,
+        )[0]
+        primary["essential"] = True
+
+
+def report_payload(result: ExternalOrchestrationResult) -> dict:
+    """返回独立排期报告页面所需的数据，字段与 HTML 报告内嵌 DATA 一致。"""
+    plan_payload = result.plan.to_dict()
+    _annotate_report_edges(plan_payload)
+    return {
+        "plan": plan_payload,
+        "tasks": {task.id: _report_task_view(task) for task in result.tasks},
+        "agents": {agent.id: _report_agent_view(agent) for agent in result.agents},
+        "extras": {
+            "quality": None,
+            "risk": None,
+            "execution": None,
+            "tradeoffs": None,
+        },
+    }
+
+
 def external_snapshot(result: ExternalOrchestrationResult) -> dict:
     """给前端/API 的精简外部编排快照。"""
     return {

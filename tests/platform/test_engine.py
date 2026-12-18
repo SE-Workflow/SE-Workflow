@@ -38,6 +38,7 @@ from backend.shared.engine.orchestrator_bridge import (  # noqa: E402
     apply_schedule_to_plan,
     external_snapshot,
     orchestrate_from_plan,
+    report_payload,
     render_report,
 )
 from backend.shared.engine.schema import (  # noqa: E402
@@ -795,6 +796,10 @@ class OrchestratorBridgeTests(unittest.TestCase):
         result = orchestrate_from_plan(self.plan)
         html = render_report(result)
         self.assertIn("Agent 编排可视化报告", html)
+        data_match = re.search(r"const DATA = (.*?);\s*\n", html, re.S)
+        self.assertIsNotNone(data_match)
+        legacy_data = json.loads(data_match.group(1))
+        self.assertEqual(report_payload(result), legacy_data)
         snapshot = external_snapshot(result)
         self.assertEqual(snapshot["version"], "1.2.0")
         self.assertEqual(snapshot["mode"], "algorithmic")
@@ -959,10 +964,29 @@ class RoutesTests(unittest.TestCase):
             "/api/analyze", json={"requirement": "我要做一个小红书", "mock": True}
         ).get_json()
         plan_id = created["plan_id"]
-        report = self.client.get(f"/result/{plan_id}/orchestration-report")
+        page = self.client.get(f"/result/{plan_id}/orchestration-report")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("text/html", page.mimetype)
+        self.assertIn('<div id="root"></div>', page.get_data(as_text=True))
+
+        report = self.client.get(f"/api/plan/{plan_id}/orchestration-report.html")
         self.assertEqual(report.status_code, 200)
         self.assertIn("text/html", report.mimetype)
         self.assertIn("Agent 编排可视化报告", report.get_data(as_text=True))
+        self.assertEqual(report.headers.get("Cache-Control"), "no-store")
+
+        report_data = self.client.get(f"/api/plan/{plan_id}/orchestration-report")
+        self.assertEqual(report_data.status_code, 200)
+        self.assertEqual(report_data.headers.get("Cache-Control"), "no-store")
+        data_payload = report_data.get_json()
+        self.assertEqual(set(data_payload), {"plan", "tasks", "agents", "extras"})
+        self.assertTrue(data_payload["plan"]["assignments"])
+        self.assertTrue(data_payload["tasks"])
+        self.assertTrue(data_payload["agents"])
+
+        v1_report = self.client.get(f"/api/v1/plans/{plan_id}/report")
+        self.assertEqual(v1_report.status_code, 200)
+        self.assertIn("Agent 编排可视化报告", v1_report.get_data(as_text=True))
 
         snapshot = self.client.get(f"/api/plan/{plan_id}/orchestration")
         self.assertEqual(snapshot.status_code, 200)
@@ -970,6 +994,13 @@ class RoutesTests(unittest.TestCase):
         self.assertEqual(payload["mode"], "algorithmic")
         self.assertTrue(payload["metrics"].get("makespan"))
         self.assertTrue(payload["plan"]["assignments"])
+
+    def test_orchestration_report_missing_plan(self) -> None:
+        page = self.client.get("/result/not-a-plan/orchestration-report")
+        self.assertEqual(page.status_code, 404)
+        report_data = self.client.get("/api/plan/not-a-plan/orchestration-report")
+        self.assertEqual(report_data.status_code, 404)
+        self.assertIn("error", report_data.get_json())
 
     def test_document_and_execution_api(self) -> None:
         created = self.client.post(

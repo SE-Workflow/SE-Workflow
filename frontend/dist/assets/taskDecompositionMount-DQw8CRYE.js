@@ -1,1 +1,0 @@
-import{n as e}from"./rolldown-runtime-Dl_DZoUm.js";import{B as t,G as n,c as r,t as i,u as a}from"./index-DsRk9q3D.js";import{t as o}from"./TaskDecompositionIsland-C_idk5Mc.js";var s=e(n(),1),c=r(),l=t();function u(e){c.createRoot(e).render(l.jsx(s.StrictMode,{children:l.jsx(a,{theme:i,children:l.jsx(o,{planId:e.dataset.planId||``})})}))}export{u as mountTaskDecompositionIsland};

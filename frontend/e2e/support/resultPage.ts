@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import type { GraphContextPayload } from '../../src/api/graphContext'
 import { executionContextFixture } from '../../src/test/fixtures/execution'
+import { orchestrationReportFixture } from '../../src/test/fixtures/orchestrationReport'
 import {
   orchestrationDocumentFixture,
 } from '../../src/test/fixtures/orchestrationDocument'
@@ -19,6 +20,7 @@ export async function openResultPage(
     plan?: Record<string, any>
     readOnly?: boolean
     demoCase?: Record<string, any> | null
+    embedScheduleReport?: boolean
   },
 ) {
   const planId = options?.planId ?? 'result-plan'
@@ -81,6 +83,10 @@ export async function openResultPage(
       })
       return
     }
+    if (pathname === `/api/plan/${planId}/orchestration-report`) {
+      await route.fulfill({ json: orchestrationReportFixture })
+      return
+    }
     if (pathname === `/api/plan/${planId}/execution` && method === 'GET') {
       await route.fulfill({
         status: 404,
@@ -95,12 +101,14 @@ export async function openResultPage(
     }
     await route.fallback()
   })
-  await page.route(`**/result/${planId}/orchestration-report*`, (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<!doctype html><html><body><h1>排期报告</h1></body></html>',
-    }),
-  )
+  if (!options?.embedScheduleReport) {
+    await page.route(`**/result/${planId}/orchestration-report*`, (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><html><body><h1>排期报告</h1></body></html>',
+      }),
+    )
+  }
   await page.goto(`/result/${planId}`)
   await page.getByLabel('搜索任务').waitFor()
 }

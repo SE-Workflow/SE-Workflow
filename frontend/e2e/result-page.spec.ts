@@ -77,6 +77,24 @@ test.describe('React result page shell', () => {
     ).toBeVisible()
   })
 
+  test('embeds the React schedule report in the Agent schedule tab', async ({
+    page,
+  }) => {
+    await openResultPage(page, { embedScheduleReport: true })
+    await page.getByRole('tab', { name: /Agent 排期/ }).click()
+
+    const report = page.frameLocator('#schedule-report-frame')
+    await expect(
+      report.getByRole('heading', {
+        level: 1,
+        name: 'Agent 编排可视化报告',
+      }),
+    ).toBeVisible()
+    await expect(
+      report.getByRole('tab', { name: '执行甘特图' }),
+    ).toBeVisible()
+  })
+
   test('opens the JSON dialog and saves from the page header', async ({
     page,
   }) => {
