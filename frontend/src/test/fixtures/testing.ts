@@ -8,8 +8,8 @@ export const qualitySummaryFixture: QualitySummary = {
     {
       name: '平台与 V5 引擎',
       label: '平台与 V5 引擎',
-      collected: 329,
-      passed: 329,
+      collected: 331,
+      passed: 331,
     },
     {
       name: 'M1 idea2req',
@@ -30,8 +30,8 @@ export const qualitySummaryFixture: QualitySummary = {
       passed: 721,
     },
   ],
-  total_collected: 1251,
-  total_passed: 1246,
+  total_collected: 1253,
+  total_passed: 1248,
   skipped: 5,
   failed: false,
 }

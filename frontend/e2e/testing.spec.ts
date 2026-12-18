@@ -12,11 +12,11 @@ test.describe('testing page', () => {
       page.getByRole('heading', { level: 1, name: '测试与质量' }),
     ).toBeVisible()
     const metrics = page.getByRole('region', { name: '测试规模' })
-    await expect(metrics.getByText('329')).toBeVisible()
+    await expect(metrics.getByText('331')).toBeVisible()
     await expect(metrics.getByText('127')).toBeVisible()
     await expect(metrics.getByText('69')).toBeVisible()
     await expect(metrics.getByText('726')).toBeVisible()
-    await expect(metrics.getByText('1251')).toBeVisible()
+    await expect(metrics.getByText('1253')).toBeVisible()
     await expect(
       page.getByText('python -m pytest tests/quality_gate -q'),
     ).toBeVisible()

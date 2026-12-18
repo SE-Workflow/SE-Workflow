@@ -37,11 +37,11 @@ describe('TestingPage', () => {
       await screen.findByRole('heading', { level: 1, name: '测试与质量' }),
     ).toBeInTheDocument()
     const metrics = screen.getByRole('region', { name: '测试规模' })
-    expect(await within(metrics).findByText('329')).toBeInTheDocument()
+    expect(await within(metrics).findByText('331')).toBeInTheDocument()
     expect(within(metrics).getByText('127')).toBeInTheDocument()
     expect(within(metrics).getByText('69')).toBeInTheDocument()
     expect(within(metrics).getByText('726')).toBeInTheDocument()
-    expect(within(metrics).getByText('1251')).toBeInTheDocument()
+    expect(within(metrics).getByText('1253')).toBeInTheDocument()
     expect(
       screen.getByText('python -m pytest tests/quality_gate -q'),
     ).toBeInTheDocument()
