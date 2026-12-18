@@ -33,6 +33,18 @@ class TestingPageTests(unittest.TestCase):
         html = app.test_client().get("/").get_data(as_text=True)
         self.assertIn('href="/testing"', html)
 
+    def test_demo_cases_api(self) -> None:
+        response = app.test_client().get("/api/demo-cases")
+        self.assertEqual(response.status_code, 200)
+        cases = response.get_json()["cases"]
+        self.assertIn("daily-todo", {case["id"] for case in cases})
+        case = next(case for case in cases if case["id"] == "daily-todo")
+        self.assertTrue(case["title"])
+        self.assertTrue(case["summary"])
+        self.assertTrue(case["steps"])
+        self.assertNotIn("directory", case)
+        self.assertNotIn("workspace", case)
+
     def test_testing_summary_api_without_data(self) -> None:
         missing = ROOT / "data" / "_test_quality_summary_missing.json"
         with patch.object(app_module, "QUALITY_SUMMARY_FILE", missing):

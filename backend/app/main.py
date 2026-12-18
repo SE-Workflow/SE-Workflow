@@ -136,6 +136,22 @@ def _quality_summary() -> dict:
         return {"available": False, "error": "门禁统计文件格式无效"}
     return {"available": True, **payload}
 
+
+def _public_demo_cases() -> list[dict]:
+    cases = []
+    for case in list_demo_cases():
+        steps = case.get("steps")
+        cases.append(
+            {
+                "id": case["id"],
+                "title": case.get("title") or case["id"],
+                "summary": case.get("summary") or "",
+                "steps": [str(step) for step in steps] if isinstance(steps, list) else [],
+                "deliverable_label": case.get("deliverable_label") or "可运行交付物",
+            }
+        )
+    return cases
+
 from backend.features.design_spec.api import bp as requirements_blueprint, install_demo_requirements_state
 from backend.app.demo_cases import (
     case_for_plan,
@@ -499,6 +515,11 @@ def testing_page():
 @app.get("/api/testing/summary")
 def api_testing_summary():
     return jsonify(_quality_summary())
+
+
+@app.get("/api/demo-cases")
+def api_demo_cases():
+    return jsonify(cases=_public_demo_cases())
 
 
 @app.post("/analyze")
