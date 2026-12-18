@@ -16,12 +16,4 @@ describe('AppShell', () => {
     expect(screen.getByText('本地运行')).toBeInTheDocument()
   })
 
-  it('renders a migrated route placeholder without changing the URL', async () => {
-    const { router } = renderApp('/settings')
-
-    expect(
-      await screen.findByRole('heading', { level: 1, name: '设置' }),
-    ).toBeInTheDocument()
-    expect(router.state.location.pathname).toBe('/settings')
-  })
 })

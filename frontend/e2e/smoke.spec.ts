@@ -1,8 +1,10 @@
 import { expect, test } from '@playwright/test'
+import { mockSettingsApi } from './support/settings'
 
 test('renders the frontend migration shell and navigates through its routes', async ({
   page,
 }) => {
+  await mockSettingsApi(page)
   await page.goto('/')
 
   await expect(
@@ -15,6 +17,6 @@ test('renders the frontend migration shell and navigates through its routes', as
   await page.getByRole('link', { name: '设置' }).click()
   await expect(page).toHaveURL(/\/settings$/)
   await expect(
-    page.getByRole('heading', { level: 1, name: '设置' }),
+    page.getByRole('heading', { level: 1, name: 'LLM 接入与密钥安全' }),
   ).toBeVisible()
 })

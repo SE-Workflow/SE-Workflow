@@ -9,7 +9,44 @@ import {
   useTheme,
 } from '@mui/material'
 import { Link as RouterLink, Outlet, useLocation } from 'react-router-dom'
-import { NAV_ITEMS } from './navigation'
+import { isMigratedRoute } from './migratedRoutes'
+import { NAV_ITEMS, type NavItem } from './navigation'
+
+function NavButton({ item, active }: { item: NavItem; active: boolean }) {
+  const sx = {
+    position: 'relative',
+    minWidth: 0,
+    px: 1.25,
+    color: active ? 'primary.main' : 'text.secondary',
+    fontWeight: active ? 700 : 500,
+    '&::after': active
+      ? {
+          content: '""',
+          position: 'absolute',
+          left: 12,
+          right: 12,
+          bottom: -1,
+          height: 3,
+          borderRadius: 3,
+          bgcolor: 'primary.main',
+        }
+      : undefined,
+  } as const
+
+  if (isMigratedRoute(item.path)) {
+    return (
+      <Button component={RouterLink} to={item.path} size="small" sx={sx}>
+        {item.label}
+      </Button>
+    )
+  }
+
+  return (
+    <Button component="a" href={item.path} size="small" sx={sx}>
+      {item.label}
+    </Button>
+  )
+}
 
 export function AppShell() {
   const location = useLocation()
@@ -36,8 +73,8 @@ export function AppShell() {
           }}
         >
           <Stack
-            component={RouterLink}
-            to="/"
+            component="a"
+            href="/"
             direction="row"
             spacing={1.25}
             sx={{
@@ -89,35 +126,7 @@ export function AppShell() {
           >
             {NAV_ITEMS.map((item) => {
               const active = item.isActive(location.pathname)
-              return (
-                <Button
-                  key={item.path}
-                  component={RouterLink}
-                  to={item.path}
-                  size="small"
-                  sx={{
-                    position: 'relative',
-                    minWidth: 0,
-                    px: 1.25,
-                    color: active ? 'primary.main' : 'text.secondary',
-                    fontWeight: active ? 700 : 500,
-                    '&::after': active
-                      ? {
-                          content: '""',
-                          position: 'absolute',
-                          left: 12,
-                          right: 12,
-                          bottom: -1,
-                          height: 3,
-                          borderRadius: 3,
-                          bgcolor: 'primary.main',
-                        }
-                      : undefined,
-                  }}
-                >
-                  {item.label}
-                </Button>
-              )
+              return <NavButton key={item.path} item={item} active={active} />
             })}
           </Stack>
 
