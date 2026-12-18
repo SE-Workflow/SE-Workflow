@@ -3,7 +3,7 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端框架迁移进行中：工作台首页 `/`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；其他页面仍由旧 Jinja/原生 JS 提供，新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端框架迁移进行中：工作台首页 `/`、任务与编排页 `/tools/planner`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；其他页面仍由旧 Jinja/原生 JS 提供，新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -52,7 +52,7 @@ python app.py
 - 输出：TaskPlan（WBS / 工作包 / 任务 / 依赖 / 追溯矩阵 / 文档），其中 `documents.tasks_md` 是任务分解文档，`documents.orchestration_md` 是任务编排文档。
 - 结果页：`backend/shared/engine/taskplan_bridge.py` 把 TaskPlan 转成 Studio `nodes` / `edges` / `stages`，排期直接采用 M5 的资源受限结果；网页编辑保存后，`backend/shared/engine/spec2plan_runtime.py` 会把节点送回 M5 重排并重建两份文档，需求号、验收号、设计模块和来源引用都会保留。
 - 通用输入：`taskplan_service.generate_from_spec(text)` 可直接接收任意设计/需求规格正文；没有 `FR-001` 编号时，会把带“必须/不得/应当”等规范词的条目提升为 `REQ-###` 再生成，不会补造验收证据。
-- 任务与编排：`/tools/planner` 是整合后的唯一入口，同一个输入框接受模块 1 SDD Markdown、模块 1 交接 JSON 或自定义设计规格（也可上传 `.md` / `.json`）；生成后直接进入任务工作台，继续编辑任务图、查看 Agent 排期，并下载 `tasks.md`、`orchestration.md`、`TaskPlan.json`。页面下方列出最近的任务计划，旧地址 `/tools/taskplan` 会重定向到这里。
+- 任务与编排：`/tools/planner` 是整合后的唯一入口，同一个输入框接受模块 1 SDD Markdown、模块 1 交接 JSON 或自定义设计规格（也可载入 `.md` / `.json`）；生成后直接进入任务工作台，继续编辑任务图、查看 Agent 排期，并下载 `tasks.md`、`orchestration.md`、`TaskPlan.json`。页面下方列出最近的任务计划，旧地址 `/tools/taskplan` 会重定向到这里。
 - 演示：`GET /tools/taskplan/course-demo/import` 仍可打开固定的课程样例（不参与真实生成）。 [Idea2Req 工作流程](backend/features/design_spec/engine/WORKFLOW.md)
 
 ![任务分解面板](docs/images/task-decomposition.png)
@@ -67,7 +67,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
-- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、设置页和测试与质量页已迁移，其他旧页面仍正常提供。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、任务与编排页、设置页和测试与质量页已迁移，其他旧页面仍正常提供。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -657,6 +657,8 @@ SE-Workflow/
 | `GET` | `/demo/<case_id>` | 首页演示案例入口：只读回放，进入需求讨论并连接后续阶段 |
 | `GET` | `/tools/planner` | 任务与编排首页：模块 1 SDD / 自定义规格输入 + 最近计划列表 |
 | `POST` | `/tools/planner` | 生成任务计划并 302 到结果页（工作台）；支持上传 `.md` / `.json` |
+| `GET` | `/api/planner/context` | 任务与编排页默认表单、选项和最近计划 |
+| `POST` | `/api/planner/generate` | 通过表单数据生成任务计划，返回 `plan_id` 与结果页地址 |
 | `POST` | `/analyze` | 表单提交；`mode=llm` 或 `mode=mock`；成功 302 到结果页 |
 | `GET` | `/result/<plan_id>` | 结果页：任务分解 / 工作流程图 / 编排文档 / Agent 排期 / 执行任务 |
 | `GET` | `/result/<plan_id>/orchestration-report` | 编排报告 HTML，可嵌入排期标签或独立打开 |
@@ -841,7 +843,7 @@ python tests/quality_gate/run_all.py
 python -m pytest tests/platform tests/vendor -q
 ```
 
-最近一次完整本地门禁（2026-12-18）：平台与第三方 332 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
+最近一次完整本地门禁（2026-12-18）：平台与第三方 335 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
