@@ -67,6 +67,7 @@ npm run preview       # 预览构建产物
 - `src/api/client.ts` 统一处理 JSON 请求、错误信息和现有 `X-API-Key` 行为。
 - 新前端测试基础设施已接入 Vitest + Playwright。
 - `frontend/dist/` 目前由 `.gitignore` 暂时忽略；接入 Flask 路由时改为提交构建产物，保证最终用户不需安装 Node.js。
+- Flask 目前没有新增临时预览入口；为避免额外入口，静态文件服务和真实路由切换将在迁移第一个页面（设置页）时接入。
 
 ## 后续页面迁移规则
 
