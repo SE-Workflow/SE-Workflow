@@ -3,7 +3,7 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端框架迁移进行中：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；结果页的任务分解和编排文档分区已通过 React 岛接入，结果页外壳及其他分区仍由旧 Jinja/原生 JS 提供。新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端框架迁移进行中：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；结果页的任务分解、编排文档和 Agent 排期分区已通过 React 岛接入，结果页外壳及其他分区仍由旧 Jinja/原生 JS 提供。新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -67,7 +67,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
-- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、设置页和测试与质量页已迁移，结果页的任务分解和编排文档分区已通过 React 岛接入，其他旧页面仍正常提供。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、设置页和测试与质量页已迁移，结果页的任务分解、编排文档和 Agent 排期分区已通过 React 岛接入，其他旧页面仍正常提供。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -143,6 +143,8 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 - API：`GET /api/plan/<plan_id>/task-decomposition`、`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
 
 ![Agent 编排文档](docs/images/document.png)
+
+![Agent 排期甘特](docs/images/schedule.png)
 
 ![任务执行中的流程图](docs/images/execution.png)
 

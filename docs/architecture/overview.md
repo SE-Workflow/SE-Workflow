@@ -7,7 +7,7 @@
 - v1 定位：单用户、本机运行、从 GitHub 下载到本地使用。
 - 暂不做登录、用户体系和多租户。
 - 当前技术栈：后端 Python 3.11+ + Flask；前端正从 Jinja 模板 + 原生 JavaScript 迁移到 React + TypeScript + Vite + Material UI，结果页逐步使用 React Flow。
-- 目前 `/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 已由 React 接管，结果页的任务分解和编排文档分区已通过 React 岛接入，其余页面和结果页其余分区仍由旧前端承接；新前端工程位于 `frontend/src/`，按页面逐步替换，迁移完成后移除旧前端。
+- 目前 `/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 已由 React 接管，结果页的任务分解、编排文档和 Agent 排期分区已通过 React 岛接入，其余页面和结果页其余分区仍由旧前端承接；新前端工程位于 `frontend/src/`，按页面逐步替换，迁移完成后移除旧前端。
 - 目录结构迁移已完成；前端框架迁移是后续独立阶段，当前状态见 `frontend/README.md`。
 
 ## 当前目录
@@ -83,7 +83,7 @@ SE-Workflow/
 - `frontend/templates/`：尚未迁移的旧 Jinja 页面，在对应 URL 切换前继续提供服务。
 - `frontend/static/`：旧前端 CSS、JavaScript 和 `vis-network` 等资源。
 
-旧版 `result.html` 与 `result.js` 同时承载任务计划、编排和执行区域；React 迁移已按分区开始：任务分解和编排文档分区由 React 岛提供，工作流程图、Agent 排期和执行仍由旧页面承接，页面顺序和操作流程保持不变。
+旧版 `result.html` 与 `result.js` 同时承载任务计划、编排和执行区域；React 迁移已按分区开始：任务分解、编排文档和 Agent 排期分区由 React 岛提供，工作流程图和执行仍由旧页面承接，页面顺序和操作流程保持不变。
 
 ### 后端
 
