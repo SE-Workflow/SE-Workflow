@@ -3,7 +3,7 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端框架迁移进行中：工作台首页 `/`、任务与编排页 `/tools/planner`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；其他页面仍由旧 Jinja/原生 JS 提供，新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端框架迁移进行中：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；其他页面仍由旧 Jinja/原生 JS 提供，新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -67,7 +67,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
-- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、任务与编排页、设置页和测试与质量页已迁移，其他旧页面仍正常提供。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、设置页和测试与质量页已迁移，其他旧页面仍正常提供。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -671,6 +671,7 @@ SE-Workflow/
 | `POST` | `/api/analyze` | JSON `{ "requirement": "...", "mock": false }` → `{ plan_id, plan }` |
 | `GET` | `/api/demo-cases` | 首页演示案例元数据 |
 | `GET` | `/api/requirements/runs` | 最近的需求流程记录（首页“继续工作”） |
+| `GET` | `/api/requirements/example` | 需求与设计页的课程案例示例文本 |
 | `GET` | `/api/plan/<plan_id>` | 读取方案 |
 | `GET` | `/api/plan/<plan_id>/orchestration` | 当前任务图的编排快照 JSON + 指标（调试/集成） |
 | `GET` | `/api/plan/<plan_id>/document` | 读取 Agent 编排文档（不存在则生成） |
@@ -843,7 +844,7 @@ python tests/quality_gate/run_all.py
 python -m pytest tests/platform tests/vendor -q
 ```
 
-最近一次完整本地门禁（2026-12-18）：平台与第三方 335 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
+最近一次完整本地门禁（2026-12-18）：平台与第三方 336 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
