@@ -118,10 +118,23 @@ app.config["JSON_SORT_KEYS"] = False
 
 store = PlanStore()
 FRONTEND_DIST = ROOT / "frontend" / "dist"
+QUALITY_SUMMARY_FILE = ROOT / "data" / "quality_gate" / "latest.json"
 
 
 def _frontend_index():
     return send_from_directory(FRONTEND_DIST, "index.html", max_age=0)
+
+
+def _quality_summary() -> dict:
+    if not QUALITY_SUMMARY_FILE.is_file():
+        return {"available": False}
+    try:
+        payload = json.loads(QUALITY_SUMMARY_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"available": False, "error": "门禁统计文件无法读取"}
+    if not isinstance(payload, dict):
+        return {"available": False, "error": "门禁统计文件格式无效"}
+    return {"available": True, **payload}
 
 from backend.features.design_spec.api import bp as requirements_blueprint, install_demo_requirements_state
 from backend.app.demo_cases import (
@@ -481,6 +494,11 @@ def planner_from_spec():
 @app.get("/testing")
 def testing_page():
     return render_template("features/quality/testing.html", settings=load_settings().public())
+
+
+@app.get("/api/testing/summary")
+def api_testing_summary():
+    return jsonify(_quality_summary())
 
 
 @app.post("/analyze")

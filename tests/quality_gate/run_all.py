@@ -1,10 +1,12 @@
-"""全仓质量门禁：依次运行平台引擎、M1 idea2req 与 M6 测试套件并汇总。
+"""全仓质量门禁：依次运行平台引擎、M1 idea2req、M5 与 M6 测试套件并汇总。
 
-附带页面自检：frontend/templates/features/quality/testing.html 声称「用例数为当前收集值」，但数字是写死的。
-这里把实际通过数与页面数字逐一比对，不一致就明确报出，避免页面长期谎报实时状态。
+同时把本次门禁的收集数、通过数、跳过数和门禁结果写入
+data/quality_gate/latest.json，供测试与质量页面展示最近一次真实结果。
 """
+import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -30,6 +32,7 @@ SUITES = [
 ]
 TEMPLATE = ROOT / "frontend" / "templates" / "features" / "quality" / "testing.html"
 CLAIM = "用例数为当前收集值"
+SUMMARY_FILE = ROOT / "data" / "quality_gate" / "latest.json"
 
 
 class _Counter:
@@ -66,6 +69,33 @@ def main() -> int:
                                         "-p", "no:cacheprovider"], plugins=[counter]) != 0
         actual[label] = counter.collected
         passed_counts[label] = counter.passed
+
+    summary = {
+        "schema_version": 1,
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "suites": [
+            {
+                "name": name,
+                "label": label,
+                "collected": actual[label],
+                "passed": passed_counts[label],
+            }
+            for name, _paths, label in SUITES
+        ],
+        "total_collected": sum(actual.values()),
+        "total_passed": sum(passed_counts.values()),
+        "skipped": sum(actual.values()) - sum(passed_counts.values()),
+        "failed": failed,
+    }
+    try:
+        SUMMARY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SUMMARY_FILE.write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"\n门禁统计已写入 {SUMMARY_FILE.relative_to(ROOT)}")
+    except OSError as exc:
+        print(f"\n门禁统计写入失败：{exc}")
 
     declared = page_counts()
     if declared:
