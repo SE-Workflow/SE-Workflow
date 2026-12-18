@@ -93,9 +93,12 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         response = self.client.get("/tools/planner?task_plan=course-demo",follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        self.assertIn('id="task-decomposition"', html)
-        self.assertIn("decomposition-result", html)
-        self.assertIn("T01", html)
+        self.assertIn('id="task-decomposition-island"', html)
+        plan_id = response.request.path.rstrip("/").split("/")[-1]
+        payload = self.client.get(
+            f"/api/plan/{plan_id}/task-decomposition"
+        ).get_json()
+        self.assertIn("T01", [task["task_id"] for task in payload["task_plan"]["tasks"]])
 
     def test_import_route_creates_result_plan(self) -> None:
         response = self.client.get("/tools/taskplan/course-demo/import")
@@ -109,8 +112,28 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         page = self.client.get(location)
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        self.assertIn("task-decomposition", html)
-        self.assertIn("decomposition-result", html)
+        self.assertIn('id="task-decomposition-island"', html)
+        payload = self.client.get(
+            f"/api/plan/{plan_id}/task-decomposition"
+        ).get_json()
+        self.assertEqual(payload["task_plan_id"], self.task_plan["plan_id"])
+        self.assertIn("T01", [task["task_id"] for task in payload["task_plan"]["tasks"]])
+
+    def test_task_decomposition_api_provides_view_data_and_downloads(self) -> None:
+        response = self.client.get("/tools/taskplan/course-demo/import")
+        self.assertEqual(response.status_code, 302)
+        plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
+        api = self.client.get(f"/api/plan/{plan_id}/task-decomposition")
+        self.assertEqual(api.status_code, 200)
+        payload = api.get_json()
+        self.assertEqual(payload["plan_id"], plan_id)
+        self.assertEqual(payload["task_plan_id"], self.task_plan["plan_id"])
+        self.assertTrue(payload["is_demo"])
+        self.assertFalse(payload["demo_locked"])
+        self.assertTrue(payload["task_plan"]["work_packages"])
+        self.assertTrue(payload["downloads"]["tasks_md"].startswith("/tools/"))
+        self.assertIn("doc=tasks", payload["downloads"]["tasks_md"])
+        self.assertEqual(self.client.get("/api/plan/missing-plan/task-decomposition").status_code, 404)
 
     def test_workspace_is_overview_and_decomposition_links_use_planner(self):
         home=self.client.get('/').get_data(as_text=True)

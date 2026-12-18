@@ -2,6 +2,9 @@
 
 {% block title %}工作流程图 · {{ plan.requirement.raw[:32] }}{% endblock %}
 {% block body_class %}page-result{% endblock %}
+{% block head_extra %}
+  {% for href in frontend_entry_assets.styles %}<link rel="stylesheet" href="{{ href }}">{% endfor %}
+{% endblock %}
 
 {% block nav_actions %}
 <button class="btn-ghost btn-nav" type="button" id="btn-json" title="查看底层 JSON">JSON</button>
@@ -189,7 +192,7 @@
   </div><!-- /pane-graph -->
 
   <div class="view-pane" id="pane-decompose" role="tabpanel" aria-labelledby="tab-decompose" hidden>
-    {% include "task_decomposition_panel.html" %}
+    <div id="task-decomposition-island" data-plan-id="{{ plan_id }}"></div>
   </div><!-- /pane-decompose -->
 
   <div class="view-pane" id="pane-document" role="tabpanel" aria-labelledby="tab-document" hidden>
@@ -343,4 +346,5 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='vendor/vis-network.min.js') }}"></script>
 <script src="{{ url_for('static', filename='js/app/result.js') }}" defer></script>
+{% for src in frontend_entry_assets.scripts %}<script type="module" src="{{ src }}"></script>{% endfor %}
 {% endblock %}

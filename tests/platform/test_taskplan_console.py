@@ -163,7 +163,12 @@ class TaskplanConsoleTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         body = result.get_data(as_text=True)
         self.assertIn("任务分解", body)
-        self.assertIn("下载任务分解文档", body)
+        self.assertIn('id="task-decomposition-island"', body)
+        plan_id = location.split("#", 1)[0].rstrip("/").split("/")[-1]
+        panel = self.client.get(
+            f"/api/plan/{plan_id}/task-decomposition"
+        ).get_json()
+        self.assertIn("tasks_md", panel["downloads"])
 
     def test_unified_planner_accepts_custom_spec(self) -> None:
         response = self.client.post(

@@ -8,6 +8,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%E2%97%88%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace.css') }}">
+  {% block head_extra %}{% endblock %}
   <script>
   // 统一 API 鉴权配套：同源 /api/ 请求自动携带浏览器本地保存的 X-API-Key；
   // 收到 401 时提示输入一次并重试。Key 只存在操作者浏览器 localStorage，

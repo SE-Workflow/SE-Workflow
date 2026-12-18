@@ -33,6 +33,7 @@ import json
 import logging
 import os
 import mimetypes
+import re
 from datetime import datetime
 from html import escape as html_escape
 from pathlib import Path
@@ -123,6 +124,22 @@ QUALITY_SUMMARY_FILE = ROOT / "data" / "quality_gate" / "latest.json"
 
 def _frontend_index():
     return send_from_directory(FRONTEND_DIST, "index.html", max_age=0)
+
+
+def _frontend_entry_assets() -> dict:
+    """Assets of the main Vite entry, also used to mount React islands in old pages."""
+    try:
+        html = (FRONTEND_DIST / "index.html").read_text(encoding="utf-8")
+    except OSError:
+        return {"scripts": [], "styles": []}
+    return {
+        "styles": re.findall(
+            r'<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"', html
+        ),
+        "scripts": re.findall(
+            r'<script[^>]*type="module"[^>]*src="([^"]+)"', html
+        ),
+    }
 
 
 def _quality_summary() -> dict:
@@ -620,8 +637,7 @@ def result(plan_id: str):
         agents_catalog=[
             {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
         ],
-        task_decomposition=panel_context_for_plan(plan),
-        decomposition_origin="result",
+        frontend_entry_assets=_frontend_entry_assets(),
         prompt_version=PROMPT_VERSION,
         task_projects=store.recent(),
         demo_locked=bool(demo_case or is_demo_plan(plan)),
@@ -765,6 +781,61 @@ def api_get_plan(plan_id: str):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
     return jsonify({"plan_id": plan_id, "plan": plan})
+
+
+@app.get("/api/plan/<plan_id>/task-decomposition")
+def api_plan_task_decomposition(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    context = panel_context_for_plan(plan)
+    task_plan_id = context.get("plan_id") or ""
+    downloads = None
+    if task_plan_id:
+        downloads = {
+            "tasks_md": url_for(
+                "decomposition.download",
+                plan_id=task_plan_id,
+                fmt="md",
+                doc="tasks",
+            ),
+            "orchestration_md": url_for(
+                "decomposition.download",
+                plan_id=task_plan_id,
+                fmt="md",
+                doc="orchestration",
+            ),
+            "json": url_for(
+                "decomposition.download",
+                plan_id=task_plan_id,
+                fmt="json",
+            ),
+        }
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "task_plan_id": task_plan_id,
+            "task_plan": context.get("plan"),
+            "is_demo": bool(context.get("is_demo")),
+            "demo_available": bool(context.get("demo_available")),
+            "design": context.get("design"),
+            "design_notice": context.get("design_notice"),
+            "error": context.get("error") or "",
+            "origin": "result",
+            "demo_locked": bool(
+                demo_case_for_plan(plan) or is_demo_plan(plan)
+            ),
+            "downloads": downloads,
+            "import_url": url_for("planner_page"),
+            "demo_plan_url": url_for(
+                "planner_page",
+                task_plan="course-demo",
+                _anchor="task-decomposition",
+            ),
+        }
+    )
 
 
 @app.route("/api/plan/<plan_id>", methods=["PUT", "POST"])
