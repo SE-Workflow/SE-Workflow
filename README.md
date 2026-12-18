@@ -839,7 +839,7 @@ python tests/quality_gate/run_all.py
 python -m pytest tests/platform tests/vendor -q
 ```
 
-最近一次完整本地门禁（2026-12-18）：平台与第三方 329 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
+最近一次完整本地门禁（2026-12-18）：平台与第三方 331 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
