@@ -392,22 +392,34 @@ def _planner_home(*, form: dict | None = None, error: str = ""):
     )
 
 
-@app.get("/tools/planner")
-def planner_page():
-    if request.args.get('run') and request.args.get('version'):
-        return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version'],
-                                design=request.args.get('design')))
-    if request.args.get('task_plan'):
-        return redirect(url_for('taskplan_import', task_plan_id=request.args['task_plan']))
-    requested = request.args.get('plan_id')
-    if requested:
-        return redirect(url_for('result', plan_id=requested, _anchor='decompose'))
-    return _planner_home()
+def _planner_context_payload() -> dict:
+    from backend.integrations.se_workflow_studio import taskplan_console as console
+
+    return {
+        "form": console.default_form(),
+        "granularities": [
+            {"value": "coarse", "label": "粗粒度（模块级任务）"},
+            {"value": "medium", "label": "中粒度（默认）"},
+            {"value": "fine", "label": "细粒度（子任务更多）"},
+        ],
+        "input_modes": [
+            {"value": "auto", "label": "自动识别 Markdown / 交接 JSON"},
+            {"value": "markdown", "label": "按设计规格 Markdown 处理"},
+            {"value": "handoff", "label": "按模块 1 交接 JSON 处理"},
+        ],
+        "max_chars": console.MAX_INPUT_CHARS,
+        "plans": [
+            {
+                "plan_id": row["id"],
+                "title": row.get("title") or "未命名任务",
+                "demo": bool(row.get("demo")),
+            }
+            for row in store.recent()[:12]
+        ],
+    }
 
 
-@app.post("/tools/planner")
-def planner_generate():
-    """统一入口：模块 1 SDD、自定义规格或交接 JSON → 任务计划 → 工作台。"""
+def _planner_generation_attempt() -> tuple[dict, str | None, str, int]:
     from backend.integrations.se_workflow_studio import taskplan_console as console
 
     form = console.parse_form()
@@ -421,24 +433,52 @@ def planner_generate():
         plan = plan_from_taskplan(bundle.task_plan)
         plan_id = _remember(plan)
     except console.ConsoleError as exc:
-        return _planner_home(form=form, error=exc.message), exc.status
+        return form, None, exc.message, exc.status
     except ValueError as exc:
-        return (
-            _planner_home(
-                form=form,
-                error=f"设计规格无法生成任务计划：{str(exc)[:500]}",
-            ),
-            400,
-        )
+        return form, None, f"设计规格无法生成任务计划：{str(exc)[:500]}", 400
     except Exception as exc:  # noqa: BLE001 - 页面给出可诊断错误
-        return (
-            _planner_home(
-                form=form,
-                error=f"生成失败：{str(exc)[:500]}",
-            ),
-            500,
-        )
+        return form, None, f"生成失败：{str(exc)[:500]}", 500
+    return form, plan_id, "", 200
+
+
+@app.get("/tools/planner")
+def planner_page():
+    if request.args.get('run') and request.args.get('version'):
+        return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version'],
+                                design=request.args.get('design')))
+    if request.args.get('task_plan'):
+        return redirect(url_for('taskplan_import', task_plan_id=request.args['task_plan']))
+    requested = request.args.get('plan_id')
+    if requested:
+        return redirect(url_for('result', plan_id=requested, _anchor='decompose'))
+    return _frontend_index()
+
+
+@app.post("/tools/planner")
+def planner_generate():
+    """统一入口：模块 1 SDD、自定义规格或交接 JSON → 任务计划 → 工作台。"""
+    form, plan_id, error, status = _planner_generation_attempt()
+    if error:
+        return _planner_home(form=form, error=error), status
     response = redirect(url_for("result", plan_id=plan_id, _anchor="decompose"))
+    response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
+    return response
+
+
+@app.get("/api/planner/context")
+def api_planner_context():
+    return jsonify(_planner_context_payload())
+
+
+@app.post("/api/planner/generate")
+def api_planner_generate():
+    _, plan_id, error, status = _planner_generation_attempt()
+    if error:
+        return jsonify(error=error), status
+    response = jsonify(
+        plan_id=plan_id,
+        redirect=url_for("result", plan_id=plan_id, _anchor="decompose"),
+    )
     response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
     return response
 

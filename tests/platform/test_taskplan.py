@@ -131,11 +131,11 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         from backend.shared.engine.store import PlanStore
         with tempfile.TemporaryDirectory() as directory, patch('backend.app.main.store',PlanStore(Path(directory))):
             client=app_module.app.test_client()
-            empty=client.get('/tools/planner')
+            empty=client.get('/api/planner/context')
             self.assertEqual(empty.status_code,200)
-            empty_html=empty.get_data(as_text=True)
-            self.assertIn('还没有可以继续的任务',empty_html)
-            self.assertIn('name="spec_text"',empty_html)
+            empty_payload=empty.get_json()
+            self.assertEqual(empty_payload['plans'],[])
+            self.assertIn('spec_text',empty_payload['form'])
             plan=plan_from_taskplan(self.task_plan)
             app_module.store.save('first-project',plan)
             import copy
@@ -143,9 +143,9 @@ class TaskDecompositionPanelTests(unittest.TestCase):
             viewed=client.get('/result/first-project')
             self.assertIn('切换项目',viewed.get_data(as_text=True))
             self.assertIn('last_task_plan=',viewed.headers['Set-Cookie'])
-            home=client.get('/tools/planner')
+            home=client.get('/api/planner/context')
             self.assertEqual(home.status_code,200)
-            self.assertIn('first-project',home.get_data(as_text=True))
+            self.assertIn('first-project',[item['plan_id'] for item in home.get_json()['plans']])
             switched=client.get('/tools/planner?plan_id=second-project',follow_redirects=True)
             self.assertIn('second-project',switched.request.path)
             self.assertEqual(client.get('/tools/planner').status_code,200)

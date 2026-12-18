@@ -899,7 +899,7 @@ class RoutesTests(unittest.TestCase):
         self.assertIn('<div id="root"></div>', index.get_data(as_text=True))
         planner = self.client.get("/tools/planner",follow_redirects=True)
         self.assertEqual(planner.status_code, 200)
-        self.assertIn("任务分解", planner.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>', planner.get_data(as_text=True))
         settings = self.client.get("/settings")
         self.assertEqual(settings.status_code, 200)
         settings_html = settings.get_data(as_text=True)

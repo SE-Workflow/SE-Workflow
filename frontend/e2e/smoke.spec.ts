@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test'
 import { mockSettingsApi } from './support/settings'
 import { mockHomeApi } from './support/home'
+import { mockPlannerApi } from './support/planner'
 
 test('renders the frontend migration shell and navigates through its routes', async ({
   page,
 }) => {
   await mockHomeApi(page)
   await mockSettingsApi(page)
+  await mockPlannerApi(page)
   await page.goto('/')
 
   await expect(
@@ -26,5 +28,11 @@ test('renders the frontend migration shell and navigates through its routes', as
   await expect(page).toHaveURL(/\/$/)
   await expect(
     page.getByRole('heading', { level: 1, name: /从一个想法/ }),
+  ).toBeVisible()
+
+  await page.getByRole('link', { name: '任务与编排' }).click()
+  await expect(page).toHaveURL(/\/tools\/planner$/)
+  await expect(
+    page.getByRole('heading', { level: 1, name: '任务分解与编排' }),
   ).toBeVisible()
 })
