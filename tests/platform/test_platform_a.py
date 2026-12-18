@@ -48,10 +48,7 @@ class RequirementsPlatformTests(unittest.TestCase):
         home=self.client.get('/').get_data(as_text=True)
         self.assertIn('<div id="root"></div>', home)
         workspace=self.client.get('/requirements').get_data(as_text=True)
-        self.assertIn('id="create-form"',workspace)
-        self.assertIn('next-step-help',workspace)
-        self.assertIn('id="a-focus"',workspace)
-        self.assertIn('id="download-version"',workspace)
+        self.assertIn('<div id="root"></div>', workspace)
         response = self.client.post('/api/requirements/runs', json={"idea": "课程管理系统", "mode": "mock"})
         self.assertEqual(response.status_code, 202, response.get_json())
         run_id = response.get_json()['run_id']
@@ -151,6 +148,11 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/requirements/runs/not-a-run').status_code,409)
         self.assertEqual(self.client.get('/tools/planner',follow_redirects=True).status_code,200)
 
+    def test_requirements_example_api(self):
+        response = self.client.get('/api/requirements/example')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('智能课程管理系统', response.get_json()['text'])
+
     def test_resume_exhausted_stage_uses_configured_or_explicit_limit(self):
         modules = platform_a.modules()
         config, workflow = modules["config"], modules["workflow"]
@@ -177,7 +179,6 @@ class RequirementsPlatformTests(unittest.TestCase):
             records.save(state, "test_review_budget_exhausted")
 
         endpoint = f"/api/requirements/runs/{run_id}"
-        self.assertIn('id="retry-max-stage-calls"', self.client.get("/requirements").get_data(as_text=True))
         with patch.object(config, "load_settings", return_value=configured), patch.object(platform_a, "launch") as launch:
             approved = self.client.post(endpoint + "/respond", json=approval["gate"] | {
                 "action": "approve-proposal", "actor": "测试者", "note": "确认方案",

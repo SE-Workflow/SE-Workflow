@@ -265,8 +265,9 @@ def page():
             install_demo_case(demo_id)
         except Exception:  # noqa: BLE001 - 页面仍可打开已保存的其他流程
             logging.getLogger(__name__).exception("装入需求演示案例失败：%s", demo_id)
-    example = (MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
-    return render_template("features/design_spec/requirements.html", mock_example=example)
+    from backend.app.main import _frontend_index
+
+    return _frontend_index()
 
 
 @bp.get("/api/requirements/runs")
@@ -276,6 +277,15 @@ def runs():
         s = store().load(row["run_id"])
         result.append({**row, "idea": s.raw_idea, "mode": s.mode, "busy": s.run_id in _active})
     return jsonify(runs=result)
+
+
+@bp.get("/api/requirements/example")
+def example():
+    try:
+        text = (MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
+    except OSError:
+        text = ""
+    return jsonify(text=text)
 
 
 @bp.post("/api/requirements/runs")
