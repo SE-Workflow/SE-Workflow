@@ -838,7 +838,7 @@ python tests/quality_gate/run_all.py
 python -m pytest tests/platform tests/vendor -q
 ```
 
-最近一次完整本地门禁（2026-12-17）：平台与第三方 328 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。页面自检仍会报告既有的展示数字偏差：平台 318/328、M6 725/726、合计 1239/1250。
+最近一次完整本地门禁（2026-12-18）：平台与第三方 329 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。页面自检仍会报告既有的展示数字偏差：平台 318/329、M6 725/726、合计 1239/1251。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
