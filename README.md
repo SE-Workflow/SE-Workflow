@@ -3,7 +3,7 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端框架迁移进行中：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；结果页的任务分解、编排文档和 Agent 排期分区已通过 React 岛接入，结果页外壳及其他分区仍由旧 Jinja/原生 JS 提供。新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端框架迁移进行中：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；结果页的任务分解、编排文档、Agent 排期和执行分区已通过 React 岛接入，结果页外壳和工作流程图仍由旧 Jinja/原生 JS 提供。新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -67,7 +67,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
-- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、设置页和测试与质量页已迁移，结果页的任务分解、编排文档和 Agent 排期分区已通过 React 岛接入，其他旧页面仍正常提供。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、设置页和测试与质量页已迁移，结果页的任务分解、编排文档、Agent 排期和执行分区已通过 React 岛接入，其他旧页面仍正常提供。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -140,13 +140,13 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
 - **执行门禁分两种模式**：模拟执行只检查任务与依赖结构（节点唯一、无环、结构校验未失败），conditional 计划也可以演示推进；真实 HTTP 执行必须 `validation_result.execution_ready=true`（零验收、审计/发布 blocked 会被 409 拒绝），可先通过结果页或 `/api/plan/<id>/approval` 记录 reviewer/scope 人工放行。`passed=false` 的计划在两种模式下都不允许执行。
 - 相关代码：`backend/shared/engine/orchestrator_bridge.py`、`backend/shared/engine/agent_document.py`、`backend/shared/engine/execution_runtime.py`、`backend/shared/engine/pipeline.py`、`backend/app/main.py`、`frontend/templates/app/result.html`、`frontend/static/js/app/result.js`。
-- API：`GET /api/plan/<plan_id>/task-decomposition`、`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
+- API：`GET /api/plan/<plan_id>/task-decomposition`、`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`GET /api/plan/<plan_id>/execution-context`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
 
 ![Agent 编排文档](docs/images/document.png)
 
 ![Agent 排期甘特](docs/images/schedule.png)
 
-![任务执行中的流程图](docs/images/execution.png)
+![任务执行面板](docs/images/execution.png)
 
 ![人工干预](docs/images/human-intervention.png)
 
@@ -685,6 +685,7 @@ SE-Workflow/
 | `POST` | `/api/plan/<plan_id>/execution/stop` | 停止执行 |
 | `POST` | `/api/plan/<plan_id>/execution/decision` | 人工决定 `{ "option": "retry｜skip｜abort", "note": "..." }` |
 | `GET` | `/api/plan/<plan_id>/execution` | 读取当前执行状态 |
+| `GET` | `/api/plan/<plan_id>/execution-context` | 读取执行方式、执行门禁、演示只读和人工放行条件 |
 | `GET` | `/api/plan/<plan_id>/execution/workspace` | 列出 Agent 工作区文件（真实执行 / 演示记录） |
 | `GET` | `/api/plan/<plan_id>/execution/file?path=...` | 读取或下载工作区文件 |
 | `GET` | `/api/plan/<plan_id>/execution/workspace.zip` | 下载工作区 ZIP（不含 .git 与缓存） |
@@ -847,7 +848,7 @@ python tests/quality_gate/run_all.py
 python -m pytest tests/platform tests/vendor -q
 ```
 
-最近一次完整本地门禁（2026-12-18）：平台与第三方 338 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
+最近一次完整本地门禁（2026-12-18）：平台与第三方 339 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
