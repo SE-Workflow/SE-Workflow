@@ -7,7 +7,7 @@
 - v1 定位：单用户、本机运行、从 GitHub 下载到本地使用。
 - 暂不做登录、用户体系和多租户。
 - 当前技术栈：后端 Python 3.11+ + Flask；前端正从 Jinja 模板 + 原生 JavaScript 迁移到 React + TypeScript + Vite + Material UI，结果页后续使用 React Flow。
-- 目前 `/settings`、`/testing` 已由 React 接管，其余页面仍由旧前端承接；新前端工程位于 `frontend/src/`，按页面逐步替换，迁移完成后移除旧前端。
+- 目前 `/`、`/settings`、`/testing` 已由 React 接管，其余页面仍由旧前端承接；新前端工程位于 `frontend/src/`，按页面逐步替换，迁移完成后移除旧前端。
 - 目录结构迁移已完成；前端框架迁移是后续独立阶段，当前状态见 `frontend/README.md`。
 
 ## 当前目录
@@ -77,7 +77,7 @@ SE-Workflow/
 
 ### 前端
 
-- `frontend/src/`：React + TypeScript 新前端，目前包含应用外壳、路由、Material UI 主题、API 请求层和已迁移的设置页、测试与质量页。
+- `frontend/src/`：React + TypeScript 新前端，目前包含应用外壳、路由、Material UI 主题、API 请求层和已迁移的首页、设置页、测试与质量页。
 - `frontend/dist/`：构建后的前端资源，随仓库提交；Flask 用它提供 `/settings` 和 `/assets/`。
 - `frontend/e2e/`：Playwright 浏览器流程测试。
 - `frontend/templates/`：尚未迁移的旧 Jinja 页面，在对应 URL 切换前继续提供服务。
