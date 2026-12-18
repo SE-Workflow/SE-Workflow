@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你参与 SE-Workflow Studio。本项目后端使用 Python + Flask；前端正在从 Jinja 模板 + 原生 JavaScript 迁移到 React + TypeScript + Vite + Material UI。
+感谢你参与 SE-Workflow Studio。本项目后端使用 Python + Flask；前端主要页面已迁移到 React + TypeScript + Vite + Material UI，结果为 React + React Flow，旧 Jinja 仅保留错误页和已确认的表单兼容响应。
 
 开始修改前，建议先阅读：
 
@@ -12,7 +12,6 @@
 
 - Python 3.10+；CI 使用 Python 3.11 和 3.12。
 - 开发新前端需要 Node.js 22.12+ 和 npm；最终用户按确认方案只安装 Python，使用仓库提供的构建产物运行。
-- 旧 JS 测试可选；执行前需要 Node.js，直接运行 `node tests/frontend/test_requirement_decision.js` 即可。
 - 真实模型调用需要配置一个可用的 LLM API Key；不配置时可以使用 Mock 模式。
 
 ## 拉取仓库到本地
@@ -66,13 +65,13 @@ npm run dev
 当前主要目录：
 
 - `frontend/src/`：React + TypeScript 新前端；`frontend/e2e/`：Playwright 测试。
-- `frontend/templates/`、`frontend/static/`：尚未迁移的旧 Jinja/原生 JS 页面，在对应路由切换前继续提供服务。
+- `frontend/templates/`、`frontend/static/`：保留的旧错误页、兼容表单和基础样式；主要页面和旧页面 JavaScript 已移除。
 - `backend/app/`：Flask 平台壳、路由注册、API 网关和演示案例注册。
 - `backend/shared/config/`：配置、Prompt、Agent 与规则数据。
 - `backend/shared/engine/`：当前平台共享引擎，内部模块暂未拆分。
 - `backend/features/`：需求/设计、任务计划、任务执行、测试与质量等功能入口。
 - `vendor/`：第三方代码；`reference/`：M2-M4 参考实现。
-- `tests/`：平台、前端、第三方和质量门禁测试。
+- `tests/`：平台、第三方和质量门禁测试；前端测试位于 `frontend/src/**/*.test.tsx` 与 `frontend/e2e/`。
 - `data/`、`workspaces/`：运行时目录，不应提交；`examples/`、`demo_cases/`、`deliverables/` 保持顶层独立。
 
 更完整的目录说明见 [结构总览](docs/architecture/overview.md)。新增代码请遵循现有功能边界，不要直接把某个功能的内部实现导入到另一个功能中。
@@ -100,12 +99,6 @@ python -m pytest tests/platform tests/vendor -q
 python -m pytest backend/features/design_spec/engine/tests -q
 python -m pytest backend/features/task_planning/engine/tests -q
 python -m pytest tests/quality_gate -q
-```
-
-如果修改了旧前端 JS，还可以运行：
-
-```powershell
-node tests/frontend/test_requirement_decision.js
 ```
 
 如果修改了 React 新前端：

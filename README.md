@@ -3,13 +3,13 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端框架迁移进行中：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、设置页 `/settings`、测试与质量页 `/testing` 和结果页 `/result/<plan_id>` 已迁移到 React + Material UI；结果页工作流程图使用 React Flow。新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端主要页面已迁移到 React + Material UI：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、任务生成页 `/tools/decomposition`、设置页 `/settings`、测试与质量页 `/testing` 和结果页 `/result/<plan_id>`；结果页工作流程图使用 React Flow。旧 Jinja 仅保留错误页和已确认的兼容表单响应；新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
 ## 工作台与页面主题
 
-旧页面继续使用 Studio 紫色主题和公共模板；已迁移的 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明、演示案例和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 用于继续已有项目，`/settings` 用于配置。结果页提供任务分解、工作流程图、编排文档、Agent 排期和执行任务。排期甘特图支持在结果页查看或单独打开。
+保留的旧兼容表单和错误响应继续使用 Studio 紫色基础模板；主要 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明、演示案例和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 用于继续已有项目，`/tools/decomposition` 用于从已审批需求/设计交接进入任务生成，`/settings` 用于配置。结果页提供任务分解、工作流程图、编排文档、Agent 排期和执行任务。排期甘特图支持在结果页查看或单独打开。
 
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
@@ -19,7 +19,7 @@
 
 设计获批后可在 `/tools/planner` 直接加载指定的 SRS 与 SDD，再由 M5（Spec2Plan）在进程内完成任务分解与资源受限编排。结果保留需求、设计与任务的关联，来源修订后显示过期提示。手动输入任务需求和离线 Mock 预览仍可从编排工作台进入。 [六阶段使用说明](backend/features/design_spec/engine/WORKFLOW.md)
 
-公共主题由 `frontend/templates/app/base.html` 与 `frontend/static/css/` 提供。`frontend/templates/features/design_spec/requirements_panel.html` 与 `frontend/static/js/features/design_spec/requirements.js` 根据 `backend/features/design_spec/api.py` 返回的合法动作展示人工操作。
+已迁移 React 页面的主题由 `frontend/src/theme.ts` 与 Material UI 提供；旧兼容表单、错误响应仍使用 `frontend/templates/app/base.html` 与 `frontend/static/css/`。需求与设计的人工操作由 `frontend/src/pages/RequirementsPage.tsx` 根据 `backend/features/design_spec/api.py` 返回的合法动作展示。
 
 验证命令见「测试与质量」。集成测试使用 Mock 和本地假模型服务。
 
@@ -52,10 +52,10 @@ python app.py
 - 输出：TaskPlan（WBS / 工作包 / 任务 / 依赖 / 追溯矩阵 / 文档），其中 `documents.tasks_md` 是任务分解文档，`documents.orchestration_md` 是任务编排文档。
 - 结果页：`backend/shared/engine/taskplan_bridge.py` 把 TaskPlan 转成 Studio `nodes` / `edges` / `stages`，排期直接采用 M5 的资源受限结果；网页编辑保存后，`backend/shared/engine/spec2plan_runtime.py` 会把节点送回 M5 重排并重建两份文档，需求号、验收号、设计模块和来源引用都会保留。
 - 通用输入：`taskplan_service.generate_from_spec(text)` 可直接接收任意设计/需求规格正文；没有 `FR-001` 编号时，会把带“必须/不得/应当”等规范词的条目提升为 `REQ-###` 再生成，不会补造验收证据。
-- 任务与编排：`/tools/planner` 是整合后的唯一入口，同一个输入框接受模块 1 SDD Markdown、模块 1 交接 JSON 或自定义设计规格（也可载入 `.md` / `.json`）；生成后直接进入任务工作台，继续编辑任务图、查看 Agent 排期，并下载 `tasks.md`、`orchestration.md`、`TaskPlan.json`。页面下方列出最近的任务计划，旧地址 `/tools/taskplan` 会重定向到这里。
+- 任务与编排：`/tools/planner` 是统一输入入口，同一个输入框接受模块 1 SDD Markdown、模块 1 交接 JSON 或自定义设计规格（也可载入 `.md` / `.json`）；生成后直接进入任务工作台，继续编辑任务图、查看 Agent 排期，并下载 `tasks.md`、`orchestration.md`、`TaskPlan.json`。从已审批需求/设计交接进入时使用 React 任务生成页 `/tools/decomposition`，页面下方列出最近的任务计划，旧地址 `/tools/taskplan` 会重定向到 `/tools/planner`。
 - 演示：`GET /tools/taskplan/course-demo/import` 仍可打开固定的课程样例（不参与真实生成）。 [Idea2Req 工作流程](backend/features/design_spec/engine/WORKFLOW.md)
 
-![任务分解面板](docs/images/task-decomposition.png)
+![任务生成页](docs/images/task-decomposition.png)
 
 ![结果页任务分解 Tab](docs/images/task-decomposition-result.png)
 
@@ -67,7 +67,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
-- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、设置页、测试与质量页和结果页已迁移，其他旧页面仍正常提供。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、任务生成页、设置页、测试与质量页和结果页已迁移，旧兼容表单与错误响应仍保留。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -581,13 +581,11 @@ SE-Workflow/
 │  ├─ src/                        # 新前端 React + TypeScript 源码
 │  ├─ e2e/                        # Playwright 测试
 │  ├─ dist/                       # 构建后的前端资源（随仓库提交）
-│  ├─ templates/                  # 迁移中的旧 Jinja 页面
+│  ├─ templates/                  # 保留的旧 Jinja 错误页和表单兼容响应
 │  │  ├─ app/
 │  │  └─ features/
-│  └─ static/                     # 迁移中的旧前端静态资源
-│     ├─ css/
-│     ├─ js/app/                  # 尚未迁移的旧页面交互
-│     └─ js/features/             # design_spec / task_planning
+│  └─ static/                     # 保留的旧基础样式（兼容表单/错误页）
+│     └─ css/
 │
 ├─ backend/
 │  ├─ README.md
@@ -607,7 +605,6 @@ SE-Workflow/
 ├─ tests/
 │  ├─ platform/                   # 平台测试
 │  ├─ vendor/                     # 第三方引擎测试
-│  ├─ frontend/                   # 浏览器 JS 测试
 │  └─ quality_gate/               # 质量门禁与 run_all.py
 ├─ docs/
 │  ├─ guides/                     # 操作流程、任务执行流程说明
@@ -660,10 +657,12 @@ SE-Workflow/
 | `POST` | `/tools/planner` | 生成任务计划并 302 到结果页（工作台）；支持上传 `.md` / `.json` |
 | `GET` | `/api/planner/context` | 任务与编排页默认表单、选项和最近计划 |
 | `POST` | `/api/planner/generate` | 通过表单数据生成任务计划，返回 `plan_id` 与结果页地址 |
+| `GET` | `/api/planner/decomposition/context` | 读取已审批需求、设计交接和任务生成页上下文 |
+| `POST` | `/api/planner/decomposition` | 按已审批需求/设计交接生成任务计划，返回 `plan_id` 与结果页地址 |
 | `POST` | `/analyze` | 表单提交；`mode=llm` 或 `mode=mock`；成功 302 到结果页 |
 | `GET` | `/result/<plan_id>` | 结果页：任务分解 / 工作流程图 / 编排文档 / Agent 排期 / 执行任务 |
 | `GET` | `/result/<plan_id>/orchestration-report` | 编排报告 HTML，可嵌入排期标签或独立打开 |
-| `GET` | `/tools/decomposition` | 验证指定的已审批规格并打开任务生成页 |
+| `GET` | `/tools/decomposition` | 返回 React 任务生成页；无效或未审批来源仍由服务端拒绝 |
 | `GET` | `/tools/taskplan/course-demo/import` | 打开固定的课程演示计划 |
 | `GET` | `/tools/decomposition/<plan_id>/download/<fmt>` | 下载 TaskPlan JSON / Markdown；`?doc=tasks｜orchestration` 选择文档 |
 | `GET` | `/testing` | 测试与质量面板 / 一键测试说明 |
@@ -848,7 +847,7 @@ python tests/quality_gate/run_all.py
 python -m pytest tests/platform tests/vendor -q
 ```
 
-最近一次完整本地门禁（2026-12-18）：平台与第三方 340 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
+最近一次完整本地门禁（2026-12-18）：平台与第三方 340 passed、M1 127 passed、M5 通过、M6 722 passed（4 skipped, 1 xfailed），合计 1263 collected，门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；

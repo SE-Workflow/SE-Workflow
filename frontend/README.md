@@ -1,10 +1,10 @@
 # 前端目录
 
-SE-Workflow 的前端正在从 Jinja 模板 + 原生 JavaScript 迁移到 **React + TypeScript + Vite + Material UI**；结果页工作流程图使用 **React Flow**。
+SE-Workflow 的主要页面已从 Jinja 模板 + 原生 JavaScript 迁移到 **React + TypeScript + Vite + Material UI**；结果页工作流程图使用 **React Flow**。旧 Jinja 仅保留错误页和已确认的后端表单兼容响应。
 
-当前已迁移 **工作台首页 `/`**、**需求与设计页 `/requirements`**、**任务与编排页 `/tools/planner`**、**设置页 `/settings`**、**测试与质量页 `/testing`** 和**结果页 `/result/<plan_id>`** 到 React + Material UI；结果页工作流程图使用 React Flow。React 工程、路由、API 请求层和测试基础设施已经建立。
+当前已迁移 **工作台首页 `/`**、**需求与设计页 `/requirements`**、**任务与编排页 `/tools/planner`**、**任务生成页 `/tools/decomposition`**、**设置页 `/settings`**、**测试与质量页 `/testing`** 和**结果页 `/result/<plan_id>`** 到 React + Material UI；结果页工作流程图使用 React Flow。React 工程、路由、API 请求层和测试基础设施已经建立。
 
-最终目标是：页面 URL、页面顺序和操作流程不变，按页面逐步替换，全部迁移完成后删除剩余旧前端模板和旧 JS，不再保留旧版入口。
+页面 URL、页面顺序和操作流程保持不变；旧前端模板和旧原生 JS 已清理，只保留错误响应、兼容表单和独立 Agent 排期报告明确要求保留的服务端能力。
 
 ## 目录
 
@@ -20,22 +20,21 @@ frontend/
 │  ├─ main.tsx                    # React 挂载入口
 │  ├─ theme.ts                    # Material UI 主题
 │  ├─ app/                        # 路由、应用外壳和导航
-│  ├─ pages/                      # 页面（首页、需求与设计页、任务与编排页、设置页、测试与质量页、结果页）
+│  ├─ pages/                      # 页面（首页、需求与设计页、任务与编排页、任务生成页、设置页、测试与质量页、结果页）
 │  ├─ islands/                    # 结果页分区组件（结果图、任务分解、编排文档、Agent 排期、执行；也可独立挂载测试）
 │  ├─ api/                        # API 请求基础层
 │  └─ test/                       # 测试工具和 setup
 ├─ e2e/                           # Playwright 端到端测试
 ├─ public/                        # 浏览器静态资源（favicon 等）
-├─ templates/                     # 迁移中的旧 Jinja 模板
-└─ static/                        # 迁移中的旧前端 CSS/JS
+├─ templates/                     # 保留的旧 Jinja 错误页和表单兼容响应
+└─ static/                        # 保留的旧基础 CSS（兼容表单/错误页）
 ```
 
-旧页面目录：
+保留的旧页面文件：
 
-- `templates/app/`：旧基础布局、首页、工作台、设置和提示页。
-- `templates/features/`：需求与设计、任务生成、测试与质量页面。
-- `static/js/app/`、`static/js/features/`：旧原生 JavaScript。
-- `static/css/`：尚未迁移页面的旧样式。
+- `templates/app/`：旧基础布局、错误提示页和旧表单错误回退页。
+- `templates/features/task_planning/tasks_empty.html`：旧自定义规格表单的错误回退页。
+- `static/css/`：旧错误页和兼容表单使用的基础样式；旧页面 JavaScript 已移除。
 
 ## 开发命令
 
@@ -58,18 +57,19 @@ npm run build         # TypeScript 检查 + Vite 生产构建
 npm run preview       # 预览构建产物
 ```
 
-`npm run dev` 用于开发新 React 页面：`/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 和 `/result/<plan_id>` 可预览；结果页还需要本地 Flask 提供 API 和方案数据。其他未迁移页面继续通过根目录的 `python app.py` 访问；开发代理把 `/api` 请求转发到 `http://127.0.0.1:5000`。
+`npm run dev` 用于开发新 React 页面：`/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing` 和 `/result/<plan_id>` 可预览；任务生成页和结果页还需要本地 Flask 提供 API、需求记录和方案数据。旧错误页和兼容表单继续通过根目录的 `python app.py` 访问；开发代理把 `/api` 请求转发到 `http://127.0.0.1:5000`。
 
 ## 当前迁移状态
 
-- `/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 和 `/result/<plan_id>` 已由 React 接管；其他现有 URL 仍由旧页面提供。
+- `/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing` 和 `/result/<plan_id>` 已由 React 接管；主要页面迁移完成，旧 Jinja 仅保留错误响应和已确认的兼容表单。
+- 任务生成页保留从已审批需求/设计交接进入生成、`request_id` 幂等、`sessionStorage` 状态恢复、错误重试、来源规格和手动输入入口；旧 `task_generation.html`、`task_generation.js` 已移除。
 - 结果页的五个 Tab、React Flow 工作流程图、任务/连线编辑、保存/导出/还原/重排、任务追溯和执行状态机均已由 React 实现；旧 `result.html`、`result.js` 与 vis-network 资源已移除。
-- 新工程当前包含首页、需求与设计页、任务与编排页、设置页、测试与质量页和其他页面的迁移占位页。
-- 旧 `templates/`、`static/` 在剩余页面完成迁移前不要删除；结果页旧模板和旧脚本已删除。
+- 新工程包含首页、需求与设计页、任务与编排页、任务生成页、设置页、测试与质量页和结果页；React 内部未知路径显示页面不存在，服务端 404 和兼容表单继续使用旧错误页，`/demo/<case_id>` 继续由 Flask 做服务端跳转。
+- 旧 `templates/`、`static/` 仅服务错误页和兼容表单；旧页面脚本、旧任务面板模板、旧任务生成脚本和旧浏览器 JS 测试已移除。
 - `src/api/client.ts` 统一处理 JSON 请求、错误信息和现有 `X-API-Key` 行为。
 - 新前端测试基础设施已接入 Vitest + Playwright。
 - `frontend/dist/` 已随仓库提交，保证最终用户不需安装 Node.js；前端代码变更后需要重新构建并提交构建产物。
-- Flask 已为 `/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 和 `/result/<plan_id>` 提供 React 页面，并在 `/assets/` 提供构建资源；未迁移页面仍走旧 Jinja 路由。
+- Flask 已为 `/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing` 和 `/result/<plan_id>` 提供 React 页面，并在 `/assets/` 提供构建资源；旧 Jinja 路由仅用于错误响应和兼容表单。
 - `main.tsx` 保留各分区根的独立挂载入口，供组件级 E2E harness 使用；正常访问已迁移页面会直接加载 React 应用路由。结果页由 `ResultPage` 组合分区组件，不再由旧模板注入岛根节点。
 - 执行状态机位于 `src/pages/result/ResultExecutionController.ts`，负责启动、步进、轮询、停止和人工决定；结果页通过 `window.__SE_WORKFLOW__` 适配层向既有分区组件提供当前执行状态和方案状态。
 
@@ -79,7 +79,7 @@ npm run preview       # 预览构建产物
 2. 一次只替换一个页面或一个明确的页面分区，并补对应测试。
 3. 使用 Material UI；结果页流程图使用 React Flow，并保留拖动、编辑、重排、关键路径、坐标保存等现有行为。
 4. 真实模型/执行相关流程保留人工验收，自动化测试使用 Mock 或固定数据。
-5. 全量完成后删除剩余旧模板和旧 JS，不保留旧版入口。
+5. 已确认的旧表单兼容、重定向、下载和独立排期报告继续保留；不再增加可见的旧版入口，旧页面资源按清单清理。
 6. 新页面接管路由后，把路径登记到 `src/app/migratedRoutes.ts`；同时让 Flask 对应路由返回 `frontend/dist/index.html`，并重新构建、提交 `frontend/dist/`。
 
 项目内的结构说明见 [结构总览](../docs/architecture/overview.md)。

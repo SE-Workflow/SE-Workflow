@@ -107,3 +107,8 @@
 | 4 | `72e3e69` | `style(features) : 按功能迁移业务模块和第三方代码` |
 | 5 | `ab133d7` | `style(tests) : 整理测试与质量门禁目录` |
 | 6 | 本次提交 | `docs(project) : 更新项目说明并完成结构迁移` |
+
+## 后续变化
+
+- 前端页面迁移收口后，旧 `tests/frontend/` 浏览器 JS 测试已移除；前端测试统一由 `frontend/src/**/*.test.tsx`（Vitest）和 `frontend/e2e/`（Playwright）承担。
+- 旧前端模板、旧页面 JavaScript、旧任务生成脚本和旧任务分解面板资源已清理；错误页、已确认的表单兼容响应、重定向/下载接口和独立 Agent 排期报告继续保留。

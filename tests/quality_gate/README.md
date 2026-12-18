@@ -9,7 +9,7 @@
 在仓库根执行：
 
 ```powershell
-python -m pytest tests/quality_gate -q      # 721 通过 + 4 默认跳过 + 1 已知缺陷 xfail
+python -m pytest tests/quality_gate -q      # 722 通过 + 4 默认跳过 + 1 已知缺陷 xfail
 python tests/quality_gate/run_all.py              # 全仓质量门禁 + 页面数字自检
 ```
 
