@@ -1,10 +1,11 @@
-"""全仓质量门禁：依次运行平台引擎、M1 idea2req 与 M6 测试套件并汇总。
+"""全仓质量门禁：依次运行平台引擎、M1 idea2req、M5 与 M6 测试套件并汇总。
 
-附带页面自检：frontend/templates/features/quality/testing.html 声称「用例数为当前收集值」，但数字是写死的。
-这里把实际通过数与页面数字逐一比对，不一致就明确报出，避免页面长期谎报实时状态。
+同时把本次门禁的收集数、通过数、跳过数和门禁结果写入
+data/quality_gate/latest.json，供测试与质量页面展示最近一次真实结果。
 """
-import re
+import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -28,8 +29,7 @@ SUITES = [
     ),
     ("M6 测试模块", (ROOT / "tests" / "quality_gate",), "M6 测试模块"),
 ]
-TEMPLATE = ROOT / "frontend" / "templates" / "features" / "quality" / "testing.html"
-CLAIM = "用例数为当前收集值"
+SUMMARY_FILE = ROOT / "data" / "quality_gate" / "latest.json"
 
 
 class _Counter:
@@ -46,14 +46,6 @@ class _Counter:
             self.passed += 1
 
 
-def page_counts() -> dict[str, int]:
-    if not TEMPLATE.is_file():
-        return {}
-    text = TEMPLATE.read_text(encoding="utf-8")
-    return {label: int(number) for number, label in
-            re.findall(r"<b>(\d+)</b><span>([^<]+)</span>", text)}
-
-
 def main() -> int:
     failed = False
     actual: dict[str, int] = {}
@@ -67,25 +59,32 @@ def main() -> int:
         actual[label] = counter.collected
         passed_counts[label] = counter.passed
 
-    declared = page_counts()
-    if declared:
-        total = sum(actual.values())
-        drift = [(label, declared[label], actual[label]) for label in actual
-                 if label in declared and declared[label] != actual[label]]
-        if "合计用例" in declared and declared["合计用例"] != total:
-            drift.append(("合计用例", declared["合计用例"], total))
-        if drift:
-            claims_live = CLAIM in TEMPLATE.read_text(encoding="utf-8")
-            print("\n页面自检：frontend/templates/features/quality/testing.html 数字与实际不符"
-                  + ("（且页面标称「" + CLAIM + "」）" if claims_live else ""))
-            for label, shown, real in drift:
-                print(f"  · {label}：页面 {shown}，实际 {real}")
-        else:
-            print("\n页面自检：testing.html 数字与实际一致")
-        skipped = sum(actual.values()) - sum(passed_counts.values())
-        if skipped:
-            print(f"说明：共收集 {sum(actual.values())} 例，其中 {skipped} 例未实际执行"
-                  f"（默认跳过的真实模式冒烟与已记录缺陷的 xfail）")
+    summary = {
+        "schema_version": 1,
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "suites": [
+            {
+                "name": name,
+                "label": label,
+                "collected": actual[label],
+                "passed": passed_counts[label],
+            }
+            for name, _paths, label in SUITES
+        ],
+        "total_collected": sum(actual.values()),
+        "total_passed": sum(passed_counts.values()),
+        "skipped": sum(actual.values()) - sum(passed_counts.values()),
+        "failed": failed,
+    }
+    try:
+        SUMMARY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SUMMARY_FILE.write_text(
+            json.dumps(summary, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"\n门禁统计已写入 {SUMMARY_FILE.relative_to(ROOT)}")
+    except OSError as exc:
+        print(f"\n门禁统计写入失败：{exc}")
 
     print("\n门禁结果：" + ("全部通过" if not failed else "存在失败，禁止合入"))
     return 0 if not failed else 1

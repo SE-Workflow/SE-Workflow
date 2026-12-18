@@ -9,13 +9,14 @@
     GET  /                     输入页（需求 + 示例 + LLM 配置状态）
     POST /analyze              提交需求 → 生成工作流程图 → 跳转结果页
     GET  /result/<plan_id>     结果页（工作流程图 / 任务分解 / 编排文档）
-    GET  /result/<plan_id>/orchestration-report  编排报告 HTML（读取保存的快照）
+    GET  /result/<plan_id>/orchestration-report  React 排期报告页（结果页 iframe / 新窗口共用）
     GET  /settings             LLM 配置状态 / 测试连接 / Prompt 预览
 
 API：
     POST /api/analyze          生成方案（JSON）
     GET  /api/plan/<plan_id>   读取方案
     GET  /api/plan/<plan_id>/orchestration  当前任务图的编排快照
+    GET  /api/plan/<plan_id>/orchestration-report  React 报告页数据
     GET/PUT /api/plan/<plan_id>/document    读取 / 保存编排文档
     POST /api/plan/<plan_id>/document/regenerate  重新生成编排文档
     POST /api/plan/<plan_id>/execution/start|step|stop|decision  任务执行
@@ -33,11 +34,23 @@ import json
 import logging
 import os
 import mimetypes
+import re
 from datetime import datetime
 from html import escape as html_escape
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, redirect, render_template, request, url_for, make_response, send_file
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    make_response,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    send_from_directory,
+    url_for,
+)
 
 from backend.shared.config import (
     AGENTS,
@@ -86,6 +99,7 @@ from backend.shared.engine.orchestrator_bridge import (
     ensure_schedule_snapshot,
     external_snapshot,
     orchestrate_from_plan,
+    report_payload,
     render_report,
 )
 
@@ -106,6 +120,65 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 app.config["JSON_SORT_KEYS"] = False
 
 store = PlanStore()
+FRONTEND_DIST = ROOT / "frontend" / "dist"
+QUALITY_SUMMARY_FILE = ROOT / "data" / "quality_gate" / "latest.json"
+
+
+def _frontend_index():
+    return send_from_directory(FRONTEND_DIST, "index.html", max_age=0)
+
+
+def _source_design_for_plan(plan: dict) -> dict | None:
+    source = (plan.get("task_decomposition") or {}).get("source")
+    context = source.get("context") if isinstance(source, dict) else None
+    handoff = (
+        context.get("design_handoff") if isinstance(context, dict) else None
+    )
+    if not isinstance(handoff, dict):
+        return None
+    run_id = str(handoff.get("workflow_id") or "")
+    version = str(handoff.get("design_version") or "")
+    label = str(
+        handoff.get("design_artifact_id")
+        or (f"设计 V{version}" if version else "")
+    )
+    url = ""
+    if re.fullmatch(r"[0-9a-f]{32}", run_id) and re.fullmatch(
+        r"[1-9]\d*", version
+    ):
+        url = (
+            f"/api/requirements/runs/{run_id}/artifacts/design/{version}"
+            "?format=md"
+        )
+    return {"label": label, "url": url}
+
+
+def _quality_summary() -> dict:
+    if not QUALITY_SUMMARY_FILE.is_file():
+        return {"available": False}
+    try:
+        payload = json.loads(QUALITY_SUMMARY_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"available": False, "error": "门禁统计文件无法读取"}
+    if not isinstance(payload, dict):
+        return {"available": False, "error": "门禁统计文件格式无效"}
+    return {"available": True, **payload}
+
+
+def _public_demo_cases() -> list[dict]:
+    cases = []
+    for case in list_demo_cases():
+        steps = case.get("steps")
+        cases.append(
+            {
+                "id": case["id"],
+                "title": case.get("title") or case["id"],
+                "summary": case.get("summary") or "",
+                "steps": [str(step) for step in steps] if isinstance(steps, list) else [],
+                "deliverable_label": case.get("deliverable_label") or "可运行交付物",
+            }
+        )
+    return cases
 
 from backend.features.design_spec.api import bp as requirements_blueprint, install_demo_requirements_state
 from backend.app.demo_cases import (
@@ -183,6 +256,33 @@ def _demo_plan_locked(plan_id: str) -> bool:
     return case_for_plan(plan_id) is not None or is_demo_plan(store.get(plan_id))
 
 
+def _prepare_result_plan(plan_id: str) -> tuple[dict | None, dict | None]:
+    """Load the plan and make sure the result page has its snapshots ready."""
+    plan = store.get(plan_id)
+    if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
+        return None, None
+    demo_case = demo_case_for_plan(plan)
+    if demo_case is not None and AGENT_EXECUTION_MANAGER.get(plan_id) is None:
+        try:
+            install_demo_case(demo_case["id"])
+            plan = store.get(plan_id) or plan
+        except Exception:  # noqa: BLE001 - 页面仍可展示计划
+            LOGGER.exception("演示案例执行记录装入失败：%s", plan_id)
+    snapshot = plan.get("orchestration")
+    needs_snapshot = (
+        not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
+    )
+    plan = ensure_schedule_snapshot(plan)
+    if needs_snapshot and plan.get("orchestration"):
+        store.save(plan_id, plan)
+    if needs_agent_document(plan):
+        plan["agent_document"] = generate_agent_document(plan)
+        store.save(plan_id, plan)
+    return plan, demo_case
+
+
 # ----------------------------------------------------------------------
 # 页面辅助
 # ----------------------------------------------------------------------
@@ -216,7 +316,12 @@ def _remember(plan: dict, plan_id: str | None = None) -> str:
     return plan_id
 
 
-install_task_decomposition(app, save_plan=_remember, get_plan=lambda plan_id: store.get(plan_id))
+install_task_decomposition(
+    app,
+    save_plan=_remember,
+    get_plan=lambda plan_id: store.get(plan_id),
+    frontend_index=_frontend_index,
+)
 
 
 @app.get("/tools/taskplan/<task_plan_id>/import")
@@ -296,7 +401,7 @@ def _is_api() -> bool:
 # ----------------------------------------------------------------------
 @app.get("/")
 def index():
-    return render_template("app/workspace.html", demo_cases=list_demo_cases())
+    return _frontend_index()
 
 
 @app.get("/demo/<case_id>")
@@ -347,22 +452,34 @@ def _planner_home(*, form: dict | None = None, error: str = ""):
     )
 
 
-@app.get("/tools/planner")
-def planner_page():
-    if request.args.get('run') and request.args.get('version'):
-        return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version'],
-                                design=request.args.get('design')))
-    if request.args.get('task_plan'):
-        return redirect(url_for('taskplan_import', task_plan_id=request.args['task_plan']))
-    requested = request.args.get('plan_id')
-    if requested:
-        return redirect(url_for('result', plan_id=requested, _anchor='decompose'))
-    return _planner_home()
+def _planner_context_payload() -> dict:
+    from backend.integrations.se_workflow_studio import taskplan_console as console
+
+    return {
+        "form": console.default_form(),
+        "granularities": [
+            {"value": "coarse", "label": "粗粒度（模块级任务）"},
+            {"value": "medium", "label": "中粒度（默认）"},
+            {"value": "fine", "label": "细粒度（子任务更多）"},
+        ],
+        "input_modes": [
+            {"value": "auto", "label": "自动识别 Markdown / 交接 JSON"},
+            {"value": "markdown", "label": "按设计规格 Markdown 处理"},
+            {"value": "handoff", "label": "按模块 1 交接 JSON 处理"},
+        ],
+        "max_chars": console.MAX_INPUT_CHARS,
+        "plans": [
+            {
+                "plan_id": row["id"],
+                "title": row.get("title") or "未命名任务",
+                "demo": bool(row.get("demo")),
+            }
+            for row in store.recent()[:12]
+        ],
+    }
 
 
-@app.post("/tools/planner")
-def planner_generate():
-    """统一入口：模块 1 SDD、自定义规格或交接 JSON → 任务计划 → 工作台。"""
+def _planner_generation_attempt() -> tuple[dict, str | None, str, int]:
     from backend.integrations.se_workflow_studio import taskplan_console as console
 
     form = console.parse_form()
@@ -376,24 +493,52 @@ def planner_generate():
         plan = plan_from_taskplan(bundle.task_plan)
         plan_id = _remember(plan)
     except console.ConsoleError as exc:
-        return _planner_home(form=form, error=exc.message), exc.status
+        return form, None, exc.message, exc.status
     except ValueError as exc:
-        return (
-            _planner_home(
-                form=form,
-                error=f"设计规格无法生成任务计划：{str(exc)[:500]}",
-            ),
-            400,
-        )
+        return form, None, f"设计规格无法生成任务计划：{str(exc)[:500]}", 400
     except Exception as exc:  # noqa: BLE001 - 页面给出可诊断错误
-        return (
-            _planner_home(
-                form=form,
-                error=f"生成失败：{str(exc)[:500]}",
-            ),
-            500,
-        )
+        return form, None, f"生成失败：{str(exc)[:500]}", 500
+    return form, plan_id, "", 200
+
+
+@app.get("/tools/planner")
+def planner_page():
+    if request.args.get('run') and request.args.get('version'):
+        return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version'],
+                                design=request.args.get('design')))
+    if request.args.get('task_plan'):
+        return redirect(url_for('taskplan_import', task_plan_id=request.args['task_plan']))
+    requested = request.args.get('plan_id')
+    if requested:
+        return redirect(url_for('result', plan_id=requested, _anchor='decompose'))
+    return _frontend_index()
+
+
+@app.post("/tools/planner")
+def planner_generate():
+    """统一入口：模块 1 SDD、自定义规格或交接 JSON → 任务计划 → 工作台。"""
+    form, plan_id, error, status = _planner_generation_attempt()
+    if error:
+        return _planner_home(form=form, error=error), status
     response = redirect(url_for("result", plan_id=plan_id, _anchor="decompose"))
+    response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
+    return response
+
+
+@app.get("/api/planner/context")
+def api_planner_context():
+    return jsonify(_planner_context_payload())
+
+
+@app.post("/api/planner/generate")
+def api_planner_generate():
+    _, plan_id, error, status = _planner_generation_attempt()
+    if error:
+        return jsonify(error=error), status
+    response = jsonify(
+        plan_id=plan_id,
+        redirect=url_for("result", plan_id=plan_id, _anchor="decompose"),
+    )
     response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
     return response
 
@@ -464,7 +609,17 @@ def planner_from_spec():
 
 @app.get("/testing")
 def testing_page():
-    return render_template("features/quality/testing.html", settings=load_settings().public())
+    return _frontend_index()
+
+
+@app.get("/api/testing/summary")
+def api_testing_summary():
+    return jsonify(_quality_summary())
+
+
+@app.get("/api/demo-cases")
+def api_demo_cases():
+    return jsonify(cases=_public_demo_cases())
 
 
 @app.post("/analyze")
@@ -482,9 +637,7 @@ def analyze_route():
 
 @app.get("/result/<plan_id>")
 def result(plan_id: str):
-    plan = store.get(plan_id)
-    if plan is None:
-        plan = _ensure_demo_plan(plan_id)
+    plan, _demo_case = _prepare_result_plan(plan_id)
     if plan is None:
         return (
             render_template(
@@ -495,67 +648,74 @@ def result(plan_id: str):
             ),
             404,
         )
-    demo_case = demo_case_for_plan(plan)
-    if demo_case is not None and AGENT_EXECUTION_MANAGER.get(plan_id) is None:
-        try:
-            install_demo_case(demo_case["id"])
-            plan = store.get(plan_id) or plan
-        except Exception:  # noqa: BLE001 - 页面仍可展示计划
-            LOGGER.exception("演示案例执行记录装入失败：%s", plan_id)
-    settings = load_settings()
-    snapshot = plan.get("orchestration")
-    needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
-    plan = ensure_schedule_snapshot(plan)
-    if needs_snapshot and plan.get("orchestration"):
-        store.save(plan_id, plan)
-    if needs_agent_document(plan):
-        plan["agent_document"] = generate_agent_document(plan)
-        store.save(plan_id, plan)
-    response = make_response(render_template(
-        "app/result.html",
-        plan=plan,
-        view=build_view(plan),
-        plan_id=plan_id,
-        settings=settings.public(),
-        execution_block=execution_block(plan, settings),
-        execution_gate=execution_gate_reason(
-            plan, simulated=settings.execution_backend not in {"http", "agent"}
-        ),
-        http_gate=execution_gate_reason(plan),
-        agents_catalog=[
-            {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
-        ],
-        task_decomposition=panel_context_for_plan(plan),
-        decomposition_origin="result",
-        prompt_version=PROMPT_VERSION,
-        task_projects=store.recent(),
-        demo_locked=bool(demo_case or is_demo_plan(plan)),
-        demo_case=demo_case,
-    ))
+    response = make_response(_frontend_index())
     response.set_cookie('last_task_plan', plan_id, max_age=30*24*3600, httponly=True, samesite='Lax')
     return response
 
 
-@app.get("/result/<plan_id>/orchestration-report")
-def orchestration_report(plan_id: str):
-    """完整 HEFT 可视化报告：可独立打开，也嵌入结果页「Agent 排期」Tab。"""
+def _orchestration_report_result(plan_id: str):
+    """加载 plan 并计算报告结果，返回 (result, kind, exception)。"""
     plan = store.get(plan_id)
     if plan is None:
-        return Response(
-            "<h1>方案不存在或已过期</h1>",
-            status=404,
-            mimetype="text/html; charset=utf-8",
-        )
+        return None, "missing", None
     try:
         snapshot = plan.get("orchestration")
         needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
         plan = ensure_schedule_snapshot(plan)
         if needs_snapshot and plan.get("orchestration"):
             store.save(plan_id, plan)
-        result = orchestrate_from_plan(plan)
-        html = render_report(result)
+        return orchestrate_from_plan(plan), "", None
     except ExternalOrchestrationError as exc:
         LOGGER.warning("生成 Agent 编排报告失败：%s", exc.message)
+        return None, "external", exc
+    except Exception as exc:  # noqa: BLE001
+        LOGGER.exception("生成 Agent 编排报告失败")
+        return None, "internal", exc
+
+
+@app.get("/result/<plan_id>/orchestration-report")
+def orchestration_report_page(plan_id: str):
+    """结果页排期 Tab 与“新窗口打开”共用的独立 React 报告页。"""
+    plan = store.get(plan_id)
+    if plan is None:
+        return (
+            render_template(
+                "app/message.html",
+                title="方案已过期",
+                message="该方案不存在或已被清理，请回到首页重新输入需求生成。",
+                settings=load_settings().public(),
+            ),
+            404,
+        )
+    return _frontend_index()
+
+
+@app.get("/api/plan/<plan_id>/orchestration-report")
+def api_plan_orchestration_report(plan_id: str):
+    """React 报告页使用的数据接口；字段与旧 HTML 报告内嵌 DATA 一致。"""
+    result, kind, exc = _orchestration_report_result(plan_id)
+    if kind == "missing":
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    if kind == "external":
+        return jsonify({**exc.as_dict(), "error": exc.message}), 502
+    if kind == "internal":
+        return jsonify({"error": "生成 Agent 编排报告失败", "detail": str(exc)[:400]}), 500
+    report = jsonify(report_payload(result))
+    report.headers["Cache-Control"] = "no-store"
+    return report
+
+
+@app.get("/api/plan/<plan_id>/orchestration-report.html")
+def orchestration_report(plan_id: str):
+    """保留给 v1 API 和已有脚本的完整 HTML 报告。"""
+    result, kind, exc = _orchestration_report_result(plan_id)
+    if kind == "missing":
+        return Response(
+            "<h1>方案不存在或已过期</h1>",
+            status=404,
+            mimetype="text/html; charset=utf-8",
+        )
+    if kind == "external":
         return Response(
             "<h1>Agent 编排报告生成失败</h1><p>"
             + html_escape(exc.message + (f"；{exc.hint}" if exc.hint else ""))
@@ -563,8 +723,7 @@ def orchestration_report(plan_id: str):
             status=502,
             mimetype="text/html; charset=utf-8",
         )
-    except Exception as exc:  # noqa: BLE001
-        LOGGER.exception("生成 Agent 编排报告失败")
+    if kind == "internal":
         return Response(
             "<h1>Agent 编排报告生成失败</h1><p>"
             + html_escape(str(exc)[:400])
@@ -572,6 +731,7 @@ def orchestration_report(plan_id: str):
             status=500,
             mimetype="text/html; charset=utf-8",
         )
+    html = render_report(result)
     return Response(
         html,
         mimetype="text/html; charset=utf-8",
@@ -596,9 +756,7 @@ def api_plan_orchestration(plan_id: str):
     return jsonify(external_snapshot(result))
 
 
-@app.get("/settings")
-def settings_page():
-    settings = load_settings()
+def _settings_prompts() -> dict:
     decompose_messages = build_decompose_messages(
         "（示例需求）我要做一个小红书",
         agent_catalog_text(),
@@ -610,15 +768,27 @@ def settings_page():
         '[{"id":"T01","name":"需求澄清","module":"规划","priority":"P0","effort":2,"suggested_agent":"pm"}]',
         agent_catalog_text(),
     )
-    return render_template(
-        "app/settings.html",
-        settings=settings.public(),
-        decompose_system=decompose_messages[0]["content"],
-        decompose_user=decompose_messages[1]["content"],
-        orchestrate_system=orchestrate_messages[0]["content"],
-        orchestrate_user=orchestrate_messages[1]["content"],
-        prompt_version=PROMPT_VERSION,
-    )
+    return {
+        "prompt_version": PROMPT_VERSION,
+        "decompose": {
+            "system": decompose_messages[0]["content"],
+            "user": decompose_messages[1]["content"],
+        },
+        "orchestrate": {
+            "system": orchestrate_messages[0]["content"],
+            "user": orchestrate_messages[1]["content"],
+        },
+    }
+
+
+@app.get("/settings")
+def settings_page():
+    return _frontend_index()
+
+
+@app.get("/assets/<path:filename>")
+def frontend_asset(filename: str):
+    return send_from_directory(FRONTEND_DIST / "assets", filename, max_age=31536000)
 
 
 # ----------------------------------------------------------------------
@@ -660,6 +830,87 @@ def api_get_plan(plan_id: str):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
     return jsonify({"plan_id": plan_id, "plan": plan})
+
+
+@app.get("/api/plan/<plan_id>/task-decomposition")
+def api_plan_task_decomposition(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    context = panel_context_for_plan(plan)
+    task_plan_id = context.get("plan_id") or ""
+    downloads = None
+    if task_plan_id:
+        downloads = {
+            "tasks_md": url_for(
+                "decomposition.download",
+                plan_id=task_plan_id,
+                fmt="md",
+                doc="tasks",
+            ),
+            "orchestration_md": url_for(
+                "decomposition.download",
+                plan_id=task_plan_id,
+                fmt="md",
+                doc="orchestration",
+            ),
+            "json": url_for(
+                "decomposition.download",
+                plan_id=task_plan_id,
+                fmt="json",
+            ),
+        }
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "task_plan_id": task_plan_id,
+            "task_plan": context.get("plan"),
+            "is_demo": bool(context.get("is_demo")),
+            "demo_available": bool(context.get("demo_available")),
+            "design": context.get("design"),
+            "design_notice": context.get("design_notice"),
+            "error": context.get("error") or "",
+            "origin": "result",
+            "demo_locked": bool(
+                demo_case_for_plan(plan) or is_demo_plan(plan)
+            ),
+            "downloads": downloads,
+            "import_url": url_for("planner_page"),
+            "demo_plan_url": url_for(
+                "planner_page",
+                task_plan="course-demo",
+                _anchor="task-decomposition",
+            ),
+        }
+    )
+
+
+@app.get("/api/plan/<plan_id>/graph-context")
+def api_plan_graph_context(plan_id: str):
+    plan, demo_case = _prepare_result_plan(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    demo_locked = bool(
+        demo_case
+        or is_demo_plan(plan)
+        or case_for_plan(plan_id) is not None
+    )
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "plan": plan,
+            "view": build_view(plan),
+            "agents_catalog": [
+                {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
+            ],
+            "read_only": demo_locked,
+            "demo_locked": demo_locked,
+            "demo_case": demo_case,
+            "task_projects": store.recent(),
+        }
+    )
 
 
 @app.route("/api/plan/<plan_id>", methods=["PUT", "POST"])
@@ -813,7 +1064,15 @@ def api_plan_document(plan_id: str):
     if needs_agent_document(plan):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
-    return jsonify({"document": plan["agent_document"]})
+    return jsonify(
+        {
+            "document": plan["agent_document"],
+            "read_only": bool(
+                is_demo_plan(plan) or case_for_plan(plan_id) is not None
+            ),
+            "source_design": _source_design_for_plan(plan),
+        }
+    )
 
 
 @app.put("/api/plan/<plan_id>/document")
@@ -864,6 +1123,43 @@ def api_execution_state(plan_id: str):
     if state is None:
         return jsonify({"error": "尚未开始执行"}), 404
     return jsonify(state)
+
+
+@app.get("/api/plan/<plan_id>/execution-context")
+def api_execution_context(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    settings = load_settings()
+    simulation = settings.execution_backend not in {"http", "agent"}
+    block = execution_block(plan, settings)
+    gate = execution_gate_reason(plan, simulated=simulation)
+    http_gate = execution_gate_reason(plan)
+    validation = (
+        (plan.get("task_decomposition") or {}).get("validation_result") or {}
+    )
+    demo_locked = bool(
+        is_demo_plan(plan) or case_for_plan(plan_id) is not None
+    )
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "execution_backend": settings.execution_backend,
+            "execution_block": block,
+            "execution_gate": gate,
+            "http_gate": http_gate,
+            "demo_locked": demo_locked,
+            "can_approve": bool(
+                http_gate
+                and not block
+                and validation.get("passed") is True
+                and not demo_locked
+            ),
+            "approval": (plan.get("meta") or {}).get("approval"),
+        }
+    )
 
 
 def _execution_session(plan_id: str) -> dict | None:
@@ -1158,6 +1454,11 @@ def api_llm_test():
 def api_settings():
     settings = load_settings()
     return jsonify(settings.public())
+
+
+@app.get("/api/settings/prompts")
+def api_settings_prompts():
+    return jsonify(_settings_prompts())
 
 
 @app.get("/api/health")

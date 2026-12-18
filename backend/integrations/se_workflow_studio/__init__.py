@@ -19,7 +19,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from flask import Blueprint, Response, current_app, redirect, render_template, request, url_for
+from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, url_for
 
 from backend.shared.config import load_settings
 from backend.features.design_spec.api import checked_id, modules, store as requirement_store
@@ -33,8 +33,6 @@ bp = Blueprint(
     "decomposition",
     __name__,
     template_folder="templates",
-    static_folder="static",
-    static_url_path="/studio-addons/task-decomposition",
 )
 _preview_lock = Lock()
 
@@ -126,10 +124,11 @@ def panel_context_for_plan(plan: dict):
     }
 
 
-def install(app, *, save_plan, get_plan):
+def install(app, *, save_plan, get_plan, frontend_index):
     app.register_blueprint(bp)
     app.register_blueprint(source_bp)
     app.extensions["design_taskplan_preview"] = (save_plan, get_plan)
+    app.extensions["design_taskplan_frontend_index"] = frontend_index
 
     # 独立控制台：输入模块 1 输出 → 任务分解/编排文档 → 下载，
     # 不依赖审批状态和结果页。
@@ -139,74 +138,69 @@ def install(app, *, save_plan, get_plan):
     return None
 
 
-@bp.get("/tools/decomposition")
-def page():
-    run_id, version = request.args.get("run", ""), request.args.get("version", "")
-    design_version = request.args.get("design")
-    try:
-        state = requirement_store().load(checked_id(run_id))
-        handoff = None
-        if modules()["state_machine"].is_core(state):
-            handoff = design_bundle(state, version, design_version, allow_mock=True)
-            spec = state.specs[handoff.requirements_version - 1]
-        else:
-            from .source import approved_spec
+def _load_decomposition_source(run_id: str, version: str, design_version):
+    state = requirement_store().load(checked_id(run_id))
+    handoff = None
+    if modules()["state_machine"].is_core(state):
+        handoff = design_bundle(state, version, design_version, allow_mock=True)
+        spec = state.specs[handoff.requirements_version - 1]
+    else:
+        from .source import approved_spec
 
-            spec = approved_spec(run_id, version)
+        spec = approved_spec(run_id, version)
+    return spec, handoff
+
+
+def _decomposition_context_payload(run_id: str, version: str, design_version):
+    try:
+        spec, handoff = _load_decomposition_source(run_id, version, design_version)
     except (LookupError, ValueError) as exc:
-        return (
-            render_template(
-                "app/message.html",
-                title="暂时不能继续任务分解",
-                message=str(exc),
-                settings=load_settings().public(),
-            ),
-            409,
-        )
-    return render_template(
-        "features/task_planning/task_generation.html",
-        spec=spec,
-        run_id=run_id,
-        handoff=handoff,
-        request_id=uuid4().hex,
-        settings=load_settings().public(),
+        return None, str(exc), 409
+    handoff_payload = None
+    if handoff is not None:
+        handoff_payload = {
+            "design_artifact_id": handoff.design_artifact_id,
+            "design_version": handoff.design_version,
+            "requirements_artifact_id": handoff.requirements_artifact_id,
+            "requirements_version": handoff.requirements_version,
+            "run_mode": handoff.run_mode,
+            "design_modules": [
+                {
+                    "design_id": module.design_id,
+                    "name": module.name,
+                    "requirement_ids": list(module.requirement_ids),
+                }
+                for module in handoff.design_modules
+            ],
+        }
+    return (
+        {
+            "run_id": run_id,
+            "version": str(version),
+            "spec_version": spec.version,
+            "product_name": spec.overview.product_name,
+            "source": f"{run_id}:{spec.version}",
+            "design_version": str(handoff.design_version) if handoff else "",
+            "handoff": handoff_payload,
+            "request_id": uuid4().hex,
+            "manual_url": url_for("planner_page", manual=1),
+            "source_url": f"/requirements#{run_id}",
+            "generate_url": "/api/planner/decomposition",
+        },
+        "",
+        200,
     )
 
 
-@bp.post("/tools/planner/decomposition")
-def generate():
-    selection = request.form.get("source", "")
+def _generate_decomposition(selection: str, request_id: str, design_version):
     run_id, _, version = selection.partition(":")
-    request_id = request.form.get("request_id", "")
-    design_version = request.form.get("design_version") or None
-
-    def render_error(message, status):
-        return (
-            render_template(
-                "app/message.html",
-                settings=load_settings().public(),
-                title="任务分解尚未完成",
-                message=message,
-            ),
-            status,
-        )
-
     if not (
         re.fullmatch(r"[1-9][0-9]*", version)
         and re.fullmatch(r"[0-9a-f]{32}", request_id)
     ):
-        return render_error("请选择一个已审批冻结的需求版本。", 400)
-
+        return None, "请选择一个已审批冻结的需求版本。", 400
     try:
-        state = requirement_store().load(checked_id(run_id))
-        handoff = None
-        if modules()["state_machine"].is_core(state):
-            handoff = design_bundle(state, version, design_version, allow_mock=True)
-            spec = state.specs[handoff.requirements_version - 1]
-        else:
-            from .source import approved_spec
-
-            spec = approved_spec(run_id, version)
+        spec, handoff = _load_decomposition_source(run_id, version, design_version)
         digest = handoff.design_digest if handoff else ""
         generation_id = uuid5(
             NAMESPACE_URL, f"studio/{request_id}/{run_id}/{version}/{digest}"
@@ -231,11 +225,86 @@ def generate():
                 )
                 save(studio, generation_id)
     except (LookupError, ValueError) as exc:
-        return render_error(str(exc), 409)
+        return None, str(exc), 409
     except TaskServiceError as exc:
-        return render_error(str(exc), exc.status)
+        return None, str(exc), exc.status
     except Exception as exc:  # noqa: BLE001 - 生成失败要给用户可读提示
-        return render_error(f"任务分解生成失败：{exc}", 500)
+        return None, f"任务分解生成失败：{exc}", 500
+    return generation_id, "", 303
+
+
+@bp.get("/tools/decomposition")
+def page():
+    run_id, version = request.args.get("run", ""), request.args.get("version", "")
+    design_version = request.args.get("design")
+    try:
+        _load_decomposition_source(run_id, version, design_version)
+    except (LookupError, ValueError) as exc:
+        return (
+            render_template(
+                "app/message.html",
+                title="暂时不能继续任务分解",
+                message=str(exc),
+                settings=load_settings().public(),
+            ),
+            409,
+        )
+    loader = current_app.extensions.get("design_taskplan_frontend_index")
+    if loader is None:
+        raise RuntimeError("前端入口未注册")
+    return loader()
+
+
+@bp.get("/api/planner/decomposition/context")
+def api_decomposition_context():
+    payload, error, status = _decomposition_context_payload(
+        request.args.get("run", ""),
+        request.args.get("version", ""),
+        request.args.get("design"),
+    )
+    if error:
+        return jsonify(error=error), status
+    return jsonify(payload)
+
+
+@bp.post("/api/planner/decomposition")
+def api_generate_decomposition():
+    payload = request.get_json(silent=True) or {}
+    generation_id, error, status = _generate_decomposition(
+        str(payload.get("source") or ""),
+        str(payload.get("request_id") or ""),
+        payload.get("design_version") or None,
+    )
+    if error:
+        return jsonify(error=error), status
+    return jsonify(
+        plan_id=generation_id,
+        redirect=url_for("result", plan_id=generation_id, _anchor="decompose"),
+    )
+
+
+@bp.post("/tools/planner/decomposition")
+def generate():
+    selection = request.form.get("source", "")
+    request_id = request.form.get("request_id", "")
+    design_version = request.form.get("design_version") or None
+
+    def render_error(message, status):
+        return (
+            render_template(
+                "app/message.html",
+                settings=load_settings().public(),
+                title="任务分解尚未完成",
+                message=message,
+            ),
+            status,
+        )
+
+    generation_id, error, status = _generate_decomposition(
+        selection, request_id, design_version
+    )
+    if error:
+        return render_error(error, status)
     return redirect(url_for("result", plan_id=generation_id, _anchor="decompose"), code=303)
 
 

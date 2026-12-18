@@ -1,0 +1,268 @@
+.inline-link {
+  color: #1565c0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.decision-context,
+.artifact-markdown,
+.artifact-discussion,
+.review-issues {
+  color: #334155;
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.decision-context h2,
+.artifact-markdown h3,
+.artifact-discussion h3 {
+  margin: 0 0 10px;
+  color: #0f172a;
+  font-size: 20px;
+  line-height: 1.4;
+}
+
+.decision-context h3,
+.artifact-markdown h4,
+.artifact-discussion h4 {
+  margin: 18px 0 8px;
+  color: #0f172a;
+  font-size: 16px;
+}
+
+.decision-context p,
+.artifact-markdown p,
+.artifact-discussion p {
+  margin: 8px 0;
+}
+
+.decision-text {
+  white-space: pre-wrap;
+}
+
+.decision-context details,
+.artifact-markdown details,
+.artifact-discussion details {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.decision-context summary,
+.artifact-markdown summary,
+.artifact-discussion summary {
+  color: #0f172a;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.decision-heading h2 {
+  margin-bottom: 4px;
+}
+
+.decision-pause,
+.decision-instruction,
+.decision-accepted {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-left: 3px solid #0f766e;
+  border-radius: 6px;
+  background: rgba(15, 118, 110, 0.06);
+}
+
+.decision-pause p,
+.decision-instruction p,
+.decision-accepted p {
+  margin: 4px 0;
+}
+
+.decision-questions {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.decision-question {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #dbe4ef;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.decision-question-number {
+  flex: 0 0 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: #1565c0;
+  color: #fff;
+  font-weight: 700;
+  line-height: 28px;
+  text-align: center;
+}
+
+.decision-question-heading,
+.review-issues .decision-opinion header,
+.artifact-discussion .message-body > b {
+  color: #0f172a;
+}
+
+.decision-opinion {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.decision-opinion header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.decision-opinion header span,
+.decision-opinion small,
+.decision-question small {
+  color: #64748b;
+}
+
+.decision-context .studio-label {
+  color: #1565c0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.decision-context .muted,
+.artifact-discussion .muted {
+  color: #64748b;
+}
+
+.artifact-markdown ul,
+.artifact-markdown ol {
+  padding-left: 22px;
+}
+
+.artifact-markdown li {
+  margin: 3px 0;
+}
+
+.artifact-table {
+  margin: 12px 0;
+  overflow-x: auto;
+}
+
+.artifact-table table,
+.artifact-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.artifact-table th,
+.artifact-table td {
+  padding: 6px 10px;
+  border: 1px solid #dbe4ef;
+  text-align: left;
+  vertical-align: top;
+}
+
+.artifact-table th {
+  background: #f1f5f9;
+  color: #0f172a;
+  font-weight: 650;
+}
+
+.a-pretty {
+  display: grid;
+  grid-template-columns: minmax(110px, 180px) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0;
+}
+
+.a-pretty dt {
+  color: #475569;
+  font-weight: 650;
+}
+
+.a-pretty dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.a-pretty ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.agenda-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.agenda-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid #dbe4ef;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.agenda-item small {
+  color: #64748b;
+}
+
+.message {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.message .avatar {
+  flex: 0 0 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #1565c0;
+  font-weight: 700;
+  line-height: 28px;
+  text-align: center;
+}
+
+.message-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.message-body small {
+  display: block;
+  color: #64748b;
+}
+
+.message-body .bubble {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f1f5f9;
+}
+
+.message-body .bubble p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+.decision-context pre,
+.artifact-markdown pre,
+.artifact-discussion pre {
+  overflow-x: auto;
+  white-space: pre-wrap;
+}

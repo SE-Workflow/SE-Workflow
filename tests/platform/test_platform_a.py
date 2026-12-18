@@ -46,13 +46,9 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.enterContext(patch.object(config, "load_settings", side_effect=compatibility_settings))
         self.assertEqual(self.client.get('/requirements').status_code, 200)
         home=self.client.get('/').get_data(as_text=True)
-        self.assertIn('/static/css/workspace.css',home)
-        self.assertNotIn('platform.css',home)
+        self.assertIn('<div id="root"></div>', home)
         workspace=self.client.get('/requirements').get_data(as_text=True)
-        self.assertIn('id="create-form"',workspace)
-        self.assertIn('next-step-help',workspace)
-        self.assertIn('id="a-focus"',workspace)
-        self.assertIn('id="download-version"',workspace)
+        self.assertIn('<div id="root"></div>', workspace)
         response = self.client.post('/api/requirements/runs', json={"idea": "课程管理系统", "mode": "mock"})
         self.assertEqual(response.status_code, 202, response.get_json())
         run_id = response.get_json()['run_id']
@@ -96,7 +92,10 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertIn('/tools/taskplan/course-demo/import',demo_handoff['url'])
         self.assertIn('course-demo',demo_handoff['url'])
         demo_page = self.client.get(demo_handoff['url'],follow_redirects=True)
-        self.assertIn('课程任务编排演示',demo_page.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>',demo_page.get_data(as_text=True))
+        demo_plan_id = demo_page.request.path.rstrip('/').split('/')[-1]
+        demo_context = self.client.get(f'/api/plan/{demo_plan_id}/graph-context').get_json()
+        self.assertTrue(demo_context['plan']['meta']['mock_demo'])
         self.assertNotIn('继续体验编排与模拟执行',demo_page.get_data(as_text=True))
 
         # Drive the formal route with an offline client. The mode is bound before validation.
@@ -122,8 +121,18 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertEqual(handoff['version'], version)
         destination = self.client.get(handoff['url'], follow_redirects=True)
         self.assertEqual(destination.status_code, 200)
-        self.assertIn('task_generation.js',destination.get_data(as_text=True))
-        self.assertIn(f'value="{run_id}:{version}"', destination.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>', destination.get_data(as_text=True))
+        context = self.client.get('/api/planner/decomposition/context', query_string={
+            'run': run_id,
+            'version': str(version),
+        })
+        self.assertEqual(context.status_code, 200)
+        context_payload = context.get_json()
+        self.assertEqual(context_payload['source'], f'{run_id}:{version}')
+        self.assertTrue(context_payload['product_name'])
+        if context_payload['handoff'] is not None:
+            self.assertTrue(context_payload['handoff']['design_modules'])
+        self.assertRegex(context_payload['request_id'], r'^[0-9a-f]{32}$')
 
         generated = self.client.post('/tools/planner/decomposition', data={'source':f'{run_id}:{version}', 'request_id':'a'*32})
         self.assertEqual(generated.status_code,303, generated.get_data(as_text=True)[:400])
@@ -131,13 +140,19 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertIn('/result/', location)
         result_page = self.client.get(location, follow_redirects=True)
         self.assertEqual(result_page.status_code,200)
-        self.assertIn('btn-execute',result_page.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>',result_page.get_data(as_text=True))
         plan_id = location.split('#',1)[0].rstrip('/').split('/')[-1]
         from backend.app.main import store
         plan = store.get(plan_id)
         self.assertEqual(plan['meta']['engine'], 'spec2plan')
         self.assertTrue(plan['task_decomposition']['validation_result']['passed'])
         self.assertEqual(plan['task_decomposition']['validation_result']['requirement_coverage'], 100.0)
+        api_generated = self.client.post('/api/planner/decomposition', json={
+            'source': f'{run_id}:{version}',
+            'request_id': 'a' * 32,
+        })
+        self.assertEqual(api_generated.status_code, 200, api_generated.get_json())
+        self.assertEqual(api_generated.get_json()['plan_id'], plan_id)
 
         state = platform_a.store().load(run_id)
         state.specs[-1].overview.core_value += ' approval-time modification'
@@ -151,6 +166,11 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/requirements/runs',json={"idea":""}).status_code,409)
         self.assertEqual(self.client.get('/api/requirements/runs/not-a-run').status_code,409)
         self.assertEqual(self.client.get('/tools/planner',follow_redirects=True).status_code,200)
+
+    def test_requirements_example_api(self):
+        response = self.client.get('/api/requirements/example')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('智能课程管理系统', response.get_json()['text'])
 
     def test_resume_exhausted_stage_uses_configured_or_explicit_limit(self):
         modules = platform_a.modules()
@@ -178,7 +198,6 @@ class RequirementsPlatformTests(unittest.TestCase):
             records.save(state, "test_review_budget_exhausted")
 
         endpoint = f"/api/requirements/runs/{run_id}"
-        self.assertIn('id="retry-max-stage-calls"', self.client.get("/requirements").get_data(as_text=True))
         with patch.object(config, "load_settings", return_value=configured), patch.object(platform_a, "launch") as launch:
             approved = self.client.post(endpoint + "/respond", json=approval["gate"] | {
                 "action": "approve-proposal", "actor": "测试者", "note": "确认方案",

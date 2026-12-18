@@ -863,7 +863,6 @@ kbd {
   background-image: radial-gradient(circle, #dbe3f3 1px, transparent 1px);
   background-size: 22px 22px;
 }
-.graph-canvas .vis-network:focus { outline: none; }
 .graph-canvas canvas { outline: none; }
 
 .graph-empty {

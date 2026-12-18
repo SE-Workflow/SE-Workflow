@@ -29,6 +29,13 @@ plan.json
 backend/.venv/
 backend/.pytest_cache/
 
+# 前端开发依赖与测试产物
+frontend/node_modules/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+frontend/.vite/
+
 # 浏览器调试 / 系统文件
 .browser-*/
 .browser-profile*/

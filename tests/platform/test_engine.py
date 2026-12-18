@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -37,6 +38,7 @@ from backend.shared.engine.orchestrator_bridge import (  # noqa: E402
     apply_schedule_to_plan,
     external_snapshot,
     orchestrate_from_plan,
+    report_payload,
     render_report,
 )
 from backend.shared.engine.schema import (  # noqa: E402
@@ -794,6 +796,10 @@ class OrchestratorBridgeTests(unittest.TestCase):
         result = orchestrate_from_plan(self.plan)
         html = render_report(result)
         self.assertIn("Agent 编排可视化报告", html)
+        data_match = re.search(r"const DATA = (.*?);\s*\n", html, re.S)
+        self.assertIsNotNone(data_match)
+        legacy_data = json.loads(data_match.group(1))
+        self.assertEqual(report_payload(result), legacy_data)
         snapshot = external_snapshot(result)
         self.assertEqual(snapshot["version"], "1.2.0")
         self.assertEqual(snapshot["mode"], "algorithmic")
@@ -895,14 +901,18 @@ class RoutesTests(unittest.TestCase):
         index = self.client.get("/")
         self.assertEqual(index.status_code, 200)
         self.assertIn("SE Workflow", index.get_data(as_text=True))
-        self.assertIn("/static/js/app/workspace.js", index.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>', index.get_data(as_text=True))
         planner = self.client.get("/tools/planner",follow_redirects=True)
         self.assertEqual(planner.status_code, 200)
-        self.assertIn("任务分解", planner.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>', planner.get_data(as_text=True))
         settings = self.client.get("/settings")
         self.assertEqual(settings.status_code, 200)
-        self.assertIn("密钥安全", settings.get_data(as_text=True))
-        self.assertIn("任务分解 Prompt", settings.get_data(as_text=True))
+        settings_html = settings.get_data(as_text=True)
+        self.assertIn('<div id="root"></div>', settings_html)
+        self.assertIn("SE Workflow Studio", settings_html)
+        script_path = re.search(r'src="(/assets/[^"]+\.js)"', settings_html)
+        self.assertIsNotNone(script_path)
+        self.assertEqual(self.client.get(script_path.group(1)).status_code, 200)
 
     def test_analyze_form_redirects_to_graph_page(self) -> None:
         response = self.client.post("/analyze", data={"requirement": "我要做微信"})
@@ -912,9 +922,10 @@ class RoutesTests(unittest.TestCase):
         page = self.client.get(location)
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        self.assertIn('id="graph"', html)
-        self.assertIn('id="bootstrap-data"', html)
-        self.assertIn("工作流程图", html)
+        self.assertIn('<div id="root"></div>', html)
+        plan_id = location.split("#", 1)[0].rstrip("/").split("/")[-1]
+        context = self.client.get(f"/api/plan/{plan_id}/graph-context").get_json()
+        self.assertTrue(context["plan"]["nodes"])
 
     def test_api_analyze_and_save(self) -> None:
         response = self.client.post(
@@ -953,10 +964,29 @@ class RoutesTests(unittest.TestCase):
             "/api/analyze", json={"requirement": "我要做一个小红书", "mock": True}
         ).get_json()
         plan_id = created["plan_id"]
-        report = self.client.get(f"/result/{plan_id}/orchestration-report")
+        page = self.client.get(f"/result/{plan_id}/orchestration-report")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("text/html", page.mimetype)
+        self.assertIn('<div id="root"></div>', page.get_data(as_text=True))
+
+        report = self.client.get(f"/api/plan/{plan_id}/orchestration-report.html")
         self.assertEqual(report.status_code, 200)
         self.assertIn("text/html", report.mimetype)
         self.assertIn("Agent 编排可视化报告", report.get_data(as_text=True))
+        self.assertEqual(report.headers.get("Cache-Control"), "no-store")
+
+        report_data = self.client.get(f"/api/plan/{plan_id}/orchestration-report")
+        self.assertEqual(report_data.status_code, 200)
+        self.assertEqual(report_data.headers.get("Cache-Control"), "no-store")
+        data_payload = report_data.get_json()
+        self.assertEqual(set(data_payload), {"plan", "tasks", "agents", "extras"})
+        self.assertTrue(data_payload["plan"]["assignments"])
+        self.assertTrue(data_payload["tasks"])
+        self.assertTrue(data_payload["agents"])
+
+        v1_report = self.client.get(f"/api/v1/plans/{plan_id}/report")
+        self.assertEqual(v1_report.status_code, 200)
+        self.assertIn("Agent 编排可视化报告", v1_report.get_data(as_text=True))
 
         snapshot = self.client.get(f"/api/plan/{plan_id}/orchestration")
         self.assertEqual(snapshot.status_code, 200)
@@ -964,6 +994,13 @@ class RoutesTests(unittest.TestCase):
         self.assertEqual(payload["mode"], "algorithmic")
         self.assertTrue(payload["metrics"].get("makespan"))
         self.assertTrue(payload["plan"]["assignments"])
+
+    def test_orchestration_report_missing_plan(self) -> None:
+        page = self.client.get("/result/not-a-plan/orchestration-report")
+        self.assertEqual(page.status_code, 404)
+        report_data = self.client.get("/api/plan/not-a-plan/orchestration-report")
+        self.assertEqual(report_data.status_code, 404)
+        self.assertIn("error", report_data.get_json())
 
     def test_document_and_execution_api(self) -> None:
         created = self.client.post(
@@ -1021,6 +1058,16 @@ class RoutesTests(unittest.TestCase):
         response = self.client.post("/api/llm/test")
         self.assertEqual(response.status_code, 400)
         self.assertIn("LLM_API_KEY", response.get_json()["error"])
+
+    def test_settings_prompts_api(self) -> None:
+        response = self.client.get("/api/settings/prompts")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertTrue(payload["prompt_version"])
+        self.assertTrue(payload["decompose"]["system"])
+        self.assertTrue(payload["decompose"]["user"])
+        self.assertTrue(payload["orchestrate"]["system"])
+        self.assertTrue(payload["orchestrate"]["user"])
 
 
 if __name__ == "__main__":

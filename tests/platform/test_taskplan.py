@@ -93,9 +93,14 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         response = self.client.get("/tools/planner?task_plan=course-demo",follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        self.assertIn('id="task-decomposition"', html)
-        self.assertIn("decomposition-result", html)
-        self.assertIn("T01", html)
+        self.assertIn('<div id="root"></div>', html)
+        plan_id = response.request.path.rstrip("/").split("/")[-1]
+        payload = self.client.get(
+            f"/api/plan/{plan_id}/task-decomposition"
+        ).get_json()
+        self.assertIn("T01", [task["task_id"] for task in payload["task_plan"]["tasks"]])
+        context = self.client.get(f"/api/plan/{plan_id}/graph-context").get_json()
+        self.assertTrue(context["plan"]["nodes"])
 
     def test_import_route_creates_result_plan(self) -> None:
         response = self.client.get("/tools/taskplan/course-demo/import")
@@ -109,15 +114,120 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         page = self.client.get(location)
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        self.assertIn("task-decomposition", html)
-        self.assertIn("decomposition-result", html)
+        self.assertIn('<div id="root"></div>', html)
+        payload = self.client.get(
+            f"/api/plan/{plan_id}/task-decomposition"
+        ).get_json()
+        self.assertEqual(payload["task_plan_id"], self.task_plan["plan_id"])
+        self.assertIn("T01", [task["task_id"] for task in payload["task_plan"]["tasks"]])
+
+    def test_task_decomposition_api_provides_view_data_and_downloads(self) -> None:
+        response = self.client.get("/tools/taskplan/course-demo/import")
+        self.assertEqual(response.status_code, 302)
+        plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
+        api = self.client.get(f"/api/plan/{plan_id}/task-decomposition")
+        self.assertEqual(api.status_code, 200)
+        payload = api.get_json()
+        self.assertEqual(payload["plan_id"], plan_id)
+        self.assertEqual(payload["task_plan_id"], self.task_plan["plan_id"])
+        self.assertTrue(payload["is_demo"])
+        self.assertFalse(payload["demo_locked"])
+        self.assertTrue(payload["task_plan"]["work_packages"])
+        self.assertTrue(payload["downloads"]["tasks_md"].startswith("/tools/"))
+        self.assertIn("doc=tasks", payload["downloads"]["tasks_md"])
+        self.assertEqual(self.client.get("/api/plan/missing-plan/task-decomposition").status_code, 404)
+
+    def test_document_api_provides_island_context(self) -> None:
+        response = self.client.get("/tools/taskplan/course-demo/import")
+        self.assertEqual(response.status_code, 302)
+        plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
+        payload = self.client.get(f"/api/plan/{plan_id}/document").get_json()
+        self.assertIn("document", payload)
+        self.assertFalse(payload["read_only"])
+        self.assertIn("source_design", payload)
+        result_html = self.client.get(f"/result/{plan_id}").get_data(as_text=True)
+        self.assertIn('<div id="root"></div>', result_html)
+        context = self.client.get(f"/api/plan/{plan_id}/graph-context").get_json()
+        self.assertIn("agents_catalog", context)
+        self.assertIn("task_projects", context)
+        self.assertIn("demo_case", context)
+
+        design = app_module._source_design_for_plan(
+            {
+                "task_decomposition": {
+                    "source": {
+                        "context": {
+                            "design_handoff": {
+                                "workflow_id": "a" * 32,
+                                "design_version": 2,
+                                "design_artifact_id": "SDD-009",
+                            }
+                        }
+                    }
+                }
+            }
+        )
+        self.assertEqual(design["label"], "SDD-009")
+        self.assertEqual(
+            design["url"],
+            f"/api/requirements/runs/{'a' * 32}/artifacts/design/2?format=md",
+        )
+        self.assertIsNone(app_module._source_design_for_plan({}))
+
+        demo_plan_id = "fd30a41e79c4db9bf05c9b7e34f2cc41"
+        self.assertEqual(self.client.get(f"/api/plan/{demo_plan_id}").status_code, 200)
+        demo_document = self.client.get(
+            f"/api/plan/{demo_plan_id}/document"
+        ).get_json()
+        self.assertTrue(demo_document["read_only"])
+
+    def test_execution_context_api_provides_gate_and_island_flags(self) -> None:
+        from types import SimpleNamespace
+
+        response = self.client.get("/tools/taskplan/course-demo/import")
+        self.assertEqual(response.status_code, 302)
+        plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
+        with patch.object(
+            app_module,
+            "load_settings",
+            return_value=SimpleNamespace(
+                execution_backend="simulated",
+                execution_configured=False,
+            ),
+        ):
+            payload = self.client.get(
+                f"/api/plan/{plan_id}/execution-context"
+            ).get_json()
+        self.assertEqual(payload["execution_backend"], "simulated")
+        self.assertIsNone(payload["execution_block"])
+        self.assertIsNone(payload["execution_gate"])
+        self.assertFalse(payload["demo_locked"])
+        self.assertIn("can_approve", payload)
+
+    def test_graph_context_api_exposes_plan_and_agent_catalog(self) -> None:
+        response = self.client.get("/tools/taskplan/course-demo/import")
+        self.assertEqual(response.status_code, 302)
+        plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
+        payload = self.client.get(
+            f"/api/plan/{plan_id}/graph-context"
+        ).get_json()
+        self.assertEqual(payload["plan_id"], plan_id)
+        self.assertTrue(payload["plan"]["nodes"])
+        self.assertIn("stats", payload["view"])
+        self.assertTrue(payload["agents_catalog"])
+        self.assertIn("pm", [agent["id"] for agent in payload["agents_catalog"]])
+        self.assertFalse(payload["read_only"])
+        self.assertFalse(payload["demo_locked"])
+        self.assertIn("demo_case", payload)
+        self.assertTrue(payload["task_projects"])
 
     def test_workspace_is_overview_and_decomposition_links_use_planner(self):
         home=self.client.get('/').get_data(as_text=True)
-        self.assertNotIn('id="task-decomposition"',home)
-        self.assertIn('/tools/planner#task-decomposition',home)
+        self.assertIn('<div id="root"></div>', home)
         link=self.client.get('/tools/decomposition?run='+'a'*32+'&version=2')
         self.assertEqual(link.status_code,409)  # Unknown/unapproved source never starts a model call.
+        context=self.client.get('/api/planner/decomposition/context?run='+'a'*32+'&version=2')
+        self.assertEqual(context.status_code,409)
         previous=self.client.get('/tools/decomposition/course-demo')
         self.assertIn('/tools/planner?',previous.headers['Location'])
 
@@ -132,21 +242,24 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         from backend.shared.engine.store import PlanStore
         with tempfile.TemporaryDirectory() as directory, patch('backend.app.main.store',PlanStore(Path(directory))):
             client=app_module.app.test_client()
-            empty=client.get('/tools/planner')
+            empty=client.get('/api/planner/context')
             self.assertEqual(empty.status_code,200)
-            empty_html=empty.get_data(as_text=True)
-            self.assertIn('还没有可以继续的任务',empty_html)
-            self.assertIn('name="spec_text"',empty_html)
+            empty_payload=empty.get_json()
+            self.assertEqual(empty_payload['plans'],[])
+            self.assertIn('spec_text',empty_payload['form'])
             plan=plan_from_taskplan(self.task_plan)
             app_module.store.save('first-project',plan)
             import copy
             app_module.store.save('second-project',copy.deepcopy(plan))
             viewed=client.get('/result/first-project')
-            self.assertIn('切换项目',viewed.get_data(as_text=True))
+            self.assertIn('<div id="root"></div>',viewed.get_data(as_text=True))
             self.assertIn('last_task_plan=',viewed.headers['Set-Cookie'])
-            home=client.get('/tools/planner')
+            context=client.get('/api/plan/first-project/graph-context').get_json()
+            self.assertIn('first-project',[item['id'] for item in context['task_projects']])
+            self.assertIn('second-project',[item['id'] for item in context['task_projects']])
+            home=client.get('/api/planner/context')
             self.assertEqual(home.status_code,200)
-            self.assertIn('first-project',home.get_data(as_text=True))
+            self.assertIn('first-project',[item['plan_id'] for item in home.get_json()['plans']])
             switched=client.get('/tools/planner?plan_id=second-project',follow_redirects=True)
             self.assertIn('second-project',switched.request.path)
             self.assertEqual(client.get('/tools/planner').status_code,200)
@@ -155,14 +268,10 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         response = self.client.get('/tools/taskplan/course-demo/import',follow_redirects=True)
         self.assertEqual(response.status_code,200)
         html = response.get_data(as_text=True)
-        self.assertIn('课程任务编排演示',html)
-        self.assertIn('aria-controls="pane-execution"',html)
-        before_execution, execution = html.split('id="pane-execution"',1)
-        self.assertIn('id="btn-open-execution"',before_execution)
-        self.assertNotIn('id="btn-execute"',before_execution)
-        self.assertIn('id="btn-execute"',execution)
-        self.assertIn('id="execution-download"',execution)
+        self.assertIn('<div id="root"></div>',html)
         plan_id = response.request.path.rsplit('/',1)[-1]
+        context = self.client.get(f'/api/plan/{plan_id}/graph-context').get_json()
+        self.assertTrue(context['plan']['meta']['mock_demo'])
         self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
         edited = self.client.get(f'/api/plan/{plan_id}').get_json()['plan']
         edited['nodes'][0]['name'] += '（已编辑）'

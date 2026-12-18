@@ -1,0 +1,120 @@
+import type { TaskDecompositionPayload } from '../../api/taskDecomposition'
+
+export const taskDecompositionPlanId = '80ceadb510be5fbc896c2216aca0784d'
+
+export const taskDecompositionFixture: TaskDecompositionPayload = {
+  plan_id: taskDecompositionPlanId,
+  task_plan_id: taskDecompositionPlanId,
+  task_plan: {
+    plan_id: taskDecompositionPlanId,
+    plan_version: 1,
+    revision: 1,
+    status: 'draft',
+    summary:
+      '依据课程管理系统设计规格，把 2 条需求分解为 2 个任务并完成资源受限编排。',
+    source_requirement_version: 1,
+    source: {
+      project_name: '课程管理系统',
+    },
+    modules: [
+      {
+        module_id: 'DES-000',
+        title: '总体设计与验收基线',
+        objective: '冻结架构、接口、数据契约与验收基线。',
+      },
+    ],
+    work_packages: [
+      {
+        work_package_id: 'WP-DES-000-DESIGN',
+        module_id: 'DES-000',
+        title: '总体设计与验收基线 · 设计与契约',
+      },
+    ],
+    tasks: [
+      {
+        task_id: 'T01',
+        module_id: 'DES-000',
+        work_package_id: 'WP-DES-000-DESIGN',
+        title: '设计总体架构',
+        description: '完成总体架构、接口契约和验收基线。',
+        objective: '冻结首版设计基线。',
+        owner_role: '后端核心工程师',
+        estimated_effort: 8,
+        priority: 'P0',
+        dependencies: [],
+        requirement_ids: ['FR-001'],
+        acceptance_ids: [],
+        steps: ['梳理接口', '评审基线'],
+        inputs: ['设计规格'],
+        outputs: ['设计文档'],
+        deliverables: ['接口契约'],
+        completion_criteria: ['评审通过'],
+        acceptance_criteria: ['接口可用'],
+        risks: ['需求可能调整'],
+      },
+      {
+        task_id: 'T02',
+        module_id: 'DES-000',
+        work_package_id: 'WP-DES-000-DESIGN',
+        title: '实现课程管理接口',
+        description: '按设计契约实现课程管理接口。',
+        objective: '支持课程创建与查询。',
+        owner_role: '后端核心工程师',
+        estimated_effort: 16,
+        priority: 'P0',
+        dependencies: ['T01'],
+        requirement_ids: ['FR-001'],
+        acceptance_ids: ['AC-1'],
+      },
+    ],
+    design_traceability: { T01: ['DES-001'] },
+    dependencies: {
+      levels: { T01: 0, T02: 1 },
+      edges: [{ source: 'T01', target: 'T02', kind: 'dependency' }],
+      critical_path: ['T01', 'T02'],
+      critical_hours: 24,
+    },
+    validation_result: {
+      passed: true,
+      execution_ready: false,
+      requirement_coverage: 100,
+      guidance: '验证任务尚缺可执行证据。',
+      audit_status: 'conditional',
+      audit_score: 93.2,
+      release_status: 'blocked',
+      readiness_status: 'conditional',
+    },
+    traceability_matrix: [
+      {
+        requirement_id: 'FR-001',
+        title: '管理课程',
+        tasks: [{ task_id: 'T02', title: '实现课程管理接口' }],
+        acceptance: [
+          { id: 'AC-1', text: '教师可以创建课程', covered: true },
+        ],
+      },
+    ],
+    risks: [{ description: '需求可能调整。', severity: '中' }],
+    assumptions: ['按 1 人全职投入估算工期。'],
+  },
+  is_demo: false,
+  demo_available: true,
+  design: {
+    workflow_id: 'design-run',
+    requirements_version: 1,
+    design_version: 1,
+    design_artifact_id: 'SDD-001',
+    run_mode: 'mock',
+  },
+  design_notice: null,
+  error: '',
+  origin: 'result',
+  demo_locked: false,
+  downloads: {
+    tasks_md: `/tools/planner/decomposition/${taskDecompositionPlanId}/download/md?doc=tasks`,
+    orchestration_md: `/tools/planner/decomposition/${taskDecompositionPlanId}/download/md?doc=orchestration`,
+    json: `/tools/planner/decomposition/${taskDecompositionPlanId}/download/json`,
+  },
+  import_url: '/tools/planner',
+  demo_plan_url: '/tools/planner?task_plan=course-demo#task-decomposition',
+}

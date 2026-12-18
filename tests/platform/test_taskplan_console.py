@@ -90,15 +90,56 @@ class TaskplanConsoleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.client = app.test_client()
 
-    def test_page_has_input_box_and_upload(self) -> None:
+    def test_planner_page_is_frontend_shell(self) -> None:
         response = self.client.get("/tools/planner")
         self.assertEqual(response.status_code, 200)
         body = response.get_data(as_text=True)
-        self.assertIn("设计规格或交接 JSON", body)
-        self.assertIn('name="spec_text"', body)
-        self.assertIn('name="spec_file"', body)
-        self.assertIn("模块 1 SDD（自动识别）", body)
-        self.assertIn("生成并进入任务工作台", body)
+        self.assertIn('<div id="root"></div>', body)
+
+    def test_planner_context_api(self) -> None:
+        response = self.client.get("/api/planner/context")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["form"]["source_name"], "spec.md")
+        self.assertEqual(payload["form"]["input_mode"], "auto")
+        self.assertEqual(payload["form"]["granularity"], "medium")
+        self.assertIn("spec_text", payload["form"])
+        self.assertIn("acceptance_contract", payload["form"])
+        self.assertIn("verification_plan", payload["form"])
+        self.assertIn("scope_map", payload["form"])
+        self.assertEqual(
+            [item["value"] for item in payload["granularities"]],
+            ["coarse", "medium", "fine"],
+        )
+        self.assertEqual(
+            [item["value"] for item in payload["input_modes"]],
+            ["auto", "markdown", "handoff"],
+        )
+        self.assertEqual(payload["max_chars"], 2_000_000)
+
+    def test_planner_generate_api_returns_workbench_redirect(self) -> None:
+        response = self.client.post(
+            "/api/planner/generate",
+            data={
+                "spec_text": MARKDOWN_SPEC,
+                "project_name": "账号服务",
+                "source_name": "custom-spec.md",
+                "input_mode": "auto",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        payload = response.get_json()
+        self.assertTrue(payload["plan_id"])
+        self.assertTrue(payload["redirect"].startswith("/result/"))
+        self.assertIn("last_task_plan=", response.headers.get("Set-Cookie", ""))
+
+    def test_planner_generate_api_reports_validation_errors(self) -> None:
+        response = self.client.post("/api/planner/generate", data={"spec_text": "  "})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(
+            "请把模块 1 输出的设计规格粘贴到输入框",
+            response.get_json()["error"],
+        )
 
     def test_legacy_console_page_redirects_to_unified_planner(self) -> None:
         response = self.client.get("/tools/taskplan")
@@ -121,8 +162,12 @@ class TaskplanConsoleTests(unittest.TestCase):
         result = self.client.get(location)
         self.assertEqual(result.status_code, 200)
         body = result.get_data(as_text=True)
-        self.assertIn("任务分解", body)
-        self.assertIn("下载任务分解文档", body)
+        self.assertIn('<div id="root"></div>', body)
+        plan_id = location.split("#", 1)[0].rstrip("/").split("/")[-1]
+        panel = self.client.get(
+            f"/api/plan/{plan_id}/task-decomposition"
+        ).get_json()
+        self.assertIn("tasks_md", panel["downloads"])
 
     def test_unified_planner_accepts_custom_spec(self) -> None:
         response = self.client.post(
@@ -259,12 +304,10 @@ class TaskplanConsoleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("请把模块 1 输出的设计规格粘贴到输入框", response.get_data(as_text=True))
 
-    def test_acceptance_contract_is_available_in_console_form(self) -> None:
-        response = self.client.get("/tools/planner")
+    def test_acceptance_contract_is_available_in_planner_context(self) -> None:
+        response = self.client.get("/api/planner/context")
         self.assertEqual(response.status_code, 200)
-        body = response.get_data(as_text=True)
-        self.assertIn('name="acceptance_contract"', body)
-        self.assertIn("人工验收契约", body)
+        self.assertIn("acceptance_contract", response.get_json()["form"])
 
     def test_main_planner_acceptance_contract_enters_workbench(self) -> None:
         spec = "# 登录设计\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n"
@@ -291,8 +334,12 @@ class TaskplanConsoleTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         body = response.get_data(as_text=True)
-        self.assertIn("登录成功返回 200 且包含会话 Cookie", body)
-        self.assertIn("可作为发布基线", body)
+        self.assertIn('<div id="root"></div>', body)
+        plan_id = response.request.path.rstrip("/").split("/")[-1]
+        plan = self.client.get(f"/api/plan/{plan_id}").get_json()["plan"]
+        serialized = json.dumps(plan, ensure_ascii=False)
+        self.assertIn("登录成功返回 200 且包含会话 Cookie", serialized)
+        self.assertIn("可作为发布基线", serialized)
 
     def test_acceptance_contract_from_console_reaches_taskplan(self) -> None:
         spec = "# 登录设计\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n"
