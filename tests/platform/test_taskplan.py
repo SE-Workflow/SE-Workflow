@@ -202,6 +202,20 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertFalse(payload["demo_locked"])
         self.assertIn("can_approve", payload)
 
+    def test_graph_context_api_exposes_plan_and_agent_catalog(self) -> None:
+        response = self.client.get("/tools/taskplan/course-demo/import")
+        self.assertEqual(response.status_code, 302)
+        plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
+        payload = self.client.get(
+            f"/api/plan/{plan_id}/graph-context"
+        ).get_json()
+        self.assertEqual(payload["plan_id"], plan_id)
+        self.assertTrue(payload["plan"]["nodes"])
+        self.assertIn("stats", payload["view"])
+        self.assertTrue(payload["agents_catalog"])
+        self.assertIn("pm", [agent["id"] for agent in payload["agents_catalog"]])
+        self.assertFalse(payload["read_only"])
+
     def test_workspace_is_overview_and_decomposition_links_use_planner(self):
         home=self.client.get('/').get_data(as_text=True)
         self.assertIn('<div id="root"></div>', home)

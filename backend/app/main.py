@@ -863,6 +863,35 @@ def api_plan_task_decomposition(plan_id: str):
     )
 
 
+@app.get("/api/plan/<plan_id>/graph-context")
+def api_plan_graph_context(plan_id: str):
+    plan = store.get(plan_id)
+    if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
+        return jsonify({"error": "方案不存在或已过期"}), 404
+    snapshot = plan.get("orchestration")
+    needs_snapshot = (
+        not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
+    )
+    plan = ensure_schedule_snapshot(plan)
+    if needs_snapshot and plan.get("orchestration"):
+        store.save(plan_id, plan)
+    return jsonify(
+        {
+            "plan_id": plan_id,
+            "plan": plan,
+            "view": build_view(plan),
+            "agents_catalog": [
+                {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
+            ],
+            "read_only": bool(
+                is_demo_plan(plan) or case_for_plan(plan_id) is not None
+            ),
+        }
+    )
+
+
 @app.route("/api/plan/<plan_id>", methods=["PUT", "POST"])
 def api_save_plan(plan_id: str):
     original = store.get(plan_id)
