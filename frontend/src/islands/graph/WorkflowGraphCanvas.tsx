@@ -13,7 +13,7 @@ import type { WorkflowGraphController } from './WorkflowGraphController'
 
 export function WorkflowGraphCanvas({
   controller,
-  height = 640,
+  height = 'clamp(580px, 92vh, 1000px)',
   onInit,
 }: {
   controller: WorkflowGraphController

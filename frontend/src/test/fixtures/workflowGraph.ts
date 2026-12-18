@@ -23,6 +23,27 @@ export const workflowAgents = {
 }
 
 export const workflowGraphPlanFixture = {
+  requirement: {
+    raw: '为课程学习平台设计任务依赖与执行流程',
+    summary: '覆盖需求澄清、架构设计、接口设计与集成验收。',
+    domain: '教育',
+    scale: '小规模',
+    platforms: ['Web'],
+  },
+  meta: {
+    engine: 'mock',
+    engine_label: 'Mock 引擎',
+    model: '',
+    generated_at: '2026-12-18 18:00:00',
+    edited: false,
+    mock_demo: false,
+    orchestrator: {
+      name: 'HEFT',
+      policy: 'data_ready',
+      metrics: { makespan: 4 },
+    },
+  },
+  warnings: [],
   nodes: [
     {
       id: 'A',

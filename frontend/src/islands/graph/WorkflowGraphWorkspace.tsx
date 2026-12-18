@@ -17,11 +17,15 @@ import { useWorkflowGraphController } from './useWorkflowGraphController'
 
 export function WorkflowGraphWorkspace({
   controller,
+  active = true,
+  showNotice = true,
   onOpenExecution,
   onLocateSchedule,
   onOpenExecutionForNode,
 }: {
   controller: WorkflowGraphController
+  active?: boolean
+  showNotice?: boolean
   onOpenExecution?: () => void
   onLocateSchedule?: (nodeId: string) => void
   onOpenExecutionForNode?: (nodeId: string) => void
@@ -29,6 +33,8 @@ export function WorkflowGraphWorkspace({
   useWorkflowGraphController(controller)
   const flowRef = useRef<ReactFlowInstance | null>(null)
   const lastLayout = useRef(controller.layout)
+  const didInitialFit = useRef(false)
+  const lastFocusRequest = useRef(0)
 
   const fitSoon = (options: Record<string, any> = {}, delay = 80) => {
     window.setTimeout(() => {
@@ -91,9 +97,44 @@ export function WorkflowGraphWorkspace({
   }, [controller.layout, controller.version])
 
   useEffect(() => {
+    if (!active || didInitialFit.current) return
+    didInitialFit.current = true
+    const timer = window.setTimeout(() => {
+      void flowRef.current?.fitView({
+        padding: 0.18,
+        duration: 200,
+      })
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [active])
+
+  useEffect(() => {
+    if (!active) return
+    if (controller.focusRequest === lastFocusRequest.current) return
+    if (!controller.focusTarget) return
+    lastFocusRequest.current = controller.focusRequest
+    const target = controller.focusTarget
+    const timer = window.setTimeout(() => {
+      void flowRef.current?.fitView({
+        nodes: [{ id: target }],
+        padding: 0.45,
+        maxZoom: 1.15,
+        duration: 200,
+      })
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [active, controller.focusRequest, controller.focusTarget])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && controller.linkMode) {
+      if (event.key !== 'Escape') return
+      if (document.querySelector('[role="dialog"]')) return
+      if (controller.linkMode) {
         controller.setLinkMode(false)
+        return
+      }
+      if (controller.selectedNodeId || controller.selectedEdgeId) {
+        controller.clearSelection()
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -170,7 +211,16 @@ export function WorkflowGraphWorkspace({
               <GraphLegend controller={controller} />
             </Box>
           </Box>
-          <Stack spacing={1.5}>
+          <Stack
+            spacing={1.5}
+            sx={{
+              position: { md: 'sticky' },
+              top: { md: 12 },
+              maxHeight: { md: 'calc(100vh - 24px)' },
+              overflow: { md: 'auto' },
+              pr: { md: 0.5 },
+            }}
+          >
             <GraphInspector
               controller={controller}
               onAddNode={addNode}
@@ -185,20 +235,22 @@ export function WorkflowGraphWorkspace({
           </Stack>
         </Box>
       </Stack>
-      <Snackbar
-        open={Boolean(controller.notice)}
-        autoHideDuration={3600}
-        onClose={() => controller.clearNotice()}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      >
-        <Alert
+      {showNotice ? (
+        <Snackbar
+          open={Boolean(controller.notice)}
+          autoHideDuration={3600}
           onClose={() => controller.clearNotice()}
-          severity={controller.notice?.kind === 'error' ? 'error' : 'success'}
-          variant="filled"
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         >
-          {controller.notice?.message}
-        </Alert>
-      </Snackbar>
+          <Alert
+            onClose={() => controller.clearNotice()}
+            severity={controller.notice?.kind === 'error' ? 'error' : 'success'}
+            variant="filled"
+          >
+            {controller.notice?.message}
+          </Alert>
+        </Snackbar>
+      ) : null}
     </Box>
   )
 }

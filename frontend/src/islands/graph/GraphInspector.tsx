@@ -301,6 +301,15 @@ function NodeInspector({
   const executionMeta = executionTask
     ? executionStatusMeta(executionTask.status)
     : null
+  const executionResult = executionTask?.result
+  const executionChecks = Array.isArray(executionResult?.checks)
+    ? executionResult?.checks
+    : []
+  const executionConflicts = Array.isArray(
+    (executionTask as { conflicts?: unknown[] } | undefined)?.conflicts,
+  )
+    ? ((executionTask as { conflicts?: unknown[] }).conflicts || [])
+    : []
   const update = (key: keyof typeof form, value: string) =>
     setForm((current) => ({ ...current, [key]: value }))
 
@@ -605,6 +614,46 @@ function NodeInspector({
             <Typography variant="body2" sx={{ mt: 1 }}>
               {executionTask.result?.summary || '该任务暂无执行结果。'}
             </Typography>
+            {executionResult?.output ? (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ mt: 0.5, display: 'block', whiteSpace: 'pre-wrap' }}
+              >
+                {executionResult.output}
+              </Typography>
+            ) : null}
+            {executionResult?.artifacts?.length ? (
+              <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
+                产物：{executionResult.artifacts.join('、')}
+              </Typography>
+            ) : null}
+            {executionChecks.length ? (
+              <Box component="ul" sx={{ pl: 2.5, mt: 0.5, mb: 0 }}>
+                {executionChecks.map((check: any, index: number) => (
+                  <li key={`${check.item || 'check'}-${index}`}>
+                    <Typography
+                      variant="caption"
+                      color={check.passed ? 'success.main' : 'error.main'}
+                    >
+                      {check.passed ? '✓' : '×'} {check.item}
+                    </Typography>
+                  </li>
+                ))}
+              </Box>
+            ) : null}
+            {executionConflicts.length ? (
+              <Box component="ul" sx={{ pl: 2.5, mt: 0.5, mb: 0 }}>
+                {executionConflicts.map((conflict, index) => (
+                  <li key={index}>
+                    <Typography variant="caption" color="text.secondary">
+                      第 {(conflict as any).attempt ?? index + 1} 次：
+                      {(conflict as any).message || ''}
+                    </Typography>
+                  </li>
+                ))}
+              </Box>
+            ) : null}
             {executionTask.result?.error ? (
               <Typography variant="body2" color="error">
                 {executionTask.result.error}

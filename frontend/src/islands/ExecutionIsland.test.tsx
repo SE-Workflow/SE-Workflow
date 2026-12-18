@@ -130,7 +130,7 @@ describe('ExecutionIsland', () => {
     expect(bridge.stopExecution).toHaveBeenCalledTimes(1)
   })
 
-  it('starts execution through the old result bridge', async () => {
+  it('starts execution through the result execution bridge', async () => {
     const bridge = setBridge(null)
     mockApi()
     renderIsland()
@@ -159,7 +159,7 @@ describe('ExecutionIsland', () => {
       screen.getByRole('button', { name: /重试/ }),
     )
 
-    expect(bridge.decideHuman).toHaveBeenCalledWith('retry')
+    expect(bridge.decideHuman).toHaveBeenCalledWith('retry', '')
   })
 
   it('renders agent execution details, delivery and workspace files', async () => {

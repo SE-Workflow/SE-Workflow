@@ -71,6 +71,8 @@ export class WorkflowGraphController {
   saveError: string | null = null
   lastSavedAt = ''
   notice: GraphNotice | null = null
+  focusTarget: string | null = null
+  focusRequest = 0
   selectedNodeId: string | null = null
   selectedEdgeId: string | null = null
   linkMode = false
@@ -223,6 +225,16 @@ export class WorkflowGraphController {
     this.filters = { q: '', agent: '', priority: '' }
     this.applyFilters()
     this.notify()
+  }
+
+  requestFocus(nodeId: string): boolean {
+    if (!this.computed?.nodeMap.has(nodeId)) return false
+    this.selectedNodeId = nodeId
+    this.selectedEdgeId = null
+    this.focusTarget = nodeId
+    this.focusRequest += 1
+    this.notify()
+    return true
   }
 
   clearNotice() {

@@ -15,6 +15,13 @@ export interface GraphContextPayload {
   view: Record<string, any>
   agents_catalog: GraphAgentMeta[]
   read_only: boolean
+  demo_locked: boolean
+  demo_case: Record<string, any> | null
+  task_projects: Array<{
+    id: string
+    title: string
+    demo: boolean
+  }>
 }
 
 export async function getGraphContext(

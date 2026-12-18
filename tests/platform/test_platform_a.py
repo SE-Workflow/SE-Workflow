@@ -92,7 +92,10 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertIn('/tools/taskplan/course-demo/import',demo_handoff['url'])
         self.assertIn('course-demo',demo_handoff['url'])
         demo_page = self.client.get(demo_handoff['url'],follow_redirects=True)
-        self.assertIn('课程任务编排演示',demo_page.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>',demo_page.get_data(as_text=True))
+        demo_plan_id = demo_page.request.path.rstrip('/').split('/')[-1]
+        demo_context = self.client.get(f'/api/plan/{demo_plan_id}/graph-context').get_json()
+        self.assertTrue(demo_context['plan']['meta']['mock_demo'])
         self.assertNotIn('继续体验编排与模拟执行',demo_page.get_data(as_text=True))
 
         # Drive the formal route with an offline client. The mode is bound before validation.
@@ -127,7 +130,7 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertIn('/result/', location)
         result_page = self.client.get(location, follow_redirects=True)
         self.assertEqual(result_page.status_code,200)
-        self.assertIn('execution-island',result_page.get_data(as_text=True))
+        self.assertIn('<div id="root"></div>',result_page.get_data(as_text=True))
         plan_id = location.split('#',1)[0].rstrip('/').split('/')[-1]
         from backend.app.main import store
         plan = store.get(plan_id)

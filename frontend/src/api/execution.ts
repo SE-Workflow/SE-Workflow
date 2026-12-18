@@ -138,6 +138,13 @@ export interface ExecutionState {
   requirement?: string
 }
 
+export interface ExecutionHumanDecisionResult {
+  plan_id?: string
+  run_id?: string
+  status?: string
+  [key: string]: unknown
+}
+
 export interface ExecutionWorkspaceFile {
   path: string
   size?: number
@@ -179,5 +186,60 @@ export async function getExecutionWorkspace(
 ): Promise<ExecutionWorkspace> {
   return requestJson<ExecutionWorkspace>(
     `/api/plan/${encodeURIComponent(planId)}/execution/workspace`,
+  )
+}
+
+export async function getExecution(
+  planId: string,
+): Promise<ExecutionState> {
+  return requestJson<ExecutionState>(
+    `/api/plan/${encodeURIComponent(planId)}/execution`,
+  )
+}
+
+export async function startExecution(
+  planId: string,
+  injectConflict = false,
+): Promise<ExecutionState> {
+  return requestJson<ExecutionState>(
+    `/api/plan/${encodeURIComponent(planId)}/execution/start`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ inject_conflict: injectConflict }),
+    },
+  )
+}
+
+export async function stepExecution(
+  planId: string,
+): Promise<ExecutionState> {
+  return requestJson<ExecutionState>(
+    `/api/plan/${encodeURIComponent(planId)}/execution/step`,
+    { method: 'POST' },
+  )
+}
+
+export async function stopExecution(
+  planId: string,
+): Promise<ExecutionState> {
+  return requestJson<ExecutionState>(
+    `/api/plan/${encodeURIComponent(planId)}/execution/stop`,
+    { method: 'POST' },
+  )
+}
+
+export async function decideExecutionHuman(
+  planId: string,
+  option: string,
+  note = '',
+): Promise<ExecutionState> {
+  return requestJson<ExecutionState>(
+    `/api/plan/${encodeURIComponent(planId)}/execution/decision`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ option, note }),
+    },
   )
 }

@@ -112,7 +112,10 @@ function buildScheduleReportUrl(
   return query ? `${path}?${query}` : path
 }
 
-export function AgentScheduleIsland({ planId }: Props) {
+export function AgentScheduleIsland({
+  planId,
+  onShowTask,
+}: Props & { onShowTask?: (nodeId: string) => void }) {
   const [snapshot, setSnapshot] = useState<ScheduleSnapshot>(EMPTY_SNAPSHOT)
   const [active, setActive] = useState(false)
   const [frameSrc, setFrameSrc] = useState('')
@@ -269,6 +272,9 @@ export function AgentScheduleIsland({ planId }: Props) {
           size="small"
           variant="outlined"
           data-trace-view="graph"
+          onClick={() => {
+            if (snapshot.selectedNodeId) onShowTask?.(snapshot.selectedNodeId)
+          }}
         >
           返回任务详情
         </Button>

@@ -44,7 +44,7 @@ test.describe('execution island', () => {
     )
   })
 
-  test('calls the old result bridge for start and stop', async ({ page }) => {
+  test('calls the result execution bridge for start and stop', async ({ page }) => {
     await openExecutionIsland(page, { execution: null })
 
     await expect(page.getByText('当前执行方式 · 模拟执行')).toBeVisible()

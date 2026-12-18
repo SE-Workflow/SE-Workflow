@@ -126,22 +126,6 @@ def _frontend_index():
     return send_from_directory(FRONTEND_DIST, "index.html", max_age=0)
 
 
-def _frontend_entry_assets() -> dict:
-    """Assets of the main Vite entry, also used to mount React islands in old pages."""
-    try:
-        html = (FRONTEND_DIST / "index.html").read_text(encoding="utf-8")
-    except OSError:
-        return {"scripts": [], "styles": []}
-    return {
-        "styles": re.findall(
-            r'<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"', html
-        ),
-        "scripts": re.findall(
-            r'<script[^>]*type="module"[^>]*src="([^"]+)"', html
-        ),
-    }
-
-
 def _source_design_for_plan(plan: dict) -> dict | None:
     source = (plan.get("task_decomposition") or {}).get("source")
     context = source.get("context") if isinstance(source, dict) else None
@@ -268,6 +252,33 @@ def _ensure_demo_plan(plan_id: str) -> dict | None:
 
 def _demo_plan_locked(plan_id: str) -> bool:
     return case_for_plan(plan_id) is not None or is_demo_plan(store.get(plan_id))
+
+
+def _prepare_result_plan(plan_id: str) -> tuple[dict | None, dict | None]:
+    """Load the plan and make sure the result page has its snapshots ready."""
+    plan = store.get(plan_id)
+    if plan is None:
+        plan = _ensure_demo_plan(plan_id)
+    if plan is None:
+        return None, None
+    demo_case = demo_case_for_plan(plan)
+    if demo_case is not None and AGENT_EXECUTION_MANAGER.get(plan_id) is None:
+        try:
+            install_demo_case(demo_case["id"])
+            plan = store.get(plan_id) or plan
+        except Exception:  # noqa: BLE001 - 页面仍可展示计划
+            LOGGER.exception("演示案例执行记录装入失败：%s", plan_id)
+    snapshot = plan.get("orchestration")
+    needs_snapshot = (
+        not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
+    )
+    plan = ensure_schedule_snapshot(plan)
+    if needs_snapshot and plan.get("orchestration"):
+        store.save(plan_id, plan)
+    if needs_agent_document(plan):
+        plan["agent_document"] = generate_agent_document(plan)
+        store.save(plan_id, plan)
+    return plan, demo_case
 
 
 # ----------------------------------------------------------------------
@@ -619,9 +630,7 @@ def analyze_route():
 
 @app.get("/result/<plan_id>")
 def result(plan_id: str):
-    plan = store.get(plan_id)
-    if plan is None:
-        plan = _ensure_demo_plan(plan_id)
+    plan, _demo_case = _prepare_result_plan(plan_id)
     if plan is None:
         return (
             render_template(
@@ -632,42 +641,7 @@ def result(plan_id: str):
             ),
             404,
         )
-    demo_case = demo_case_for_plan(plan)
-    if demo_case is not None and AGENT_EXECUTION_MANAGER.get(plan_id) is None:
-        try:
-            install_demo_case(demo_case["id"])
-            plan = store.get(plan_id) or plan
-        except Exception:  # noqa: BLE001 - 页面仍可展示计划
-            LOGGER.exception("演示案例执行记录装入失败：%s", plan_id)
-    settings = load_settings()
-    snapshot = plan.get("orchestration")
-    needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
-    plan = ensure_schedule_snapshot(plan)
-    if needs_snapshot and plan.get("orchestration"):
-        store.save(plan_id, plan)
-    if needs_agent_document(plan):
-        plan["agent_document"] = generate_agent_document(plan)
-        store.save(plan_id, plan)
-    response = make_response(render_template(
-        "app/result.html",
-        plan=plan,
-        view=build_view(plan),
-        plan_id=plan_id,
-        settings=settings.public(),
-        execution_block=execution_block(plan, settings),
-        execution_gate=execution_gate_reason(
-            plan, simulated=settings.execution_backend not in {"http", "agent"}
-        ),
-        http_gate=execution_gate_reason(plan),
-        agents_catalog=[
-            {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
-        ],
-        frontend_entry_assets=_frontend_entry_assets(),
-        prompt_version=PROMPT_VERSION,
-        task_projects=store.recent(),
-        demo_locked=bool(demo_case or is_demo_plan(plan)),
-        demo_case=demo_case,
-    ))
+    response = make_response(_frontend_index())
     response.set_cookie('last_task_plan', plan_id, max_age=30*24*3600, httponly=True, samesite='Lax')
     return response
 
@@ -865,18 +839,14 @@ def api_plan_task_decomposition(plan_id: str):
 
 @app.get("/api/plan/<plan_id>/graph-context")
 def api_plan_graph_context(plan_id: str):
-    plan = store.get(plan_id)
-    if plan is None:
-        plan = _ensure_demo_plan(plan_id)
+    plan, demo_case = _prepare_result_plan(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
-    snapshot = plan.get("orchestration")
-    needs_snapshot = (
-        not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
+    demo_locked = bool(
+        demo_case
+        or is_demo_plan(plan)
+        or case_for_plan(plan_id) is not None
     )
-    plan = ensure_schedule_snapshot(plan)
-    if needs_snapshot and plan.get("orchestration"):
-        store.save(plan_id, plan)
     return jsonify(
         {
             "plan_id": plan_id,
@@ -885,9 +855,10 @@ def api_plan_graph_context(plan_id: str):
             "agents_catalog": [
                 {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
             ],
-            "read_only": bool(
-                is_demo_plan(plan) or case_for_plan(plan_id) is not None
-            ),
+            "read_only": demo_locked,
+            "demo_locked": demo_locked,
+            "demo_case": demo_case,
+            "task_projects": store.recent(),
         }
     )
 

@@ -34,6 +34,9 @@ export async function openWorkflowGraphIsland(
         view: {},
         agents_catalog: agents,
         read_only: Boolean(options?.readOnly),
+        demo_locked: Boolean(options?.readOnly),
+        demo_case: null,
+        task_projects: [],
       }),
     }),
   )

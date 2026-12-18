@@ -917,9 +917,10 @@ class RoutesTests(unittest.TestCase):
         page = self.client.get(location)
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        self.assertIn('id="graph"', html)
-        self.assertIn('id="bootstrap-data"', html)
-        self.assertIn("工作流程图", html)
+        self.assertIn('<div id="root"></div>', html)
+        plan_id = location.split("#", 1)[0].rstrip("/").split("/")[-1]
+        context = self.client.get(f"/api/plan/{plan_id}/graph-context").get_json()
+        self.assertTrue(context["plan"]["nodes"])
 
     def test_api_analyze_and_save(self) -> None:
         response = self.client.post(

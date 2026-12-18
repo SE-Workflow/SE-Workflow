@@ -136,6 +136,10 @@ export function AppShell() {
             sx={{ ml: 'auto', alignItems: 'center', flexShrink: 0 }}
           >
             <Box
+              id="page-actions-slot"
+              sx={{ display: 'flex', alignItems: 'center' }}
+            />
+            <Box
               sx={{
                 width: 7,
                 height: 7,

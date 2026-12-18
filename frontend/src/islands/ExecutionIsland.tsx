@@ -48,9 +48,11 @@ interface WorkflowState {
 
 interface WorkflowBridge {
   state?: WorkflowState
-  startExecution?: () => Promise<unknown> | unknown
+  startExecution?: (
+    injectConflict?: boolean,
+  ) => Promise<unknown> | unknown
   stopExecution?: () => Promise<unknown> | unknown
-  decideHuman?: (option: string) => Promise<unknown> | unknown
+  decideHuman?: (option: string, note?: string) => Promise<unknown> | unknown
 }
 
 interface WorkflowWindow extends Window {
@@ -89,7 +91,13 @@ function humanAttemptsText(execution: ExecutionState, human: {
     : `系统已连续自我调整 ${human.attempts || 3} 次，仍未解决。请选择下一步：`
 }
 
-export function ExecutionIsland({ planId }: { planId: string }) {
+export function ExecutionIsland({
+  planId,
+  onShowTask,
+}: {
+  planId: string
+  onShowTask?: (nodeId: string) => void
+}) {
   const [context, setContext] = useState<ExecutionContext | null>(null)
   const [contextError, setContextError] = useState('')
   const [execution, setExecution] = useState<ExecutionState | null>(() =>
@@ -259,11 +267,11 @@ export function ExecutionIsland({ planId }: { planId: string }) {
     if (!bridge?.startExecution) return
     setActionBusy(true)
     try {
-      await bridge.startExecution()
+      await bridge.startExecution(injectConflict)
     } finally {
       setActionBusy(false)
     }
-  }, [actionBusy])
+  }, [actionBusy, injectConflict])
 
   const handleStop = useCallback(async () => {
     if (actionBusy) return
@@ -281,9 +289,9 @@ export function ExecutionIsland({ planId }: { planId: string }) {
     (option: HumanOption) => {
       const bridge = getBridge()
       if (!bridge?.decideHuman) return
-      void bridge.decideHuman(option.id)
+      void bridge.decideHuman(option.id, humanNote.trim())
     },
-    [],
+    [humanNote],
   )
 
   const handleApprove = useCallback(async () => {
@@ -400,6 +408,9 @@ export function ExecutionIsland({ planId }: { planId: string }) {
                   size="small"
                   variant="outlined"
                   data-trace-view="graph"
+                  onClick={() => {
+                    if (selectedNode?.id) onShowTask?.(selectedNode.id)
+                  }}
                 >
                   返回任务详情
                 </Button>

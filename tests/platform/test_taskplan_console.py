@@ -162,8 +162,7 @@ class TaskplanConsoleTests(unittest.TestCase):
         result = self.client.get(location)
         self.assertEqual(result.status_code, 200)
         body = result.get_data(as_text=True)
-        self.assertIn("任务分解", body)
-        self.assertIn('id="task-decomposition-island"', body)
+        self.assertIn('<div id="root"></div>', body)
         plan_id = location.split("#", 1)[0].rstrip("/").split("/")[-1]
         panel = self.client.get(
             f"/api/plan/{plan_id}/task-decomposition"
@@ -335,8 +334,12 @@ class TaskplanConsoleTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         body = response.get_data(as_text=True)
-        self.assertIn("登录成功返回 200 且包含会话 Cookie", body)
-        self.assertIn("可作为发布基线", body)
+        self.assertIn('<div id="root"></div>', body)
+        plan_id = response.request.path.rstrip("/").split("/")[-1]
+        plan = self.client.get(f"/api/plan/{plan_id}").get_json()["plan"]
+        serialized = json.dumps(plan, ensure_ascii=False)
+        self.assertIn("登录成功返回 200 且包含会话 Cookie", serialized)
+        self.assertIn("可作为发布基线", serialized)
 
     def test_acceptance_contract_from_console_reaches_taskplan(self) -> None:
         spec = "# 登录设计\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n"

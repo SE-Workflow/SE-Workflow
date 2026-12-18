@@ -336,7 +336,7 @@ class TestCoreSnapshotContract:
             assert blocked.status_code == 400
             page = core_client.get(result_path)
             assert page.status_code == 200
-            assert 'id="execution-island"' in page.get_data(as_text=True)
+            assert '<div id="root"></div>' in page.get_data(as_text=True)
             context = core_client.get(
                 f"/api/plan/{plan_id}/execution-context"
             ).get_json()

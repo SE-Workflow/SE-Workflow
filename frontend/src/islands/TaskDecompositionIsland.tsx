@@ -22,6 +22,7 @@ import './taskDecomposition.css'
 
 interface Props {
   planId: string
+  onShowTask?: (nodeId: string) => void
 }
 
 type View = 'wbs' | 'graph' | 'document'
@@ -77,7 +78,7 @@ function statusLabel(taskPlan: TaskPlan, isDemo: boolean) {
   return STATUS_LABELS[taskPlan.status] || taskPlan.status || '草稿'
 }
 
-export function TaskDecompositionIsland({ planId }: Props) {
+export function TaskDecompositionIsland({ planId, onShowTask }: Props) {
   const [data, setData] = useState<TaskDecompositionPayload | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -679,6 +680,7 @@ export function TaskDecompositionIsland({ planId }: Props) {
                               sx={{ mt: 1 }}
                               data-trace-view="graph"
                               data-trace-task={task.task_id}
+                              onClick={() => onShowTask?.(task.task_id)}
                             >
                               在工作流程图查看任务
                             </Button>
