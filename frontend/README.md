@@ -2,7 +2,7 @@
 
 SE-Workflow 的前端正在从 Jinja 模板 + 原生 JavaScript 迁移到 **React + TypeScript + Vite + Material UI**；结果页逐步使用 **React Flow**。
 
-当前已迁移 **工作台首页 `/`**、**需求与设计页 `/requirements`**、**任务与编排页 `/tools/planner`**、**设置页 `/settings`** 和 **测试与质量页 `/testing`** 到 React + Material UI；结果页的任务分解分区已通过 React 岛接入（依赖图使用 React Flow），结果页外壳和其他分区仍由 Flask 使用 `templates/` 和 `static/` 提供。React 工程、路由、API 请求层和测试基础设施已经建立。
+当前已迁移 **工作台首页 `/`**、**需求与设计页 `/requirements`**、**任务与编排页 `/tools/planner`**、**设置页 `/settings`** 和 **测试与质量页 `/testing`** 到 React + Material UI；结果页的任务分解和编排文档分区已通过 React 岛接入（任务依赖图使用 React Flow），结果页外壳和其他分区仍由 Flask 使用 `templates/` 和 `static/` 提供。React 工程、路由、API 请求层和测试基础设施已经建立。
 
 最终目标是：页面 URL、页面顺序和操作流程不变，按页面逐步替换，全部迁移完成后删除旧前端模板、旧 JS 和 vis-network，不再保留旧版入口。
 
@@ -21,7 +21,7 @@ frontend/
 │  ├─ theme.ts                    # Material UI 主题
 │  ├─ app/                        # 路由、应用外壳和导航
 │  ├─ pages/                      # 页面（首页、需求与设计页、任务与编排页、设置页、测试与质量页已迁移，其余为占位页）
-│  ├─ islands/                    # 旧页面中的 React 岛（结果页任务分解分区）
+│  ├─ islands/                    # 旧页面中的 React 岛（结果页任务分解、编排文档分区）
 │  ├─ api/                        # API 请求基础层
 │  └─ test/                       # 测试工具和 setup
 ├─ e2e/                           # Playwright 端到端测试
@@ -63,14 +63,14 @@ npm run preview       # 预览构建产物
 ## 当前迁移状态
 
 - `/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 已由 React 接管；其他现有 URL 仍由旧页面提供。
-- 结果页的任务分解分区已通过 React 岛接入；旧结果页外壳、工作流程图、编排文档、Agent 排期和执行分区仍由旧页面提供。
+- 结果页的任务分解和编排文档分区已通过 React 岛接入；旧结果页外壳、工作流程图、Agent 排期和执行分区仍由旧页面提供。
 - 新工程当前包含首页、需求与设计页、任务与编排页、设置页、测试与质量页和其他页面的迁移占位页。
 - 旧 `templates/`、`static/` 在对应页面完成迁移前不要删除。
 - `src/api/client.ts` 统一处理 JSON 请求、错误信息和现有 `X-API-Key` 行为。
 - 新前端测试基础设施已接入 Vitest + Playwright。
 - `frontend/dist/` 已随仓库提交，保证最终用户不需安装 Node.js；前端代码变更后需要重新构建并提交构建产物。
 - Flask 已为 `/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 提供 React 页面，并在 `/assets/` 提供构建资源；未迁移页面仍走旧 Jinja 路由。
-- `main.tsx` 会在旧结果页探测 `#task-decomposition-island` 挂载任务分解岛；常规页面继续加载应用路由。构建产物因此按入口拆分为页面、路由和 React 岛等 chunk。
+- `main.tsx` 会在旧结果页探测任务分解岛和编排文档岛根节点并挂载对应 React 岛；常规页面继续加载应用路由。构建产物因此按入口拆分为页面、路由和 React 岛等 chunk。
 
 ## 后续页面迁移规则
 

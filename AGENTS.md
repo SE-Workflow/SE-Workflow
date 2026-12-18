@@ -10,7 +10,7 @@
 
 - 本地单用户运行的 SE-Workflow Studio：需求/设计规格 → 任务计划 → 任务执行 → 质量测试。
 - 当前技术栈：后端 Python + Flask；前端正在从 Jinja 模板 + 原生 JS 迁移到 React + TypeScript + Vite + Material UI，结果页将使用 React Flow。
-- 前端重构进行中；`/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 已迁移到 React，结果页的任务分解分区已通过 React 岛接入，其他页面和结果页其余分区仍由旧前端提供；不改后端框架，不增加登录或多用户体系。
+- 前端重构进行中；`/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 已迁移到 React，结果页的任务分解和编排文档分区已通过 React 岛接入，其他页面和结果页其余分区仍由旧前端提供；不改后端框架，不增加登录或多用户体系。
 - 目录分层已完成；结构与各层职责见 `docs/architecture/overview.md`，结构迁移记录见 `docs/architecture/migration.md`。
 - 前端工程当前状态和开发命令见 `frontend/README.md`；新页面按路由逐页替换，替换前旧页面继续承接原 URL。
 
