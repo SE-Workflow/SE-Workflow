@@ -114,8 +114,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
 
     def test_workspace_is_overview_and_decomposition_links_use_planner(self):
         home=self.client.get('/').get_data(as_text=True)
-        self.assertNotIn('id="task-decomposition"',home)
-        self.assertIn('/tools/planner#task-decomposition',home)
+        self.assertIn('<div id="root"></div>', home)
         link=self.client.get('/tools/decomposition?run='+'a'*32+'&version=2')
         self.assertEqual(link.status_code,409)  # Unknown/unapproved source never starts a model call.
         previous=self.client.get('/tools/decomposition/course-demo')

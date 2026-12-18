@@ -58,6 +58,9 @@ describe('HomePage', () => {
       screen.getByRole('heading', { name: '需求与设计规格' }),
     ).toBeInTheDocument()
     expect(
+      screen.getByRole('link', { name: '打开任务分解 →' }),
+    ).toHaveAttribute('href', '/tools/planner#task-decomposition')
+    expect(
       screen.getByRole('heading', { name: '测试与质量' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /打开完整流程/ })).toHaveAttribute(
