@@ -4,17 +4,18 @@ export interface ExecutionStatusMeta {
   label: string
   icon: string
   border: string
+  background: string
 }
 
 export const EXECUTION_META: Record<string, ExecutionStatusMeta> = {
-  pending: { label: '待执行', icon: '○', border: '#cbd5e1' },
-  running: { label: '执行中', icon: '▶', border: '#2563eb' },
-  completed: { label: '已完成', icon: '✓', border: '#16a34a' },
-  failed: { label: '失败', icon: '!', border: '#dc2626' },
-  blocked: { label: '阻塞', icon: '⊘', border: '#d97706' },
-  skipped: { label: '已跳过', icon: '⤼', border: '#94a3b8' },
-  waiting_human: { label: '待人工', icon: '?', border: '#ea580c' },
-  cancelled: { label: '已停止', icon: '×', border: '#94a3b8' },
+  pending: { label: '待执行', icon: '○', border: '#cbd5e1', background: '#ffffff' },
+  running: { label: '执行中', icon: '▶', border: '#2563eb', background: '#dbeafe' },
+  completed: { label: '已完成', icon: '✓', border: '#16a34a', background: '#dcfce7' },
+  failed: { label: '失败', icon: '!', border: '#dc2626', background: '#fee2e2' },
+  blocked: { label: '阻塞', icon: '⊘', border: '#d97706', background: '#fef3c7' },
+  skipped: { label: '已跳过', icon: '⤼', border: '#94a3b8', background: '#f1f5f9' },
+  waiting_human: { label: '待人工', icon: '?', border: '#ea580c', background: '#ffedd5' },
+  cancelled: { label: '已停止', icon: '×', border: '#94a3b8', background: '#f1f5f9' },
 }
 
 export const EXEC_ROLE_LABELS: Record<string, string> = {
@@ -46,11 +47,17 @@ export function isAgentExecution(
 export function executionStatusMeta(status?: string): ExecutionStatusMeta {
   if (status && EXECUTION_META[status]) return EXECUTION_META[status]
   if (status === 'completed_with_issues') {
-    return { label: '完成但有阻塞', icon: '!', border: '#d97706' }
+    return {
+      label: '完成但有阻塞',
+      icon: '!',
+      border: '#d97706',
+      background: '#fef3c7',
+    }
   }
   return {
     label: status || '未知状态',
     icon: '•',
     border: '#64748b',
+    background: '#ffffff',
   }
 }
