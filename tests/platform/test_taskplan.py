@@ -143,6 +143,10 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn("document", payload)
         self.assertFalse(payload["read_only"])
         self.assertIn("source_design", payload)
+        result_html = self.client.get(f"/result/{plan_id}").get_data(as_text=True)
+        self.assertIn('id="task-decomposition-island"', result_html)
+        self.assertIn('id="orchestration-document-island"', result_html)
+        self.assertIn('id="schedule-island"', result_html)
 
         design = app_module._source_design_for_plan(
             {

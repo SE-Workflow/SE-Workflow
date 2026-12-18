@@ -1888,7 +1888,7 @@
     const view = action.dataset.traceView;
     selectNode(taskId);
     switchView(view);
-    if (view === "schedule") $("schedule-task-context").focus({ preventScroll: true });
+    if (view === "schedule") $("schedule-task-context")?.focus({ preventScroll: true });
     if (view !== "graph") return;
     // 等图从隐藏中恢复并完成重绘，再移动画布。
     requestAnimationFrame(() => requestAnimationFrame(() => {

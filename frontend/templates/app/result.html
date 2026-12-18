@@ -200,22 +200,7 @@
   </div><!-- /pane-document -->
 
   <div class="view-pane" id="pane-schedule" role="tabpanel" aria-labelledby="tab-schedule" hidden>
-    <section class="schedule-shell">
-      <div class="schedule-head">
-        <div>
-          <p class="eyebrow">{{ "SCHEDULE SNAPSHOT" if has_schedule else "CPM ESTIMATE · 尚无编排快照" }}</p>
-          <h2>Agent 排期甘特</h2>
-          <p class="doc-sub">{% if has_schedule %}数据来自任务编排快照：同一份 plan、同一组工期，不再由前端重算 CPM。含并发子车道、等待段、截止期与关键链。{% else %}当前方案没有可用的编排快照，先显示 CPM 估算；保存或重新生成后会按最新依赖重算排期。{% endif %}</p>
-        </div>
-        <a class="btn-ghost" id="schedule-open" href="/result/{{ plan_id }}/orchestration-report" target="_blank" rel="noopener">新窗口打开 ↗</a>
-      </div>
-      <div class="task-trace-context" id="schedule-task-context" tabindex="-1" hidden>
-        <div><strong data-task-name></strong><p data-task-status></p></div>
-        <button class="btn-ghost" type="button" data-trace-view="graph">返回任务详情</button>
-      </div>
-      <iframe id="schedule-frame" class="schedule-frame" title="Agent 编排排期甘特图"
-        data-src="/result/{{ plan_id }}/orchestration-report"></iframe>
-    </section>
+    <div id="schedule-island" data-plan-id="{{ plan_id }}"></div>
   </div><!-- /pane-schedule -->
 
   <div class="view-pane" id="pane-execution" role="tabpanel" aria-labelledby="tab-execution" hidden>
