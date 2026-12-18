@@ -35,6 +35,7 @@ python -m pip install -r requirements.txt
 cd frontend
 npm install
 npx playwright install chromium firefox
+cd ..
 ```
 
 配置：
@@ -117,7 +118,7 @@ npm run test:e2e
 npm run build
 ```
 
-如果修改了页面交互，旧页面请启动 `python app.py` 检查，新 React 页面请运行 `npm run dev` 检查，确认相关页面和接口后再提交。
+如果修改了页面交互，旧页面请在项目根目录启动 `python app.py` 检查，新 React 页面请运行 `npm run dev` 检查，确认相关页面和接口后再提交。
 
 ## 提交信息规范
 
