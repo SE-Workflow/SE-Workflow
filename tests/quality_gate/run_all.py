@@ -4,7 +4,6 @@
 data/quality_gate/latest.json，供测试与质量页面展示最近一次真实结果。
 """
 import json
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -30,8 +29,6 @@ SUITES = [
     ),
     ("M6 测试模块", (ROOT / "tests" / "quality_gate",), "M6 测试模块"),
 ]
-TEMPLATE = ROOT / "frontend" / "templates" / "features" / "quality" / "testing.html"
-CLAIM = "用例数为当前收集值"
 SUMMARY_FILE = ROOT / "data" / "quality_gate" / "latest.json"
 
 
@@ -47,14 +44,6 @@ class _Counter:
     def pytest_runtest_logreport(self, report) -> None:
         if report.when == "call" and report.passed:
             self.passed += 1
-
-
-def page_counts() -> dict[str, int]:
-    if not TEMPLATE.is_file():
-        return {}
-    text = TEMPLATE.read_text(encoding="utf-8")
-    return {label: int(number) for number, label in
-            re.findall(r"<b>(\d+)</b><span>([^<]+)</span>", text)}
 
 
 def main() -> int:
@@ -96,26 +85,6 @@ def main() -> int:
         print(f"\n门禁统计已写入 {SUMMARY_FILE.relative_to(ROOT)}")
     except OSError as exc:
         print(f"\n门禁统计写入失败：{exc}")
-
-    declared = page_counts()
-    if declared:
-        total = sum(actual.values())
-        drift = [(label, declared[label], actual[label]) for label in actual
-                 if label in declared and declared[label] != actual[label]]
-        if "合计用例" in declared and declared["合计用例"] != total:
-            drift.append(("合计用例", declared["合计用例"], total))
-        if drift:
-            claims_live = CLAIM in TEMPLATE.read_text(encoding="utf-8")
-            print("\n页面自检：frontend/templates/features/quality/testing.html 数字与实际不符"
-                  + ("（且页面标称「" + CLAIM + "」）" if claims_live else ""))
-            for label, shown, real in drift:
-                print(f"  · {label}：页面 {shown}，实际 {real}")
-        else:
-            print("\n页面自检：testing.html 数字与实际一致")
-        skipped = sum(actual.values()) - sum(passed_counts.values())
-        if skipped:
-            print(f"说明：共收集 {sum(actual.values())} 例，其中 {skipped} 例未实际执行"
-                  f"（默认跳过的真实模式冒烟与已记录缺陷的 xfail）")
 
     print("\n门禁结果：" + ("全部通过" if not failed else "存在失败，禁止合入"))
     return 0 if not failed else 1

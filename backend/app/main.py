@@ -493,7 +493,7 @@ def planner_from_spec():
 
 @app.get("/testing")
 def testing_page():
-    return render_template("features/quality/testing.html", settings=load_settings().public())
+    return _frontend_index()
 
 
 @app.get("/api/testing/summary")

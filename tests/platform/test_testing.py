@@ -26,10 +26,8 @@ class TestingPageTests(unittest.TestCase):
         response = client.get("/testing")
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
-        self.assertIn("测试与质量", html)
-        self.assertIn("合计用例", html)
-        self.assertIn("用例数为当前收集值", html)
-        self.assertIn("run_tests.bat", html)
+        self.assertIn('<div id="root"></div>', html)
+        self.assertIn("SE Workflow Studio", html)
 
     def test_workspace_has_testing_entry(self) -> None:
         html = app.test_client().get("/").get_data(as_text=True)
