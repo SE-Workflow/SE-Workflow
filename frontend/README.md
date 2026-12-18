@@ -2,7 +2,7 @@
 
 SE-Workflow 的前端正在从 Jinja 模板 + 原生 JavaScript 迁移到 **React + TypeScript + Vite + Material UI**；结果页工作流程图后续使用 **React Flow**。
 
-当前已迁移 **设置页 `/settings`** 到 React + Material UI；其他页面仍由 Flask 使用 `templates/` 和 `static/` 提供。React 工程、路由、API 请求层和测试基础设施已经建立。
+当前已迁移 **设置页 `/settings`** 和 **测试与质量页 `/testing`** 到 React + Material UI；其他页面仍由 Flask 使用 `templates/` 和 `static/` 提供。React 工程、路由、API 请求层和测试基础设施已经建立。
 
 最终目标是：页面 URL、页面顺序和操作流程不变，按页面逐步替换，全部迁移完成后删除旧前端模板、旧 JS 和 vis-network，不再保留旧版入口。
 
@@ -20,7 +20,7 @@ frontend/
 │  ├─ main.tsx                    # React 挂载入口
 │  ├─ theme.ts                    # Material UI 主题
 │  ├─ app/                        # 路由、应用外壳和导航
-│  ├─ pages/                      # 页面（设置页已迁移，其余为占位页）
+│  ├─ pages/                      # 页面（设置页、测试与质量页已迁移，其余为占位页）
 │  ├─ api/                        # API 请求基础层
 │  └─ test/                       # 测试工具和 setup
 ├─ e2e/                           # Playwright 端到端测试
@@ -57,17 +57,17 @@ npm run build         # TypeScript 检查 + Vite 生产构建
 npm run preview       # 预览构建产物
 ```
 
-`npm run dev` 用于开发新 React 页面：`/settings` 可预览，其他页面仍是开发占位页。旧页面继续通过根目录的 `python app.py` 访问；开发代理把 `/api` 请求转发到 `http://127.0.0.1:5000`。
+`npm run dev` 用于开发新 React 页面：`/settings`、`/testing` 可预览，其他页面仍是开发占位页。旧页面继续通过根目录的 `python app.py` 访问；开发代理把 `/api` 请求转发到 `http://127.0.0.1:5000`。
 
 ## 当前迁移状态
 
-- `/settings` 已由 React 接管；其他现有 URL 仍由旧页面提供。
-- 新工程当前包含设置页和其他页面的迁移占位页，不代表最终首页。
+- `/settings`、`/testing` 已由 React 接管；其他现有 URL 仍由旧页面提供。
+- 新工程当前包含设置页、测试与质量页和其他页面的迁移占位页，不代表最终首页。
 - 旧 `templates/`、`static/` 在对应页面完成迁移前不要删除。
 - `src/api/client.ts` 统一处理 JSON 请求、错误信息和现有 `X-API-Key` 行为。
 - 新前端测试基础设施已接入 Vitest + Playwright。
 - `frontend/dist/` 已随仓库提交，保证最终用户不需安装 Node.js；前端代码变更后需要重新构建并提交构建产物。
-- Flask 已为 `/settings` 提供 React 页面，并在 `/assets/` 提供构建资源；未迁移页面仍走旧 Jinja 路由。
+- Flask 已为 `/settings`、`/testing` 提供 React 页面，并在 `/assets/` 提供构建资源；未迁移页面仍走旧 Jinja 路由。
 
 ## 后续页面迁移规则
 
