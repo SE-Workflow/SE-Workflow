@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -901,8 +902,12 @@ class RoutesTests(unittest.TestCase):
         self.assertIn("任务分解", planner.get_data(as_text=True))
         settings = self.client.get("/settings")
         self.assertEqual(settings.status_code, 200)
-        self.assertIn("密钥安全", settings.get_data(as_text=True))
-        self.assertIn("任务分解 Prompt", settings.get_data(as_text=True))
+        settings_html = settings.get_data(as_text=True)
+        self.assertIn('<div id="root"></div>', settings_html)
+        self.assertIn("SE Workflow Studio", settings_html)
+        script_path = re.search(r'src="(/assets/[^"]+\.js)"', settings_html)
+        self.assertIsNotNone(script_path)
+        self.assertEqual(self.client.get(script_path.group(1)).status_code, 200)
 
     def test_analyze_form_redirects_to_graph_page(self) -> None:
         response = self.client.post("/analyze", data={"requirement": "我要做微信"})

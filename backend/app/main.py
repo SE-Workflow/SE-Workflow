@@ -37,7 +37,18 @@ from datetime import datetime
 from html import escape as html_escape
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, redirect, render_template, request, url_for, make_response, send_file
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    make_response,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    send_from_directory,
+    url_for,
+)
 
 from backend.shared.config import (
     AGENTS,
@@ -106,6 +117,11 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 app.config["JSON_SORT_KEYS"] = False
 
 store = PlanStore()
+FRONTEND_DIST = ROOT / "frontend" / "dist"
+
+
+def _frontend_index():
+    return send_from_directory(FRONTEND_DIST, "index.html", max_age=0)
 
 from backend.features.design_spec.api import bp as requirements_blueprint, install_demo_requirements_state
 from backend.app.demo_cases import (
@@ -623,17 +639,12 @@ def _settings_prompts() -> dict:
 
 @app.get("/settings")
 def settings_page():
-    settings = load_settings()
-    prompts = _settings_prompts()
-    return render_template(
-        "app/settings.html",
-        settings=settings.public(),
-        decompose_system=prompts["decompose"]["system"],
-        decompose_user=prompts["decompose"]["user"],
-        orchestrate_system=prompts["orchestrate"]["system"],
-        orchestrate_user=prompts["orchestrate"]["user"],
-        prompt_version=prompts["prompt_version"],
-    )
+    return _frontend_index()
+
+
+@app.get("/assets/<path:filename>")
+def frontend_asset(filename: str):
+    return send_from_directory(FRONTEND_DIST / "assets", filename, max_age=31536000)
 
 
 # ----------------------------------------------------------------------
