@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你参与 SE-Workflow Studio。本项目后端使用 Python + Flask；前端主要页面已迁移到 React + TypeScript + Vite + Material UI，结果为 React + React Flow，旧 Jinja 仅保留错误页和已确认的表单兼容响应。
+感谢你参与 SE-Workflow Studio。本项目后端使用 Python + Flask；前端主要页面已迁移到 React + TypeScript + Vite + Material UI，结果页为 React + React Flow，独立 Agent 排期报告页也已迁移到 React；旧 Jinja 仅保留错误页和已确认的表单兼容响应，v1 HTML 报告 API 继续保留。
 
 开始修改前，建议先阅读：
 

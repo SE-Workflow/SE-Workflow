@@ -10,9 +10,9 @@
 
 - 本地单用户运行的 SE-Workflow Studio：需求/设计规格 → 任务计划 → 任务执行 → 质量测试。
 - 当前技术栈：后端 Python + Flask；前端主要页面已迁移到 React + TypeScript + Vite + Material UI，结果页工作流程图使用 React Flow。
-- 前端主要页面迁移完成；`/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing` 和结果页 `/result/<plan_id>` 已由 React 提供（结果页工作流程图使用 React Flow）；旧 Jinja 仅保留错误页和已确认的后端表单兼容响应；不改后端框架，不增加登录或多用户体系。
+- 前端主要页面迁移完成；`/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing`、结果页 `/result/<plan_id>` 和独立 Agent 排期报告页 `/result/<plan_id>/orchestration-report` 已由 React 提供（结果页工作流程图使用 React Flow）；v1 HTML 报告 API 继续保留；旧 Jinja 仅保留错误页和已确认的后端表单兼容响应；不改后端框架，不增加登录或多用户体系。
 - 目录分层已完成；结构与各层职责见 `docs/architecture/overview.md`，结构迁移记录见 `docs/architecture/migration.md`。
-- 前端工程当前状态和开发命令见 `frontend/README.md`；主要页面已由 React 接管，旧兼容表单、错误页和独立报告保留原有后端能力。
+- 前端工程当前状态和开发命令见 `frontend/README.md`；主要页面和独立排期报告页已由 React 接管，旧兼容表单、错误页和 v1 HTML 报告 API 保留原有后端能力。
 
 ## 常用命令
 
