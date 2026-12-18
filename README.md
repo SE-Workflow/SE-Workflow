@@ -3,7 +3,7 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端框架迁移进行中：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、设置页 `/settings` 和测试与质量页 `/testing` 已迁移到 React + Material UI；结果页的任务分解、编排文档、Agent 排期和执行分区已通过 React 岛接入，结果页外壳和工作流程图仍由旧 Jinja/原生 JS 提供。新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端框架迁移进行中：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、设置页 `/settings`、测试与质量页 `/testing` 和结果页 `/result/<plan_id>` 已迁移到 React + Material UI；结果页工作流程图使用 React Flow。新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -67,7 +67,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
-- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、设置页和测试与质量页已迁移，结果页的任务分解、编排文档、Agent 排期和执行分区已通过 React 岛接入，其他旧页面仍正常提供。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、设置页、测试与质量页和结果页已迁移，其他旧页面仍正常提供。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -139,8 +139,8 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
 - **执行门禁分两种模式**：模拟执行只检查任务与依赖结构（节点唯一、无环、结构校验未失败），conditional 计划也可以演示推进；真实 HTTP 执行必须 `validation_result.execution_ready=true`（零验收、审计/发布 blocked 会被 409 拒绝），可先通过结果页或 `/api/plan/<id>/approval` 记录 reviewer/scope 人工放行。`passed=false` 的计划在两种模式下都不允许执行。
-- 相关代码：`backend/shared/engine/orchestrator_bridge.py`、`backend/shared/engine/agent_document.py`、`backend/shared/engine/execution_runtime.py`、`backend/shared/engine/pipeline.py`、`backend/app/main.py`、`frontend/templates/app/result.html`、`frontend/static/js/app/result.js`。
-- API：`GET /api/plan/<plan_id>/task-decomposition`、`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`GET /api/plan/<plan_id>/execution-context`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
+- 相关代码：`backend/shared/engine/orchestrator_bridge.py`、`backend/shared/engine/agent_document.py`、`backend/shared/engine/execution_runtime.py`、`backend/shared/engine/pipeline.py`、`backend/app/main.py`、`frontend/src/pages/result/`、`frontend/src/islands/graph/`。
+- API：`GET /api/plan/<plan_id>/graph-context`、`GET /api/plan/<plan_id>/task-decomposition`、`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`GET /api/plan/<plan_id>/execution-context`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`；后端保留 `GET /result/<plan_id>/orchestration-report`，结果页「Agent 排期」Tab 通过它展示完整甘特图。
 
 ![Agent 编排文档](docs/images/document.png)
 
@@ -586,9 +586,8 @@ SE-Workflow/
 │  │  └─ features/
 │  └─ static/                     # 迁移中的旧前端静态资源
 │     ├─ css/
-│     ├─ js/app/                  # 全局交互与跨功能 result.js
-│     ├─ js/features/             # design_spec / task_planning
-│     └─ vendor/
+│     ├─ js/app/                  # 尚未迁移的旧页面交互
+│     └─ js/features/             # design_spec / task_planning
 │
 ├─ backend/
 │  ├─ README.md
@@ -642,7 +641,7 @@ SE-Workflow/
 | 兼容兜底 | `backend/shared/engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `backend/shared/engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
 | 计划组装 | `backend/shared/engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
-| 渲染视图 | `backend/shared/engine/render.py` + `frontend/static/js/app/result.js` | 服务端视图模型 + vis-network 交互图 + 文档/执行 UI |
+| 渲染视图 | `backend/shared/engine/render.py` + `frontend/src/pages/result/` + `frontend/src/islands/graph/` | 服务端视图模型 + React Flow 交互图 + React 结果页外壳与文档/执行 UI |
 | 持久化 | `backend/shared/engine/store.py` | `data/plans/*.json` + 内存 LRU |
 | Web | `backend/app/main.py` | 页面路由、API、TaskPlan 导入、文档与执行接口 |
 | 统一 API | `backend/app/api_gateway.py` | `/api/v1` 别名、X-API-Key、统一响应、OpenAPI、M5 进程内接口 |
@@ -675,6 +674,7 @@ SE-Workflow/
 | `GET` | `/api/requirements/runs` | 最近的需求流程记录（首页“继续工作”） |
 | `GET` | `/api/requirements/example` | 需求与设计页的课程案例示例文本 |
 | `GET` | `/api/plan/<plan_id>` | 读取方案 |
+| `GET` | `/api/plan/<plan_id>/graph-context` | 读取结果页方案、Agent 目录、演示案例和项目列表 |
 | `GET` | `/api/plan/<plan_id>/task-decomposition` | 读取结果页任务分解分区数据、设计来源和下载链接 |
 | `GET` | `/api/plan/<plan_id>/orchestration` | 当前任务图的编排快照 JSON + 指标（调试/集成） |
 | `GET` | `/api/plan/<plan_id>/document` | 读取 Agent 编排文档（不存在则生成）、只读标记和来源设计链接 |
@@ -848,7 +848,7 @@ python tests/quality_gate/run_all.py
 python -m pytest tests/platform tests/vendor -q
 ```
 
-最近一次完整本地门禁（2026-12-18）：平台与第三方 339 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
+最近一次完整本地门禁（2026-12-18）：平台与第三方 340 passed、M1 127 passed、M5 通过、M6 721 passed（4 skipped, 1 xfailed），门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
@@ -885,8 +885,8 @@ python -m pytest tests/platform tests/vendor -q
 | 调整任务数量、工作量边界 | `backend/shared/config/rules.py` 的 `MIN_TASKS` / `MAX_TASKS` / `MIN_EFFORT` / `MAX_EFFORT` |
 | 改 Prompt 口径 | `backend/shared/config/prompts.py` |
 | 增加 Agent 类型 | `backend/shared/config/agents.py` 的 `AGENTS`；Prompt 与前端下拉框自动读取 |
-| 改阶段默认名称 | `backend/shared/config/rules.py` 的 `PHASE_LABELS`；前端 `frontend/static/js/app/result.js` 中有同名的兜底常量 |
-| 改图样式 / 交互 | `frontend/static/js/app/result.js` 的 `networkOptions()` / `nodeView()` / `edgeView()` |
+| 改阶段默认名称 | `backend/shared/config/rules.py` 的 `PHASE_LABELS`；前端 `frontend/src/islands/graph/graphCompute.ts` 中有同名的兜底常量 |
+| 改图样式 / 交互 | `frontend/src/islands/graph/graphPresentation.tsx`、`WorkflowGraphCanvas.tsx` 和 `WorkflowGraphWorkspace.tsx` |
 | 改页面样式 | `frontend/static/css/style.css` |
 | 改 Mock 的任务模板 | `backend/shared/config/modules.py`、`backend/shared/config/domains.py`（规则引擎） |
 | 调 HEFT 权重 / 通信成本 / 阶段命名 | `vendor/agent_orchestrator/ports.py` 的 `OrchestrationConfig`、`WeightProfile` |
@@ -959,4 +959,4 @@ python -m pytest tests/platform tests/vendor -q
 
 ## License / 说明
 
-本项目为演示与工程实践用途；vis-network 使用 MIT 许可证（已本地化到 `frontend/static/vendor/`）；外部 Agent 编排引擎 `vendor/agent_orchestrator/` 来自 agent-orchestrator v1.2.0，MIT 许可，来源见 `vendor/agent_orchestrator/UPSTREAM.md`。
+本项目为演示与工程实践用途；React Flow（`@xyflow/react`）使用 MIT 许可证；外部 Agent 编排引擎 `vendor/agent_orchestrator/` 来自 agent-orchestrator v1.2.0，MIT 许可，来源见 `vendor/agent_orchestrator/UPSTREAM.md`。

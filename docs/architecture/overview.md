@@ -6,8 +6,8 @@
 
 - v1 定位：单用户、本机运行、从 GitHub 下载到本地使用。
 - 暂不做登录、用户体系和多租户。
-- 当前技术栈：后端 Python 3.11+ + Flask；前端正从 Jinja 模板 + 原生 JavaScript 迁移到 React + TypeScript + Vite + Material UI，结果页逐步使用 React Flow。
-- 目前 `/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 已由 React 接管，结果页的任务分解、编排文档、Agent 排期和执行分区已通过 React 岛接入，其余页面和结果页其余分区仍由旧前端承接；新前端工程位于 `frontend/src/`，按页面逐步替换，迁移完成后移除旧前端。
+- 当前技术栈：后端 Python 3.11+ + Flask；前端正从 Jinja 模板 + 原生 JavaScript 迁移到 React + TypeScript + Vite + Material UI，结果页工作流程图已使用 React Flow。
+- 目前 `/`、`/requirements`、`/tools/planner`、`/settings`、`/testing` 和结果页 `/result/<plan_id>` 已由 React 接管，其余页面仍由旧前端承接；新前端工程位于 `frontend/src/`，按页面逐步替换，迁移完成后移除其余旧前端。
 - 目录结构迁移已完成；前端框架迁移是后续独立阶段，当前状态见 `frontend/README.md`。
 
 ## 当前目录
@@ -33,13 +33,12 @@ SE-Workflow/
 │  ├─ dist/                        # 构建产物（随仓库提交）
 │  ├─ e2e/                         # Playwright 测试
 │  ├─ templates/                   # 迁移中的旧 Jinja 页面
-│  │  ├─ app/                     # 全局布局、首页、工作台、设置、result
+│  │  ├─ app/                     # 全局布局、首页、工作台、设置等旧页面
 │  │  └─ features/                # design_spec / task_planning / quality
 │  └─ static/                      # 迁移中的旧前端资源
 │     ├─ css/
-│     ├─ js/app/                  # 全局交互与跨功能 result.js
-│     ├─ js/features/             # design_spec / task_planning
-│     └─ vendor/                  # vis-network
+│     ├─ js/app/                  # 尚未迁移的页面交互
+│     └─ js/features/             # design_spec / task_planning
 │
 ├─ backend/
 │  ├─ README.md
@@ -77,13 +76,13 @@ SE-Workflow/
 
 ### 前端
 
-- `frontend/src/`：React + TypeScript 新前端，目前包含应用外壳、路由、Material UI 主题、API 请求层、已迁移的首页、需求与设计页、任务与编排页、设置页、测试与质量页，以及结果页的 React 岛。
+- `frontend/src/`：React + TypeScript 新前端，目前包含应用外壳、路由、Material UI 主题、API 请求层、已迁移的首页、需求与设计页、任务与编排页、设置页、测试与质量页和结果页；结果页工作流程图、任务分解、编排文档、Agent 排期和执行任务组件均在 `frontend/src/` 内。
 - `frontend/dist/`：构建后的前端资源，随仓库提交；Flask 用它提供已迁移页面入口和 `/assets/` 构建资源。
 - `frontend/e2e/`：Playwright 浏览器流程测试。
 - `frontend/templates/`：尚未迁移的旧 Jinja 页面，在对应 URL 切换前继续提供服务。
-- `frontend/static/`：旧前端 CSS、JavaScript 和 `vis-network` 等资源。
+- `frontend/static/`：尚未迁移页面的旧前端 CSS 和 JavaScript。
 
-旧版 `result.html` 与 `result.js` 同时承载任务计划、编排和执行区域；React 迁移已按分区开始：任务分解、编排文档、Agent 排期和执行分区由 React 岛提供，工作流程图仍由旧页面承接，页面顺序和操作流程保持不变。
+结果页已整体迁移到 React：五个 Tab、工作流程图、任务/连线编辑、保存/导出/还原/重排、Agent 排期和执行状态机均由 React 组件和控制器负责；旧 `result.html`、`result.js` 与 vis-network 资源已移除，结果页 URL、Tab 顺序和操作流程保持不变。
 
 ### 后端
 
@@ -129,7 +128,7 @@ SE-Workflow/
 
 ## 后续可选方向
 
-- 前端框架迁移进行中：使用 React + TypeScript + Vite + Material UI，结果页逐步使用 React Flow；按页面逐步替换旧前端。
+- 前端框架迁移进行中：使用 React + TypeScript + Vite + Material UI，结果页工作流程图使用 React Flow；按页面逐步替换旧前端。
 - 将共享引擎中属于执行、计划等功能的代码逐步抽到对应 feature；当前执行引擎仍整体在 `backend/shared/engine/`。
 - 为 `task_execution`、`quality` 补齐独立 API/service 目录；当前它们先保留清晰的功能入口。
 - 视需要把跨功能流水线单列为 `backend/workflow/` 和共享 contracts 层。
