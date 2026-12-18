@@ -142,6 +142,31 @@ def _frontend_entry_assets() -> dict:
     }
 
 
+def _source_design_for_plan(plan: dict) -> dict | None:
+    source = (plan.get("task_decomposition") or {}).get("source")
+    context = source.get("context") if isinstance(source, dict) else None
+    handoff = (
+        context.get("design_handoff") if isinstance(context, dict) else None
+    )
+    if not isinstance(handoff, dict):
+        return None
+    run_id = str(handoff.get("workflow_id") or "")
+    version = str(handoff.get("design_version") or "")
+    label = str(
+        handoff.get("design_artifact_id")
+        or (f"设计 V{version}" if version else "")
+    )
+    url = ""
+    if re.fullmatch(r"[0-9a-f]{32}", run_id) and re.fullmatch(
+        r"[1-9]\d*", version
+    ):
+        url = (
+            f"/api/requirements/runs/{run_id}/artifacts/design/{version}"
+            "?format=md"
+        )
+    return {"label": label, "url": url}
+
+
 def _quality_summary() -> dict:
     if not QUALITY_SUMMARY_FILE.is_file():
         return {"available": False}
@@ -989,7 +1014,15 @@ def api_plan_document(plan_id: str):
     if needs_agent_document(plan):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
-    return jsonify({"document": plan["agent_document"]})
+    return jsonify(
+        {
+            "document": plan["agent_document"],
+            "read_only": bool(
+                is_demo_plan(plan) or case_for_plan(plan_id) is not None
+            ),
+            "source_design": _source_design_for_plan(plan),
+        }
+    )
 
 
 @app.put("/api/plan/<plan_id>/document")

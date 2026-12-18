@@ -196,31 +196,7 @@
   </div><!-- /pane-decompose -->
 
   <div class="view-pane" id="pane-document" role="tabpanel" aria-labelledby="tab-document" hidden>
-    <section class="doc-toolbar">
-      <div>
-        <p class="eyebrow">AGENT WORK DOCUMENT</p>
-        <h2>Agent 编排任务文档</h2>
-        <p class="doc-sub">按 Agent 汇总每个子 Agent 的工作任务、依赖、计划时间、验收标准与交接关系。文档可直接编辑，保存后会随方案一起持久化。</p>
-      </div>
-      <div class="doc-actions">
-        <a class="btn-ghost" id="doc-source-design" hidden>下载来源设计</a>
-        <button class="btn-mini" type="button" id="btn-doc-regenerate">重新生成</button>
-        <button class="btn-ghost" type="button" id="btn-doc-download">导出 Markdown</button>
-        <button class="btn-primary small" type="button" id="btn-doc-save">保存文档</button>
-      </div>
-    </section>
-    <p class="doc-state" id="doc-state"></p>
-    <div class="doc-workspace">
-      <div class="doc-editor-wrap">
-        <div class="doc-pane-head"><span>Markdown 编辑</span><span class="muted" id="doc-count"></span></div>
-        <textarea id="doc-editor" spellcheck="false" aria-label="Agent 编排任务文档编辑器"></textarea>
-      </div>
-      <div class="doc-preview-wrap">
-        <div class="doc-pane-head"><span>预览</span><span class="muted">轻量 Markdown 渲染</span></div>
-        <article class="doc-preview" id="doc-preview"></article>
-      </div>
-    </div>
-    <p class="doc-hint">提示：保存文档不会改变任务图；如果任务图已修改，建议点「重新生成」再用编辑后的版本覆盖。</p>
+    <div id="orchestration-document-island" data-plan-id="{{ plan_id }}"></div>
   </div><!-- /pane-document -->
 
   <div class="view-pane" id="pane-schedule" role="tabpanel" aria-labelledby="tab-schedule" hidden>

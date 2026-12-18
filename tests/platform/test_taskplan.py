@@ -135,6 +135,44 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertIn("doc=tasks", payload["downloads"]["tasks_md"])
         self.assertEqual(self.client.get("/api/plan/missing-plan/task-decomposition").status_code, 404)
 
+    def test_document_api_provides_island_context(self) -> None:
+        response = self.client.get("/tools/taskplan/course-demo/import")
+        self.assertEqual(response.status_code, 302)
+        plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
+        payload = self.client.get(f"/api/plan/{plan_id}/document").get_json()
+        self.assertIn("document", payload)
+        self.assertFalse(payload["read_only"])
+        self.assertIn("source_design", payload)
+
+        design = app_module._source_design_for_plan(
+            {
+                "task_decomposition": {
+                    "source": {
+                        "context": {
+                            "design_handoff": {
+                                "workflow_id": "a" * 32,
+                                "design_version": 2,
+                                "design_artifact_id": "SDD-009",
+                            }
+                        }
+                    }
+                }
+            }
+        )
+        self.assertEqual(design["label"], "SDD-009")
+        self.assertEqual(
+            design["url"],
+            f"/api/requirements/runs/{'a' * 32}/artifacts/design/2?format=md",
+        )
+        self.assertIsNone(app_module._source_design_for_plan({}))
+
+        demo_plan_id = "fd30a41e79c4db9bf05c9b7e34f2cc41"
+        self.assertEqual(self.client.get(f"/api/plan/{demo_plan_id}").status_code, 200)
+        demo_document = self.client.get(
+            f"/api/plan/{demo_plan_id}/document"
+        ).get_json()
+        self.assertTrue(demo_document["read_only"])
+
     def test_workspace_is_overview_and_decomposition_links_use_planner(self):
         home=self.client.get('/').get_data(as_text=True)
         self.assertIn('<div id="root"></div>', home)

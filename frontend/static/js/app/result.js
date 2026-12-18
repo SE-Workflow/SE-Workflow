@@ -1864,7 +1864,7 @@
         })
       );
     }
-    if (view === "document") {
+    if (view === "document" && !document.getElementById("orchestration-document-island")) {
       loadDocument();
     }
     if (view === "schedule") {
@@ -2783,9 +2783,18 @@
       renderGraph({ preserveView: true });
       if (state.activeView === "schedule") reloadScheduleFrame();
       updateExecutionToolbar();
-      if (state.activeView === "document" && !state.documentDirty) {
+      if (
+        state.activeView === "document" &&
+        !state.documentDirty &&
+        !document.getElementById("orchestration-document-island")
+      ) {
         loadDocument(true);
       }
+      window.dispatchEvent(
+        new CustomEvent("se:result-plan-saved", {
+          detail: { planId: state.planId },
+        })
+      );
       setSaveState(`已保存 ${state.lastSavedAt}`, "is-saved");
       showToast("方案已保存到服务端", "success");
       return true;
@@ -3349,6 +3358,16 @@
         updateDocumentPreview();
       });
     }
+    window.addEventListener("se:result-document-updated", (event) => {
+      const detail = event.detail || {};
+      if (detail.planId && detail.planId !== state.planId) return;
+      const updated = detail.document;
+      if (!updated) return;
+      state.plan.agent_document = updated;
+      state.documentMarkdown = updated.markdown || "";
+      state.documentDirty = false;
+      state.documentLoaded = true;
+    });
     const docSave = $("btn-doc-save");
     const designLink = $("doc-source-design");
     const design = sourceDesign();
