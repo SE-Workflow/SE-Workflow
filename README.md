@@ -3,6 +3,7 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
+> 前端框架迁移进行中：当前页面仍由旧 Jinja/原生 JS 提供，新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -66,6 +67,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；当前是框架迁移基础设施建设阶段，旧页面仍正常提供。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -573,10 +575,13 @@ SE-Workflow/
 │
 ├─ frontend/
 │  ├─ README.md
-│  ├─ templates/
-│  │  ├─ app/                     # 全局页面壳、首页、设置、工作台、result
-│  │  └─ features/                # design_spec / task_planning / quality
-│  └─ static/
+│  ├─ package.json                # React / Material UI 前端依赖
+│  ├─ src/                        # 新前端 React + TypeScript 源码
+│  ├─ e2e/                        # Playwright 测试
+│  ├─ templates/                  # 迁移中的旧 Jinja 页面
+│  │  ├─ app/
+│  │  └─ features/
+│  └─ static/                     # 迁移中的旧前端静态资源
 │     ├─ css/
 │     ├─ js/app/                  # 全局交互与跨功能 result.js
 │     ├─ js/features/             # design_spec / task_planning

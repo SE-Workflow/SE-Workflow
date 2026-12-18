@@ -9,10 +9,10 @@
 ## 项目定位
 
 - 本地单用户运行的 SE-Workflow Studio：需求/设计规格 → 任务计划 → 任务执行 → 质量测试。
-- 当前技术栈：Python / Flask / Jinja 模板 / 原生 JS。
-- 当前不引入前端框架，不改后端框架，不增加登录或多用户体系。
-- 目录分层已完成；结构与各层职责见 `docs/architecture/overview.md`，迁移过程和提交记录见 `docs/architecture/migration.md`。
-- 后续前端框架重构将替换 `frontend/`；后端在 `backend/`，功能入口在 `backend/features/`。
+- 当前技术栈：后端 Python + Flask；前端正在从 Jinja 模板 + 原生 JS 迁移到 React + TypeScript + Vite + Material UI，结果页将使用 React Flow。
+- 前端重构进行中；不改后端框架，不增加登录或多用户体系。
+- 目录分层已完成；结构与各层职责见 `docs/architecture/overview.md`，结构迁移记录见 `docs/architecture/migration.md`。
+- 前端工程当前状态和开发命令见 `frontend/README.md`；新页面按路由逐页替换，替换前旧页面继续承接原 URL。
 
 ## 常用命令
 
@@ -25,13 +25,21 @@ python -m pytest backend/features/design_spec/engine/tests -q
 python -m pytest backend/features/task_planning/engine/tests -q
 python -m pytest tests/quality_gate -q
 node tests/frontend/test_requirement_decision.js
+
+cd frontend
+npm install
+npm run dev
+npm test
+npm run test:e2e
+npm run build
 ```
 
 测试运行需要可写的临时目录；不要为了让测试跳过必要依赖而修改测试逻辑。
 
 ## 目录边界
 
-- `frontend/`：当前正式前端的模板、JS、CSS；不是临时目录。
+- `frontend/src/`：React + TypeScript 新前端；`frontend/e2e/`：Playwright 测试。
+- `frontend/templates/`、`frontend/static/`：尚未迁移的旧前端页面和资源，在对应页面替换前仍会提供服务。
 - `backend/app/`：Flask 平台壳、路由注册、API 网关、首页/设置/演示案例注册。
 - `backend/shared/config/`：配置、Prompt、Agent 与规则数据。
 - `backend/shared/engine/`：当前平台共享引擎（按约定整体保留，后续再评估拆分）。
@@ -48,6 +56,7 @@ node tests/frontend/test_requirement_decision.js
 ## 修改规则
 
 - 不改变业务行为，不顺手重写功能；结构已稳定，新增改动遵循现有职责边界。
+- 前端重构只做已确认的方案和页面迁移，不改变 URL、页面顺序和业务操作流程；一次只替换一个可验证的页面或页面分区。
 - 不删除未明确要求删除的用户文件；未确认的文件先保持原样。
 - 不提交 `.env`、密钥或运行时数据。
 - 不执行 `git push`。只有在用户明确要求时才做本地提交之外的远程操作。

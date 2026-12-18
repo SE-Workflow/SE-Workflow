@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你参与 SE-Workflow Studio。本项目当前使用 Python + Flask + Jinja 模板 + 原生 JavaScript，不要求安装前端框架或 TypeScript 工具链。
+感谢你参与 SE-Workflow Studio。本项目后端使用 Python + Flask；前端正在从 Jinja 模板 + 原生 JavaScript 迁移到 React + TypeScript + Vite + Material UI。
 
 开始修改前，建议先阅读：
 
@@ -11,8 +11,8 @@
 ## 环境配置
 
 - Python 3.10+；CI 使用 Python 3.11 和 3.12。
-- 运行主项目和测试**不需要** Node.js、npm 或 TypeScript。
-- 只有执行前端 JS 测试时需要 Node.js；建议 Node.js 22+，直接运行 `node tests/frontend/test_requirement_decision.js` 即可，不需要 `npm install`。
+- 开发新前端需要 Node.js 22.12+ 和 npm；最终用户按确认方案只安装 Python，使用仓库提供的构建产物运行。
+- 旧 JS 测试可选；执行前需要 Node.js，直接运行 `node tests/frontend/test_requirement_decision.js` 即可。
 - 真实模型调用需要配置一个可用的 LLM API Key；不配置时可以使用 Mock 模式。
 
 ## 拉取仓库到本地
@@ -27,6 +27,14 @@
 
 ```powershell
 python -m pip install -r requirements.txt
+```
+
+前端开发依赖：
+
+```powershell
+cd frontend
+npm install
+npx playwright install chromium firefox
 ```
 
 配置：
@@ -45,11 +53,19 @@ python app.py
 
 也可以双击 Windows 的 `start_windows.bat`，然后打开 <http://127.0.0.1:5000>。
 
+新前端的开发服务器（当前尚未接管旧页面路由）：
+
+```powershell
+cd frontend
+npm run dev
+```
+
 ## 修改前先看目录约定
 
 当前主要目录：
 
-- `frontend/`：Jinja 模板、原生 JS、CSS，按 `app` 和 `features` 分层。
+- `frontend/src/`：React + TypeScript 新前端；`frontend/e2e/`：Playwright 测试。
+- `frontend/templates/`、`frontend/static/`：尚未迁移的旧 Jinja/原生 JS 页面，在对应路由切换前继续提供服务。
 - `backend/app/`：Flask 平台壳、路由注册、API 网关和演示案例注册。
 - `backend/shared/config/`：配置、Prompt、Agent 与规则数据。
 - `backend/shared/engine/`：当前平台共享引擎，内部模块暂未拆分。
@@ -85,13 +101,23 @@ python -m pytest backend/features/task_planning/engine/tests -q
 python -m pytest tests/quality_gate -q
 ```
 
-如果修改了前端 JS，还可以运行：
+如果修改了旧前端 JS，还可以运行：
 
 ```powershell
 node tests/frontend/test_requirement_decision.js
 ```
 
-如果修改了页面交互，请启动 `python app.py`，实际检查相关页面和接口后再提交。
+如果修改了 React 新前端：
+
+```powershell
+cd frontend
+npm run lint
+npm test
+npm run test:e2e
+npm run build
+```
+
+如果修改了页面交互，旧页面请启动 `python app.py` 检查，新 React 页面请运行 `npm run dev` 检查，确认相关页面和接口后再提交。
 
 ## 提交信息规范
 
