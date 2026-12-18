@@ -1,14 +1,16 @@
 import { expect, test } from '@playwright/test'
 import { mockSettingsApi } from './support/settings'
+import { mockHomeApi } from './support/home'
 
 test('renders the frontend migration shell and navigates through its routes', async ({
   page,
 }) => {
+  await mockHomeApi(page)
   await mockSettingsApi(page)
   await page.goto('/')
 
   await expect(
-    page.getByRole('heading', { level: 1, name: '工作台' }),
+    page.getByRole('heading', { level: 1, name: /从一个想法/ }),
   ).toBeVisible()
   await expect(page.getByRole('navigation', { name: '主导航' })).toContainText(
     '任务与编排',
@@ -18,5 +20,11 @@ test('renders the frontend migration shell and navigates through its routes', as
   await expect(page).toHaveURL(/\/settings$/)
   await expect(
     page.getByRole('heading', { level: 1, name: 'LLM 接入与密钥安全' }),
+  ).toBeVisible()
+
+  await page.getByRole('link', { name: '工作台' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect(
+    page.getByRole('heading', { level: 1, name: /从一个想法/ }),
   ).toBeVisible()
 })
