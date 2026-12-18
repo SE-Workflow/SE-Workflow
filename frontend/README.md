@@ -2,7 +2,7 @@
 
 SE-Workflow 的前端正在从 Jinja 模板 + 原生 JavaScript 迁移到 **React + TypeScript + Vite + Material UI**；结果页工作流程图后续使用 **React Flow**。
 
-当前处于迁移第一阶段：React 工程、Material UI 主题、路由骨架、API 请求基础层和测试基础设施已经建立。**旧页面仍由 Flask 使用 `templates/` 和 `static/` 提供，尚未切换任何现有 URL。**
+当前已迁移 **设置页 `/settings`** 到 React + Material UI；其他页面仍由 Flask 使用 `templates/` 和 `static/` 提供。React 工程、路由、API 请求层和测试基础设施已经建立。
 
 最终目标是：页面 URL、页面顺序和操作流程不变，按页面逐步替换，全部迁移完成后删除旧前端模板、旧 JS 和 vis-network，不再保留旧版入口。
 
@@ -20,7 +20,7 @@ frontend/
 │  ├─ main.tsx                    # React 挂载入口
 │  ├─ theme.ts                    # Material UI 主题
 │  ├─ app/                        # 路由、应用外壳和导航
-│  ├─ pages/                      # 页面（当前为迁移占位页）
+│  ├─ pages/                      # 页面（设置页已迁移，其余为占位页）
 │  ├─ api/                        # API 请求基础层
 │  └─ test/                       # 测试工具和 setup
 ├─ e2e/                           # Playwright 端到端测试
@@ -57,17 +57,17 @@ npm run build         # TypeScript 检查 + Vite 生产构建
 npm run preview       # 预览构建产物
 ```
 
-`npm run dev` 目前只用于预览新 React 工程。旧页面继续通过根目录的 `python app.py` 访问；开发代理把 `/api` 请求转发到 `http://127.0.0.1:5000`。
+`npm run dev` 用于开发新 React 页面：`/settings` 可预览，其他页面仍是开发占位页。旧页面继续通过根目录的 `python app.py` 访问；开发代理把 `/api` 请求转发到 `http://127.0.0.1:5000`。
 
 ## 当前迁移状态
 
-- 现有 URL 尚未交给 React 接管。
-- 新工程目前只包含应用外壳和迁移占位页，不代表最终首页。
+- `/settings` 已由 React 接管；其他现有 URL 仍由旧页面提供。
+- 新工程当前包含设置页和其他页面的迁移占位页，不代表最终首页。
 - 旧 `templates/`、`static/` 在对应页面完成迁移前不要删除。
 - `src/api/client.ts` 统一处理 JSON 请求、错误信息和现有 `X-API-Key` 行为。
 - 新前端测试基础设施已接入 Vitest + Playwright。
-- `frontend/dist/` 目前由 `.gitignore` 暂时忽略；接入 Flask 路由时改为提交构建产物，保证最终用户不需安装 Node.js。
-- Flask 目前没有新增临时预览入口；为避免额外入口，静态文件服务和真实路由切换将在迁移第一个页面（设置页）时接入。
+- `frontend/dist/` 已随仓库提交，保证最终用户不需安装 Node.js；前端代码变更后需要重新构建并提交构建产物。
+- Flask 已为 `/settings` 提供 React 页面，并在 `/assets/` 提供构建资源；未迁移页面仍走旧 Jinja 路由。
 
 ## 后续页面迁移规则
 
@@ -76,5 +76,6 @@ npm run preview       # 预览构建产物
 3. 使用 Material UI；结果页流程图使用 React Flow，并保留拖动、编辑、重排、关键路径、坐标保存等现有行为。
 4. 真实模型/执行相关流程保留人工验收，自动化测试使用 Mock 或固定数据。
 5. 全量完成后删除旧模板、旧 JS 和 vis-network，不保留旧版入口。
+6. 新页面接管路由后，把路径登记到 `src/app/migratedRoutes.ts`；同时让 Flask 对应路由返回 `frontend/dist/index.html`，并重新构建、提交 `frontend/dist/`。
 
 项目内的结构说明见 [结构总览](../docs/architecture/overview.md)。

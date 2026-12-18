@@ -3,7 +3,7 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端框架迁移进行中：当前页面仍由旧 Jinja/原生 JS 提供，新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端框架迁移进行中：设置页 `/settings` 已迁移到 React + Material UI；其他页面仍由旧 Jinja/原生 JS 提供，新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
@@ -67,7 +67,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
-- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；当前是框架迁移基础设施建设阶段，旧页面仍正常提供。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；设置页已迁移，其他旧页面仍正常提供。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -578,6 +578,7 @@ SE-Workflow/
 │  ├─ package.json                # React / Material UI 前端依赖
 │  ├─ src/                        # 新前端 React + TypeScript 源码
 │  ├─ e2e/                        # Playwright 测试
+│  ├─ dist/                       # 构建后的前端资源（随仓库提交）
 │  ├─ templates/                  # 迁移中的旧 Jinja 页面
 │  │  ├─ app/
 │  │  └─ features/
@@ -681,6 +682,7 @@ SE-Workflow/
 | `PUT` | `/api/plan/<plan_id>` | 保存编辑后的方案 `{ "plan": {...} }`，服务端重算并返回 `{ ok, plan, view, stats }` |
 | `POST` | `/api/llm/test` | 测试 LLM 连通性；未配置 Key 返回 400 |
 | `GET` | `/api/settings` | 配置状态（Key 已掩码） |
+| `GET` | `/api/settings/prompts` | 设置页 Prompt 模板（阶段一/二） |
 | `GET` | `/api/health` | 健康检查 + 当前模式 / 模型 |
 
 任务分解由 M5 进程内完成，没有额外端口或服务：
