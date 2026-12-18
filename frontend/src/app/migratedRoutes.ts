@@ -1,4 +1,4 @@
-const MIGRATED_PATHS = new Set(['/settings', '/testing'])
+const MIGRATED_PATHS = new Set(['/', '/settings', '/testing'])
 
 /**
  * Pages currently served by React.

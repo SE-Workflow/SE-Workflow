@@ -29,9 +29,9 @@ class TestingPageTests(unittest.TestCase):
         self.assertIn('<div id="root"></div>', html)
         self.assertIn("SE Workflow Studio", html)
 
-    def test_workspace_has_testing_entry(self) -> None:
+    def test_workspace_serves_frontend_shell(self) -> None:
         html = app.test_client().get("/").get_data(as_text=True)
-        self.assertIn('href="/testing"', html)
+        self.assertIn('<div id="root"></div>', html)
 
     def test_demo_cases_api(self) -> None:
         response = app.test_client().get("/api/demo-cases")

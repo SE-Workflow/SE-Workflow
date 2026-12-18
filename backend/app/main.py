@@ -341,7 +341,7 @@ def _is_api() -> bool:
 # ----------------------------------------------------------------------
 @app.get("/")
 def index():
-    return render_template("app/workspace.html", demo_cases=list_demo_cases())
+    return _frontend_index()
 
 
 @app.get("/demo/<case_id>")

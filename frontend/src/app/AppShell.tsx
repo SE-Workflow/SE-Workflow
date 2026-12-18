@@ -73,8 +73,8 @@ export function AppShell() {
           }}
         >
           <Stack
-            component="a"
-            href="/"
+            component={RouterLink}
+            to="/"
             direction="row"
             spacing={1.25}
             sx={{
