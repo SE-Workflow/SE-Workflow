@@ -48,7 +48,7 @@ SE-Workflow/
 │  └─ features/
 │     ├─ design_spec/             # M1：api.py + engine/ + README
 │     ├─ task_planning/           # M5：adapter.py + engine/ + README
-│     ├─ task_execution/          # 功能边界已保留，执行引擎暂在 shared/engine
+│     ├─ task_execution/          # 执行 API + engine（模拟、HTTP、内置代码 Agent）
 │     └─ quality/                 # 功能边界已保留，质量门禁测试在 tests/quality_gate
 │
 ├─ vendor/agent_orchestrator/     # 第三方 HEFT 引擎（保留 LICENSE / UPSTREAM.md）
@@ -89,11 +89,11 @@ SE-Workflow/
 
 - `backend/app/`：Flask 应用组装、路由注册、API 网关、首页/设置/健康检查等平台能力。
 - `backend/shared/config/`：配置、Prompt、Agent 与规则数据。
-- `backend/shared/engine/`：按稳妥方案整体保留的平台共享引擎；其中包含当前计划、编排、执行桥接、存储、图算法、渲染等实现，后续再评估拆分。
+- `backend/shared/engine/`：平台共享引擎；保留跨功能的计划、编排桥接、存储、图算法、渲染等实现，后续再评估拆分。
 - `backend/features/`：业务功能：
   - `design_spec`：M1 需求到设计规格的流程。
   - `task_planning`：M5 的任务分解与任务编排；两者暂时共用一个 M5 引擎。
-  - `task_execution`：simulated / http / 内置代码 Agent 的执行功能入口；执行引擎当前仍在 `backend/shared/engine/`。
+  - `task_execution`：simulated / http / 内置代码 Agent 的执行功能；`api.py` 提供执行路由，`engine/` 提供执行运行时、执行器、工作区与内置代码 Agent。
   - `quality`：质量与测试功能入口；实际门禁测试在 `tests/quality_gate/`。
 - `backend/integrations/`：平台对外接入。
 
@@ -129,6 +129,6 @@ SE-Workflow/
 ## 后续可选方向
 
 - 前端主要页面和独立排期报告页迁移已完成：使用 React + TypeScript + Vite + Material UI；后续继续评估旧兼容表单的清理。
-- 将共享引擎中属于执行、计划等功能的代码逐步抽到对应 feature；当前执行引擎仍整体在 `backend/shared/engine/`。
-- 为 `task_execution`、`quality` 补齐独立 API/service 目录；当前它们先保留清晰的功能入口。
+- 将共享引擎中仍属于计划等功能的代码逐步抽到对应 feature；任务执行引擎已归入 `backend/features/task_execution/`。
+- 为 `quality` 补齐独立 API/service 目录；当前它保留清晰的功能入口，质量门禁测试位于 `tests/quality_gate/`。
 - 视需要把跨功能流水线单列为 `backend/workflow/` 和共享 contracts 层。

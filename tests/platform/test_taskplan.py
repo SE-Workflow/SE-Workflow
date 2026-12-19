@@ -187,9 +187,8 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         response = self.client.get("/tools/taskplan/course-demo/import")
         self.assertEqual(response.status_code, 302)
         plan_id = response.headers["Location"].split("#", 1)[0].rstrip("/").split("/")[-1]
-        with patch.object(
-            app_module,
-            "load_settings",
+        with patch(
+            "backend.features.task_execution.api.load_settings",
             return_value=SimpleNamespace(
                 execution_backend="simulated",
                 execution_configured=False,
@@ -283,7 +282,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
         from dataclasses import replace
         from backend.shared.config import load_settings
-        with patch('backend.app.main.load_settings',return_value=replace(load_settings(),execution_backend='simulated')):
+        with patch('backend.features.task_execution.api.load_settings',return_value=replace(load_settings(),execution_backend='simulated')):
             started = self.client.post(f'/api/plan/{plan_id}/execution/start',json={})
             self.assertEqual(started.status_code,200)
             state = started.get_json()
@@ -297,7 +296,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
                 self.assertIs(task["result"]["verified"], False)
                 self.assertFalse(task["result"]["output"])
                 self.assertFalse(task["result"]["artifacts"])
-        with patch('backend.app.main.load_settings',return_value=replace(load_settings(),execution_backend='http',execution_endpoint='http://unused.invalid')):
+        with patch('backend.features.task_execution.api.load_settings',return_value=replace(load_settings(),execution_backend='http',execution_endpoint='http://unused.invalid')):
             self.assertEqual(self.client.post(f'/api/plan/{plan_id}/execution/start',json={}).status_code,400)
 
     def test_blocked_m5_plan_cannot_start_and_returns_409(self):
@@ -330,7 +329,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
 
         # 模拟执行只验证任务/依赖结构：conditional 计划可以直接演示。
         with patch(
-            'backend.app.main.load_settings',
+            'backend.features.task_execution.api.load_settings',
             return_value=replace(load_settings(), execution_backend='simulated'),
         ):
             simulated = self.client.post(
@@ -340,7 +339,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
 
         # 真实 HTTP 执行必须通过就绪门禁：未放行 409，人工放行后 200。
         with patch(
-            'backend.app.main.load_settings',
+            'backend.features.task_execution.api.load_settings',
             return_value=replace(
                 load_settings(),
                 execution_backend='http',
@@ -394,7 +393,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
             ('http', 'http://unused.invalid'),
         ):
             with patch(
-                'backend.app.main.load_settings',
+                'backend.features.task_execution.api.load_settings',
                 return_value=replace(
                     load_settings(),
                     execution_backend=backend,

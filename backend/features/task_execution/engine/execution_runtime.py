@@ -21,7 +21,7 @@ import threading
 from datetime import datetime
 
 from backend.shared.config import AGENTS
-from .graph import topological_order
+from backend.shared.engine.graph import topological_order
 from .task_executor import ExecutorError, HttpTaskExecutor, TaskExecutor
 
 SUCCESS_STATES = {"completed", "skipped"}

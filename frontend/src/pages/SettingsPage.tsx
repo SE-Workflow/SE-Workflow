@@ -78,11 +78,11 @@ const CONFIG_LOCATIONS = [
     description: '外部 Agent 编排引擎 v1.2.0（HEFT / 报告）',
   },
   {
-    code: 'backend/shared/engine/task_executor.py',
+    code: 'backend/features/task_execution/engine/task_executor.py',
     description: '任务执行：内置模拟 / HTTP Agent 执行器',
   },
   {
-    code: 'backend/shared/engine/agent_execution.py',
+    code: 'backend/features/task_execution/engine/agent_execution.py',
     description: '内置代码 Agent：工作区、独立验收、自动返工、最终交付验收',
   },
 ]

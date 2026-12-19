@@ -29,7 +29,7 @@ if str(MODULE_ROOT) not in sys.path:
 
 import backend.app.main as app_module
 from backend.shared.config import load_settings
-from backend.shared.engine.execution_runtime import ExecutionManager
+from backend.features.task_execution.engine.execution_runtime import ExecutionManager
 from backend.shared.engine.store import StoreConflictError
 from backend.shared.engine.taskplan_bridge import plan_from_taskplan
 from taskplan_service import service
@@ -364,7 +364,7 @@ class SimulatedSemanticsTests(unittest.TestCase):
         bundle = _generate(SPEC_OK, "simulated")
         _save_plan("simulated-plan", bundle.task_plan)
         with patch(
-            "backend.app.main.load_settings",
+            "backend.features.task_execution.api.load_settings",
             return_value=replace(load_settings(), execution_backend="simulated"),
         ):
             started = self.client.post("/api/plan/simulated-plan/execution/start", json={})

@@ -209,7 +209,7 @@ class TestFullChain:
 
     def _chain(self, spec_md):
         from backend.shared.engine.agent_document import generate_agent_document
-        from backend.shared.engine.execution_runtime import ExecutionManager
+        from backend.features.task_execution.engine.execution_runtime import ExecutionManager
         from backend.shared.engine.orchestrator_bridge import ensure_schedule_snapshot, external_snapshot, orchestrate_from_plan
 
         plan = ensure_schedule_snapshot(generate(spec_md, force_mock=True))

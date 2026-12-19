@@ -15,7 +15,7 @@ for path in (ROOT, MODULE_ROOT, VENDOR_ROOT):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from backend.shared.engine.execution_runtime import ExecutionGateError, ExecutionManager  # noqa: E402
+from backend.features.task_execution.engine.execution_runtime import ExecutionGateError, ExecutionManager  # noqa: E402
 from backend.shared.engine.spec2plan_runtime import resequence  # noqa: E402
 from backend.shared.engine.taskplan_bridge import plan_from_taskplan  # noqa: E402
 from spec2plan.pipeline import GenerationOptions  # noqa: E402

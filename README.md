@@ -61,7 +61,7 @@ python app.py
 
 ## 测试与质量
 
-- M6 通用契约与集成测试位于 `tests/quality_gate/`，直接覆盖产品实现 `backend/shared/engine/agent_document.py`、`agent_orchestrator` 和 `backend/shared/engine/execution_runtime.py`。
+- M6 通用契约与集成测试位于 `tests/quality_gate/`，直接覆盖产品实现 `backend/shared/engine/agent_document.py`、`agent_orchestrator` 和 `backend/features/task_execution/engine/execution_runtime.py`。
 - 已纳入 M2/M3/M4 参考实现：`reference/m2_m4/taskdoc/`、`reference/m2_m4/assign/`、`reference/m2_m4/executor/`，供 M6 契约测试使用，后续可替换为真实实现。
 - 平台测试：`python -m pytest tests/platform tests/vendor -q`；M1/M5 测试在各自 `backend/features/.../engine/tests/`；完整门禁：`python tests/quality_gate/run_all.py`。最近验证结果见 [测试说明](tests/quality_gate/README.md)。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
@@ -139,7 +139,7 @@ GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
 - **执行门禁分两种模式**：模拟执行只检查任务与依赖结构（节点唯一、无环、结构校验未失败），conditional 计划也可以演示推进；真实 HTTP 执行必须 `validation_result.execution_ready=true`（零验收、审计/发布 blocked 会被 409 拒绝），可先通过结果页或 `/api/plan/<id>/approval` 记录 reviewer/scope 人工放行。`passed=false` 的计划在两种模式下都不允许执行。
-- 相关代码：`backend/shared/engine/orchestrator_bridge.py`、`backend/shared/engine/agent_document.py`、`backend/shared/engine/execution_runtime.py`、`backend/shared/engine/pipeline.py`、`backend/app/main.py`、`frontend/src/pages/result/`、`frontend/src/pages/report/`、`frontend/src/islands/graph/`。
+- 相关代码：`backend/shared/engine/orchestrator_bridge.py`、`backend/shared/engine/agent_document.py`、`backend/features/task_execution/engine/execution_runtime.py`、`backend/shared/engine/pipeline.py`、`backend/features/task_execution/api.py`、`backend/app/main.py`、`frontend/src/pages/result/`、`frontend/src/pages/report/`、`frontend/src/islands/graph/`。
 - API：`GET /api/plan/<plan_id>/graph-context`、`GET /api/plan/<plan_id>/task-decomposition`、`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`GET /api/plan/<plan_id>/execution-context`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`、`GET /api/plan/<plan_id>/orchestration-report`；结果页「Agent 排期」Tab 通过 iframe 嵌入 React 独立报告页 `/result/<plan_id>/orchestration-report`，新窗口使用同一 URL。v1 `GET /api/v1/plans/<plan_id>/report` 继续返回服务端 HTML 报告。
 
 ![Agent 编排文档](docs/images/document.png)
@@ -210,7 +210,7 @@ EXECUTION_TIMEOUT=300
 - 执行服务超时/HTTP 错误 → 同样走自调整与人工干预；
 - `output`、`artifacts`、`checks` 会显示在节点详情和右侧执行卡片中。
 
-相关代码：[backend/shared/engine/task_executor.py](backend/shared/engine/task_executor.py)、[backend/shared/engine/execution_runtime.py](backend/shared/engine/execution_runtime.py)、[backend/shared/config/settings.py](backend/shared/config/settings.py)、[.env.example](.env.example)。
+相关代码：[backend/features/task_execution/engine/task_executor.py](backend/features/task_execution/engine/task_executor.py)、[backend/features/task_execution/engine/execution_runtime.py](backend/features/task_execution/engine/execution_runtime.py)、[backend/features/task_execution/api.py](backend/features/task_execution/api.py)、[backend/shared/config/settings.py](backend/shared/config/settings.py)、[.env.example](.env.example)。
 
 ### 内置代码 Agent 真实执行
 
@@ -238,7 +238,7 @@ AGENT_TOOL_PROTOCOL=auto
 - 执行页面通过后台线程实时更新任务状态、工具调用、命令输出、验收证据、文件列表与产物下载；不需要手动调用 `step`。
 - 仅操作工作区内的相对路径，拦截危险/联网安装命令，设置命令超时与输出截断，并在子进程环境中移除模型和执行相关的密钥。它**不是容器级安全沙箱**，不要用它执行不可信代码。
 - 工具调用优先使用 OpenAI 兼容的 native tool calling；模型不支持时自动切换 JSON 工具协议。
-- 相关代码：`backend/shared/engine/agent_execution.py`、`backend/shared/engine/coding_agent.py`、`backend/shared/engine/agent_workspace.py`、`backend/shared/engine/llm_client.py`。
+- 相关代码：`backend/features/task_execution/engine/agent_execution.py`、`backend/features/task_execution/engine/coding_agent.py`、`backend/features/task_execution/engine/agent_workspace.py`、`backend/shared/engine/llm_client.py`。
 - 产物接口：`GET /api/plan/<plan_id>/execution/workspace`、`GET /api/plan/<plan_id>/execution/file?path=...`、`GET /api/plan/<plan_id>/execution/workspace.zip`。
 
 > 当前 `/execution/step` 是同步调用：执行服务耗时会占用该次 HTTP 请求，已用 `EXECUTION_TIMEOUT` 限制。生产环境建议把执行服务放到独立 worker/队列，前端继续轮询状态；不要把执行 endpoint 直接暴露到公网，务必配置认证、超时、资源隔离和审计。
@@ -599,7 +599,7 @@ SE-Workflow/
 │  └─ features/
 │     ├─ design_spec/             # M1：api.py + engine/ + README
 │     ├─ task_planning/           # M5：adapter.py + engine/ + README
-│     ├─ task_execution/          # 任务执行功能入口
+│     ├─ task_execution/          # api.py + engine/ + README
 │     └─ quality/                 # 测试与质量功能入口
 │
 ├─ vendor/agent_orchestrator/     # 第三方 HEFT 引擎
@@ -635,14 +635,14 @@ SE-Workflow/
 | 旧 LLM 分解（兼容） | `backend/shared/engine/decompose.py` + `schema.normalize_decomposition` | 原输入页的 LLM 阶段一，保留兼容 |
 | Agent 编排 | `vendor/agent_orchestrator/` + `backend/shared/engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `backend/shared/engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
-| 任务执行 | `backend/shared/engine/execution_runtime.py` + `task_executor.py` + `agent_execution.py` | DAG 顺序执行、节点状态、simulated/http 执行器；内置代码 Agent 的真实工作区、验收、返工与交付 |
+| 任务执行 | `backend/features/task_execution/api.py` + `engine/execution_runtime.py` + `task_executor.py` + `agent_execution.py` | API 路由、DAG 顺序执行、节点状态、simulated/http 执行器；内置代码 Agent 的真实工作区、验收、返工与交付 |
 | 测试与质量 | `tests/quality_gate/` + `run_tests.bat` | 平台、M1、M5 和 M6 质量门禁 |
 | 兼容兜底 | `backend/shared/engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `backend/shared/engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
 | 计划组装 | `backend/shared/engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
 | 渲染视图 | `backend/shared/engine/render.py` + `frontend/src/pages/result/` + `frontend/src/islands/graph/` | 服务端视图模型 + React Flow 交互图 + React 结果页外壳与文档/执行 UI |
 | 持久化 | `backend/shared/engine/store.py` | `data/plans/*.json` + 内存 LRU |
-| Web | `backend/app/main.py` | 页面路由、API、TaskPlan 导入、文档与执行接口 |
+| Web | `backend/app/main.py` + `backend/features/*/api.py` | 页面与平台组装、TaskPlan 导入、文档和人工放行接口；功能 API 由各自 Blueprint 注册 |
 | 统一 API | `backend/app/api_gateway.py` | `/api/v1` 别名、X-API-Key、统一响应、OpenAPI、M5 进程内接口 |
 
 ---
@@ -894,7 +894,7 @@ python -m pytest tests/platform tests/vendor -q
 | 改 Mock 的任务模板 | `backend/shared/config/modules.py`、`backend/shared/config/domains.py`（规则引擎） |
 | 调 HEFT 权重 / 通信成本 / 阶段命名 | `vendor/agent_orchestrator/ports.py` 的 `OrchestrationConfig`、`WeightProfile` |
 | 改编排文档模板 | `backend/shared/engine/agent_document.py` 的 `generate_agent_document()` |
-| 改执行规则 / 冲突判定 / 自调整上限 | `backend/shared/engine/execution_runtime.py` 的 `MAX_ADJUSTMENTS`、`_detect_issue()` |
+| 改执行规则 / 冲突判定 / 自调整上限 | `backend/features/task_execution/engine/execution_runtime.py` 的 `MAX_ADJUSTMENTS`、`_detect_issue()` |
 | 改编排报告样式（后端调试） | `vendor/agent_orchestrator/visualization.py` |
 | 升级外部编排包 | 替换 `vendor/agent_orchestrator/`，检查 `backend/shared/engine/orchestrator_bridge.py` 的 API 兼容性 |
 | 换持久化 | `backend/shared/engine/store.py`（当前为本地 JSON 文件 + 内存 LRU） |

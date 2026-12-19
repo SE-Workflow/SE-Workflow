@@ -14,9 +14,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend.shared.config import Settings
-from backend.shared.engine.agent_execution import DELIVERY_ACCEPTANCE, AgentExecutionManager
-from backend.shared.engine.agent_workspace import AgentWorkspace, WorkspaceError
-from backend.shared.engine.coding_agent import CodingAgent
+from backend.features.task_execution.engine.agent_execution import DELIVERY_ACCEPTANCE, AgentExecutionManager
+from backend.features.task_execution.engine.agent_workspace import AgentWorkspace, WorkspaceError
+from backend.features.task_execution.engine.coding_agent import CodingAgent
 from backend.shared.engine.llm_client import ChatResult, LLMError
 from backend.shared.engine.store import PlanStore
 
@@ -413,6 +413,7 @@ class CodingAgentRuntimeTests(unittest.TestCase):
 
     def test_app_agent_execution_api_and_workspace_downloads(self):
         import backend.app.main as app_module
+        from backend.features.task_execution import api as task_execution_api
 
         acceptance = "文件 hello.txt 存在且内容为 hello"
         fake = FakeLLM(
@@ -448,8 +449,8 @@ class CodingAgentRuntimeTests(unittest.TestCase):
         self.addCleanup(manager.clear, plan_id)
         client = app_module.app.test_client()
         with patch.object(app_module, "store", temp_store), patch.object(
-            app_module, "load_settings", return_value=settings
-        ), patch.object(app_module, "AGENT_EXECUTION_MANAGER", manager):
+            task_execution_api, "load_settings", return_value=settings
+        ), patch.object(task_execution_api, "AGENT_EXECUTION_MANAGER", manager):
             started = client.post(f"/api/plan/{plan_id}/execution/start", json={})
             self.assertEqual(started.status_code, 200, started.get_json())
             self.assertEqual(started.get_json()["execution_backend"], "agent")

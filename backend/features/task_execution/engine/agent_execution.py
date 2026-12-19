@@ -49,8 +49,8 @@ from .execution_runtime import (
     ExecutionGateError,
     execution_gate_reason,
 )
-from .graph import topological_order
-from .llm_client import LLMClient, LLMError
+from backend.shared.engine.graph import topological_order
+from backend.shared.engine.llm_client import LLMClient, LLMError
 
 LOGGER = logging.getLogger(__name__)
 
