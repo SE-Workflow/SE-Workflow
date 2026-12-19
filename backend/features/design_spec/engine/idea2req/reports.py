@@ -1,7 +1,9 @@
 import json
 import os
+import re
 from collections import Counter
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -302,9 +304,37 @@ def design_markdown(design, *, mode: str) -> str:
     return "\n\n".join(parts)
 
 
+def archived_document(store, state, item) -> tuple[dict, str]:
+    """Read legacy content by digest under the local store, never by a saved absolute path."""
+    root = store.path.parent.resolve()
+    folder = store.path.with_suffix(".openspec-history").name
+    directory = root / folder / sha256(state.run_id.encode()).hexdigest()[:16]
+    documents = {}
+    for name, digest in (item.files or {}).items():
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("历史文件摘要格式无效")
+        path = directory / digest
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("找不到可信的本地历史文件")
+        content = path.read_bytes()
+        if sha256(content).hexdigest() != digest:
+            raise ValueError("历史文件与保存的摘要不一致")
+        documents[name] = content.decode("utf-8-sig")
+    data = item.model_dump(mode="json") | {"archived_export": True, "documents": documents}
+    sections = [f"# 历史工件 {item.artifact_id}", "仅供查阅，无法作为当前流程的审批或交接凭据。"]
+    sections.extend(f"## {name}\n\n{text}" for name, text in documents.items())
+    if not documents:
+        sections.extend([f"输入工件：{', '.join(ref.artifact_id for ref in item.input_artifacts)}",
+                         f"历史状态：{item.status}", *item.validation_result])
+    return data, "\n\n".join(sections)
+
+
 def artifact_document(store, state, item) -> tuple[dict, str]:
     from .artifacts import structured_data
 
+    if (state.schema_version == 1 and state.change and not state.specs and not state.designs
+            and item.kind in {"requirements", "requirements_review", "design", "handoff"}):
+        return archived_document(store, state, item)
     source = store.load(state.run_id, item.source_revision)
     data = structured_data(source, item)
     kind, index = item.kind, item.version - 1

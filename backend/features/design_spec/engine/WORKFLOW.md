@@ -57,6 +57,8 @@ flowchart LR
 
 ## 工件与 HTTP 接口
 
+早期以文件保存的 OpenSpec 记录依赖数据库旁的 `workflows.openspec-history`。导出时按运行编号定位本地历史目录，逐文件校验 SHA-256。仅有归档文件、没有结构化需求与设计的已完成记录可只读查阅。评审和交接清单展示已保存的元数据，不签发新的交接凭据。
+
 | 请求 | 返回 |
 | --- | --- |
 | `GET /api/requirements/runs/<id>` | 六阶段状态、`actions`、当前 `gate` 和交接链接。 |

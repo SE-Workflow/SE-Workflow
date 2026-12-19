@@ -27,6 +27,8 @@ def gate(state) -> dict | None:
 
 
 def actions(state) -> tuple[str, ...]:
+    if state.readonly or (state.change and state.stage == Stage.COMPLETED and not state.specs):
+        return ()
     limit = Settings.for_run(state.configuration).workflow.max_human_reopens
     approvals = {"approve-proposal": "proposal", "approve-review": "review",
                  "approve": "requirements", "approve-design": "design"}
@@ -66,6 +68,8 @@ def _gate_actions(state) -> tuple[str, ...]:
 
 
 def editable(kind: str, data: dict) -> dict | None:
+    if data.get("archived_export"):
+        return None
     if kind == "proposal":
         return {key: data[key] for key in SolutionDraft.model_fields}
     if kind == "requirements":
