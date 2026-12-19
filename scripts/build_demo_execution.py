@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.shared.config import load_settings  # noqa: E402
-from backend.shared.engine.agent_execution import AgentExecutionManager  # noqa: E402
+from backend.features.task_execution.engine.agent_execution import AgentExecutionManager  # noqa: E402
 
 
 IGNORE = shutil.ignore_patterns(

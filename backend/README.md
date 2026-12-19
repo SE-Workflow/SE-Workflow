@@ -9,7 +9,7 @@ backend/
 ├─ app/          # Flask 平台壳、路由注册、API 网关、演示案例注册
 ├─ shared/       # 跨功能公共层
 │  ├─ config/    # .env、配置、常量、Prompt 模板
-│  └─ engine/    # 当前平台共享引擎（计划、编排、执行桥接、存储等）
+│  └─ engine/    # 当前平台共享引擎（计划、编排桥接、存储、图算法等）
 └─ integrations/ # 平台接入，例如 Studio 面板
 ```
 
@@ -19,11 +19,11 @@ backend/
 backend/features/
 ├─ design_spec/     # M1 需求到设计规格
 ├─ task_planning/   # M5 任务分解与编排
-├─ task_execution/  # 任务执行能力入口
+├─ task_execution/  # 执行 API 与 engine（模拟、HTTP、内置代码 Agent）
 └─ quality/         # 测试与质量入口
 ```
 
-当前按约定采用稳妥方案：`backend/shared/engine/` 暂时整体保留平台引擎，后续再逐步拆分到功能目录。`design_spec` 和 `task_planning` 各自的独立引擎包保留在对应功能内；`task_execution` 和 `quality` 当前先保留功能入口，执行引擎仍在共享引擎层，质量门禁测试位于 `tests/quality_gate/`。
+`design_spec`、`task_planning` 和 `task_execution` 的独立引擎包保留在对应功能内。`backend/shared/engine/` 继续保留跨功能计划和编排桥接、存储、图算法等共享能力；`quality` 仍以功能边界和顶层 `tests/quality_gate/` 质量门禁为主。
 
 ## 启动
 

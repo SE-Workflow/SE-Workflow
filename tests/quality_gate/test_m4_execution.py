@@ -1,4 +1,4 @@
-"""M6 契约测试：任务执行与人工干预（真实实现 engine/execution_runtime.py 与 task_executor.py）。
+"""M6 契约测试：任务执行与人工干预（真实实现 task_execution/engine 下的执行运行时与执行器）。
 
 覆盖推进语义、依赖时序、失败传播、冲突人工干预，以及外部执行服务返回值的归一化契约。
 不再针对占位参考实现建立契约。
@@ -6,9 +6,9 @@
 import pytest
 
 from backend.shared.engine import generate
-from backend.shared.engine.execution_runtime import ExecutionManager
+from backend.features.task_execution.engine.execution_runtime import ExecutionManager
 from backend.shared.engine.orchestrator_bridge import ensure_schedule_snapshot
-from backend.shared.engine.task_executor import ExecutorError, normalize_result
+from backend.features.task_execution.engine.task_executor import ExecutorError, normalize_result
 
 REQUIREMENT = "校园二手交易平台：发布闲置、按校区搜索、站内私聊、线下自提"
 

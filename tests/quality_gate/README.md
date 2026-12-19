@@ -31,7 +31,7 @@ $env:SE_REAL_SMOKE = "1"; python -m pytest tests/quality_gate/test_real_mode_smo
 | `tests/quality_gate/test_platform_core_flow.py` | 31 | `backend/features/design_spec/api.py`（**出厂 core 配置**） | 五个人工节点链路与各节点动作集、每个审批节点都提供退回选项、完成后仍可发起修订、工件绑定四类错误零改动、`request_id` 幂等与复用冲突、**core 快照契约**（profile / stages 六段 / gate / can_resume / retry_budget / change_requests）、**handoff 交接链接可解析且版本与冻结规格一致**、Mock 案例替换缺陷的 xfail |
 | `tests/quality_gate/test_m2_taskdoc.py` | 8 | `backend/shared/engine/agent_document.py` + 文档接口 | 文档逐任务覆盖、交接与时间窗、编辑保留与 stale 标记、重新生成替换人工文本、空内容与未知方案 400/404 |
 | `tests/quality_gate/test_m3_assignment.py` | 12 | `agent_orchestrator`（经 `backend/shared/engine/orchestrator_bridge.py`） | 每任务恰好指派一次、Agent 属目录、时间窗合法、依赖完成早于后继开始、评分与排期一致、确定性、关键路径合法、指标结构、编排接口 200/404 |
-| `tests/quality_gate/test_m4_execution.py` | 20 | `backend/shared/engine/execution_runtime.py` + `backend/shared/engine/task_executor.py` | 全任务到达终态、汇总与状态自洽、推进序尊重依赖、确定性、执行服务报错走「重试→人工」、失败后下游不完成、`needs_human` 直通人工、验收未过视为问题、retry/skip/abort 决策、停止会话、`normalize_result` 归一化契约 |
+| `tests/quality_gate/test_m4_execution.py` | 20 | `backend/features/task_execution/engine/execution_runtime.py` + `task_executor.py` | 全任务到达终态、汇总与状态自洽、推进序尊重依赖、确定性、执行服务报错走「重试→人工」、失败后下游不完成、`needs_human` 直通人工、验收未过视为问题、retry/skip/abort 决策、停止会话、`normalize_result` 归一化契约 |
 | `tests/quality_gate/test_e2e_pipeline.py` | 20 | 跨模块 | M1 冻结 SRS 原文作为分解输入；任务数区间、拓扑无环、阶段全覆盖、关键路径与统计一致；保存接口修复悬空引用、拒绝空节点；追溯覆盖率 100%；SRS→分解→编排→文档→执行四层任务集一致且关键路径在执行序中保序 |
 | `tests/quality_gate/test_real_mode_smoke.py` | 4（默认跳过） | 真实 LLM 链路 | 结构化输出必须符合 Pydantic 契约、真实分解不退化为回显、编排报告覆盖全部任务且未降级 |
 
@@ -53,7 +53,7 @@ $env:SE_REAL_SMOKE = "1"; python -m pytest tests/quality_gate/test_real_mode_smo
 
 ## 关于测试对象的选择
 
-M2/M3/M4 的契约测试**直接对准产品真实实现**：任务文档用 `backend/shared/engine/agent_document.py`，分配与排期用 `agent_orchestrator`（经 `backend/shared/engine/orchestrator_bridge.py`），执行用 `backend/shared/engine/execution_runtime.py`。
+M2/M3/M4 的契约测试**直接对准产品真实实现**：任务文档用 `backend/shared/engine/agent_document.py`，分配与排期用 `agent_orchestrator`（经 `backend/shared/engine/orchestrator_bridge.py`），执行用 `backend/features/task_execution/engine/execution_runtime.py`。
 
 仓库中另有 `reference/m2_m4/` 下的 `taskdoc`／`assign`／`executor` 三个包，是这些模块的参考实现，产品代码不引用它们。本套件不再对其建立契约。
 
