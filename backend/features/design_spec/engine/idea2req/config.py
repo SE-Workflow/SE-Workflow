@@ -46,7 +46,7 @@ class WorkflowSettings(Model):
     allow_topic_expansion: bool = True
     max_discussion_rounds: int = Field(default=3, ge=1)
     max_agenda_messages: int = Field(default=60, ge=1)
-    max_agenda_tokens: int = Field(default=200_000, ge=1)
+    max_agenda_tokens: int = Field(default=2_000_000, ge=1)
     max_agenda_seconds: float = Field(default=900, gt=0)
     decision_mode: DecisionMode = "consensus"
     expert_veto_topics: list[Topic] = Field(default_factory=lambda: [Topic.CONSTRAINTS, Topic.RISKS])
@@ -57,9 +57,9 @@ class WorkflowSettings(Model):
     max_review_revisions: int = Field(default=2, ge=0)
     max_validation_revisions: int = Field(default=2, ge=0)
     max_unchanged_rounds: int = Field(default=2, ge=1)
-    max_stage_calls: int = Field(default=90, ge=1)
-    max_context_chars: int = Field(default=100_000, ge=4000)
-    max_output_tokens: int = Field(default=6144, ge=256, le=32768)
+    max_stage_calls: int = Field(default=300, ge=1)
+    max_context_chars: int = Field(default=500_000, ge=4000)
+    max_output_tokens: int = Field(default=10000, ge=256, le=32768)
     recent_discussion_turns: int = Field(default=4, ge=0)
     full_discussion_context: bool = False
     requirements_semantic_review: bool = False
@@ -128,7 +128,13 @@ class Settings(Model):
     def for_run(cls, configuration: dict) -> "Settings":
         # Snapshots created before workflow modes must resume with their original rules.
         workflow = {"mode": "legacy"} | configuration.get("workflow", {})
-        return cls.model_validate(configuration | {"workflow": workflow})
+        # Some archived Studio snapshots carry job-specific timeouts and a
+        # larger token limit. Keep the stored configuration intact.
+        model = dict(configuration.get("model", {}))
+        model.pop("job_timeouts", None)
+        if workflow.get("max_output_tokens") == 50_000:
+            workflow = ArchivedWorkflowSettings.model_validate(workflow)
+        return cls.model_validate(configuration | {"workflow": workflow, "model": model})
 
     @model_validator(mode="after")
     def valid_times(self) -> "Settings":
@@ -136,6 +142,10 @@ class Settings(Model):
         if not all(map(math.isfinite, values)):
             raise ValueError("时间配置必须为有限数值")
         return self
+
+
+class ArchivedWorkflowSettings(WorkflowSettings):
+    max_output_tokens: int = Field(ge=256, le=50_000)
 
 
 def load_settings(path: Path) -> Settings:

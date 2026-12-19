@@ -1101,6 +1101,11 @@ class ArtifactRef(Model):
     artifact_id: Text
     kind: ArtifactKind
     version: Version
+    # Metadata present on both records and input references in older Studio exports.
+    files: dict | None = None
+    baseline: dict | None = None
+    proposal_version: Version | None = None
+    traceability: dict | None = None
 
 
 class ArtifactRecord(ArtifactRef):
@@ -1157,6 +1162,21 @@ class RunMetrics(Model):
 
 
 class FlowState(Model):
+    schema_version: Literal[1, 2] = 1
+    profile: Literal["quick", "standard", "rigorous"] = "standard"
+    project_kind: Literal["new", "existing"] = "new"
+    document_ids: list[Text] = Field(default_factory=list)
+    project_id: Text | None = None
+    # Preserve known v1 extension data without allowing arbitrary unknown fields.
+    change: dict | None = None
+    readonly: bool = False
+    configured_stage: str | None = None
+    budget_override_baselines: dict = Field(default_factory=dict)
+    rule_report: dict | None = None
+    core_proposal_draft_work: dict | None = None
+    core_proposal_links_work: dict | None = None
+    issue_review_batches: dict = Field(default_factory=dict)
+    review_choices: dict = Field(default_factory=dict)
     run_id: Text
     raw_idea: Text
     mode: Literal["model", "mock"]

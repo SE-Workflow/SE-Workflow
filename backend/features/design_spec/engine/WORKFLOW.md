@@ -28,7 +28,8 @@ flowchart LR
 | `max_discussion_rounds` / `max_unchanged_rounds` | `3` / `2` | 单议题轮次与连续无新增信息的上限。独立角色意见存在分歧时才启动质疑。 |
 | `recent_discussion_turns` / `full_discussion_context` | `4` / `false` | 默认保留当前候选、未结异议和近期相关发言。完整记录在会议档案。 |
 | `max_review_revisions` / `max_validation_revisions` | `2` / `2` | 限制自动方案返工和需求修订。达到上限时保留稿件，交人工处理。 |
-| `max_stage_calls` / `max_context_chars` / `max_output_tokens` | `90` / `100000` / `6144` | 阶段请求次数、单请求字符数与输出上限。字符预算包含任务、提示词和 Schema，Token 来自模型用量回执。 |
+| `max_stage_calls` / `max_context_chars` / `max_output_tokens` | `300` / `500000` / `10000` | 阶段请求次数、单请求字符数与输出上限。字符预算包含任务、提示词和 Schema，Token 来自模型用量回执。 |
+| `max_agenda_tokens` | `2000000` | 每个讨论议题的 Token 上限。 |
 | `proposal_confirmation` / `requirements_semantic_review` | `true` / `false` | 方案人工门与附加的模型语义复核开关。确定性追溯、需求审批和设计审批始终执行。 |
 | `model.timeout_seconds` / `model.retries` | `90` / `2` | 每次请求时限及有限的失败／无效输出修复。 |
 
