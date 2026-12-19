@@ -35,7 +35,6 @@ import os
 import re
 from datetime import datetime
 from html import escape as html_escape
-from pathlib import Path
 
 from flask import (
     Flask,
@@ -70,7 +69,7 @@ from backend.shared.engine import (
     validate_saved_plan,
 )
 from backend.shared.engine.llm_client import LLMClient, LLMError
-from backend.shared.engine.schema import COURSE_DEMO_LABEL, plan_design_handoff
+from backend.shared.engine.schema import COURSE_DEMO_LABEL
 from backend.shared.engine.store import StoreConflictError
 from backend.shared.engine.taskplan_bridge import plan_from_taskplan
 from backend.shared.engine.agent_document import generate_agent_document, needs_agent_document
