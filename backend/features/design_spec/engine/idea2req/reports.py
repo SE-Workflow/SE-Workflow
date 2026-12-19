@@ -9,6 +9,7 @@ from .config import Settings
 from .discussion import is_objection
 from .evaluation import check_run_solution, issue_groups, required_reviewers
 from .human import LOCAL_TIME
+from .loop_budget import budget
 from .planning import mapping_batches, run_mapping_requests
 from .schemas import FlowState, FunctionalRequirement, IssueReviewResult, Model, RequirementsSpec, SolutionProposal, Stage, TraceabilityMatrix
 
@@ -378,6 +379,8 @@ def metrics(state: FlowState) -> dict:
     mapped = {link.decision_id for link in proposal.decision_links
               if link.section_id.startswith(proposal.recommended_option_id + ".")} if proposal else set()
     return state.metrics.model_dump() | {
+        "loop_usage": state.loop_usage.model_dump(mode="json"),
+        "loop_budget": budget(state, Settings.for_run(state.configuration).workflow),
         "run_mode": state.mode,
         "agenda": [{"id": item.agenda_id, "rounds": item.rounds, "messages": item.message_count,
                     "tokens": item.tokens, "seconds": round(item.active_seconds, 3),
@@ -489,6 +492,7 @@ def export(state: FlowState, directory: Path, store=None) -> None:
 
     write("Run.json", run_summary(state))
     write("Metrics.json", metrics(state))
+    write("IssueLedger.json", [row.model_dump(mode="json") for row in state.issue_ledger])
     write("HumanDecisions.json", [item.model_dump(mode="json") for item in state.human_decisions])
     if state.brief:
         write("IdeaBrief.json", state.brief)

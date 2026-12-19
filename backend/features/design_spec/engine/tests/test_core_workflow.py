@@ -552,6 +552,15 @@ def test_automatic_rework_limit_keeps_blocker_open(test_store, settings):
 
     state = reach(test_store, create_run(test_store, COURSE, "mock", settings), Stage.REVIEW_APPROVAL, EditedMock(adapt))
     assert state.review_revisions == 2 and len(state.proposals) == 3
+    assert state.loop_usage.stalled == 2 and "无有效进展" in state.loop_usage.stop_reason
+    assert state.issue_ledger[0].attempts == 2 and state.issue_ledger[0].status == "blocked"
+    decide(test_store, state, "reject-review", "人工要求重新评审")
+    restored = test_store.load(state.run_id)
+    assert restored.review_revisions == 2 and restored.loop_usage.human == {"review": 1}
+    assert restored.loop_usage.reopens[-1]["decision_id"] == restored.human_decisions[-1].decision_id
+    assert restored.loop_usage.reopens[-1]["after"] == 0
+    with pytest.raises(ValueError, match="重开预算"):
+        respond(test_store, restored, "reject-review", "测试", "再次申请")
     assert state.scorecards[-1].verdict == "rejected" and "approve-review" not in actions(state)
 
 
@@ -747,7 +756,7 @@ def test_requirements_reference_resolved_reviews_without_archived_text(test_stor
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.REVIEW_APPROVAL)
     artifact = require_current(state, "review", approved=False)
     review = next(row for row in state.scorecards[-1].reviews if row.reviewer == "product")
-    archive = ReviewEvidence(section_id="A.core_functions", quote="已归档的旧版证据。" * 720)
+    archive = ReviewEvidence(section_id="A.core_functions", quote="已归档的旧版证据。" * 3600)
     issues = [ReviewIssue(issue_id=f"REV-001-product-{index:02}", target_section="A.core_functions",
                           description=f"历史意见 {index}", suggested_fix="按已确认的方案落实。", severity="suggestion",
                           status="resolved", evidence=[archive], affected_sections=["A.acceptance", "OLD.technology"])
@@ -999,7 +1008,77 @@ def test_a_coverage_gap_retries_fr_and_keeps_body_and_nfr(test_store, settings):
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.HUMAN_APPROVAL,
                   EditedMock(remove_decision_once))
     assert state.specs[0].status == "invalid" and state.specs[-1].status == "draft"
+    repaired = [row for row in state.issue_ledger if row.stage == "requirements"]
+    assert repaired and all(row.status == "closed" and row.closure_evidence for row in repaired)
+    assert state.spec_revisions == 1 and state.loop_usage.last_progress
     assert counts == {"body": 1, "FR": 2, "NFR": 1}
+
+
+def test_rework_context_budget_and_resume(test_store, settings):
+    from idea2req.reports import metrics
+
+    state = reach(test_store, create_run(test_store, COURSE, "mock", settings), Stage.PROPOSAL_APPROVAL)
+    decide(test_store, state, "approve-proposal")
+    captured = []
+
+    def inspect(task, reply):
+        if task["job"] == "core_proposal_patch":
+            captured.append(task["data"]["rework_context"])
+        return reply
+
+    state = advance(test_store, state, EditedMock(inspect))
+    assert state.stage == Stage.PROPOSAL_APPROVAL and len(captured) == 1
+    pack = captured[0]
+    assert pack["raw_idea"] == state.raw_idea and pack["facts"] and pack["decisions"]
+    assert pack["open_issues"][0]["attempts"] == 1 and pack["human_decisions"]
+    assert pack["current"]["version"] == 1 and pack["budget"]["total_remaining"] == 5
+    assert state.issue_ledger[0].status == "pending_verification"
+    decide(test_store, state, "approve-proposal")
+    state.configuration["workflow"]["max_context_chars"] = 4000
+    test_store.save(state, "test_low_budget")
+    calls = state.metrics.model_calls
+    state = advance(test_store, state)
+    assert state.stage == Stage.FAILED and state.recoverable and "返工上下文" in state.error
+    assert state.metrics.model_calls == calls and state.review_revisions == 1
+    retry_failed(test_store, state, max_context_chars=500000)
+    state = advance(test_store, state)
+    assert state.stage == Stage.REVIEW_APPROVAL and "approve-review" in actions(state)
+    assert state.issue_ledger[0].closure_evidence and state.issue_ledger[0].closed_version == 2
+    assert metrics(state)["loop_budget"]["total_remaining"] == 5
+
+
+def test_rework_design_validation_and_human_reopen(test_store, settings, monkeypatch):
+    from idea2req import core
+
+    original = core.design_errors
+
+    def validate(design, spec):
+        return ["缺少接口说明"] if design.version == 1 else original(design, spec)
+
+    monkeypatch.setattr(core, "design_errors", validate)
+    state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.DESIGN_APPROVAL)
+    assert len(state.designs) == 2 and state.loop_usage.automatic["design"] == 1
+    assert state.issue_ledger[-1].status == "closed" and state.issue_ledger[-1].closed_version == 2
+    decide(test_store, state, "reject-design", "补充恢复说明")
+    state = advance(test_store, state)
+    assert "reject-design" not in actions(state) and "approve-design" in actions(state)
+    assert state.loop_usage.automatic["design"] == 1
+    decide(test_store, state, "approve-design")
+    assert state.issue_ledger[-1].human_override == state.human_decisions[-1].decision_id
+
+
+def test_rework_semantic_verdict_alone_cannot_close_issue(test_store, settings):
+    settings.workflow.requirements_semantic_review = True
+    verdicts = iter([["未说明边界条件"], []])
+
+    def review(task, reply):
+        return {"errors": next(verdicts)} if task["job"] == "core_srs_check" else reply
+
+    state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.HUMAN_APPROVAL,
+                  EditedMock(review))
+    assert "approve" not in actions(state)
+    assert state.issue_ledger[-1].status == "blocked"
+    assert state.specs[-1].validation_errors and state.spec_revisions == 1
 
 
 def test_old_database_state_can_load_and_keep_legacy_semantics(test_store, settings):

@@ -9,7 +9,9 @@ def test_studio_budgets_match_defaults():
     configured = load_settings(ROOT / "config" / "settings.yaml").workflow
     defaults = Settings().workflow
     for field in ("max_stage_calls", "max_context_chars", "max_output_tokens", "max_agenda_tokens",
-                  "max_review_revisions", "max_validation_revisions", "max_unchanged_rounds"):
+                  "max_review_revisions", "max_validation_revisions", "max_unchanged_rounds",
+                  "max_issue_attempts", "max_auto_revisions", "max_human_reopens",
+                  "max_design_revisions", "max_stalled_revisions"):
         assert getattr(configured, field) == getattr(defaults, field)
 
 

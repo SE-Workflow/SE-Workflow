@@ -87,7 +87,7 @@ def retry_failed(store: StateStore, state: FlowState, *, agenda_time_limit: floa
             limits["max_stage_calls"] = max_stage_calls
         if max_context_chars is not None:
             limits["max_context_chars"] = max_context_chars
-        updated = Settings.model_validate(settings.model_dump() | {"model": model, "workflow": limits})
+        updated = Settings.for_run(settings.model_dump() | {"model": model, "workflow": limits})
         group = stage_group(state, target)
         usage = state.metrics.stage_usage.get(group)
         if usage and usage.calls >= max(settings.workflow.max_stage_calls, updated.workflow.max_stage_calls):
@@ -98,7 +98,7 @@ def retry_failed(store: StateStore, state: FlowState, *, agenda_time_limit: floa
             if not isfinite(agenda_time_limit) or agenda_time_limit <= 0:
                 raise ValueError("议题时限须为有限正数")
             state.agenda_item.time_limit_seconds = agenda_time_limit
-        state.configuration = updated.model_dump(mode="json")
+        state.configuration = updated.model_dump(mode="json") | {"model": state.configuration.get("model", {}) | model}
         move(state, target, retry=True)
         state.failed_stage, state.error, state.recoverable = None, None, False
         store.save(state, "retry_failed", {"node": target})
@@ -333,10 +333,27 @@ class Workflow:
 
     def _move(self, target: Stage, **data) -> None:
         source = self.state.stage
+        if is_core(self.state) and self.state.issue_ledger:
+            from .loop_budget import budget
+
+            for row in self.state.issue_ledger:
+                if row.status == "fixing" and (row.stage, target) in {
+                    ("review", Stage.SOLUTION_VALIDATION), ("requirements", Stage.REQUIREMENTS_VALIDATION),
+                    ("design", Stage.DESIGN_VALIDATION),
+                }:
+                    row.status = "pending_verification"
+            data["loop_budget"] = budget(self.state, self.settings.workflow)
+            data["last_closed"] = self.state.loop_usage.last_closed
+            data["last_added"] = self.state.loop_usage.last_added
         move(self.state, target)
         self._save("transition", {"from": source, "to": target, **data})
 
     def _fail(self, error: str, recoverable: bool = False, **details) -> None:
+        if is_core(self.state) and self.state.loop_usage.pending_stage:
+            usage = self.state.loop_usage
+            usage.failures.append({"stage": usage.pending_stage, "node": self.state.stage.value,
+                                   "revision": self.state.revision, "reason": error})
+            usage.stop_reason = error
         self.state.error, self.state.failed_stage, self.state.recoverable = error, self.state.stage, recoverable
         self._move(Stage.FAILED, error=error, recoverable=recoverable, **details)
 
@@ -372,6 +389,12 @@ class Workflow:
 
     async def _ask(self, role, job, data, schema, **options):
         if is_core(self.state):
+            from .context_pack import context_pack
+
+            pack = context_pack(self.state, stage_group(self.state), self.settings.workflow)
+            if pack:
+                data = data | {"rework_context": pack}
+                options["context_limit"] = self.settings.workflow.max_context_chars
             options = {"before_call": self._before_call, "json_mode": True,
                        "max_tokens": self.settings.workflow.max_output_tokens} | options
         return await self.gateway.ask(role, job, data, schema, on_call=self._record_call, **options)

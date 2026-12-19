@@ -26,6 +26,11 @@ workflow:
     user_advocate: 1
   max_review_revisions: 2
   max_validation_revisions: 2
+  max_design_revisions: 2
+  max_issue_attempts: 2
+  max_auto_revisions: 6
+  max_stalled_revisions: 2
+  max_human_reopens: 1
   max_unchanged_rounds: 2
   max_stage_calls: 300
   max_context_chars: 500000

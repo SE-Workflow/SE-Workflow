@@ -35,6 +35,26 @@ flowchart LR
 
 在 Web 中用「重试／恢复流程」继续已保存节点。CLI 用 `show RUN_ID` 查 `gate`，然后提交 `respond RUN_ID ACTION --by 操作者 --note 说明 --artifact-id 工件编号 --version 版本 --revision 修订号`。`resume RUN_ID` 从提交点继续。失败时可传 `--retry-failed`，以及 `--model-timeout`、`--max-stage-calls` 或 `--max-context-chars` 以重试预算受限的节点。
 
+## Core 返工与人工重开
+
+下列参数位于 `settings.yaml` 的 `workflow`。启动后以运行快照为准。自动返工按进入整改节点的次数计费，网络重试和从中断节点继续执行沿用原轮次。
+
+| 配置 | 默认 | 作用 |
+| --- | --- | --- |
+| `max_issue_attempts` | 2 | 单个问题可自动修复的次数 |
+| `max_review_revisions`、`max_validation_revisions`、`max_design_revisions` | 各 2 | 方案评审、需求校验、设计校验分别计数 |
+| `max_auto_revisions` | 6 | 整个运行的自动返工总数 |
+| `max_stalled_revisions` | 2 | 连续未验证关闭问题的自动轮数达到上限后转人工 |
+| `max_human_reopens` | 1 | 按重开的目标阶段分别计费 |
+
+方案独立复审跟踪原意见编号和修改章节。程序校验只在对应检查实际运行通过、关联编号仍存在时关闭原问题。自动修复无法处理需求变更时，在设计审批门交给用户决定。阻断问题未关闭时不提供对应批准操作。批准非阻断意见时记录决定编号与涉及的问题。
+
+退回想法、复议讨论、拒绝方案或评审、退回需求或设计、完成后重开都记录原因和预算变化。直接编辑当前草案仍需创建新版本并校验，不消耗人工重开额度。两类操作均保留已使用的自动额度。
+
+每轮修订从快照重新组装原文、澄清、确认事实、决策、约束、验收条件、问题和证据、版本差异及失败记录。模型请求过大时先移除最近发言正文并保留引用。如果仍超限，保存为可恢复失败并暂停。核对材料后可用 `resume RUN_ID --retry-failed --max-context-chars N` 指定新的字符上限。
+
+运行详情中的 `state.issue_ledger` 保存问题明细，`metrics.loop_usage` 和 `metrics.loop_budget` 展示次数、最近进展、停止原因和余额。阶段迁移与人工决定沿用现有事件记录。导出文件包含 `IssueLedger.json` 和 `Metrics.json`。旧运行保留原有计数，历史中未记录的问题和人工操作预算不做推断。
+
 ## 工件与 HTTP 接口
 
 | 请求 | 返回 |

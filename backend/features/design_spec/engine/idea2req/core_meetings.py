@@ -9,6 +9,8 @@ from .evaluation import (
     issue_groups, issue_review_result, issue_review_verdict, normalized_issue, required_reviewers, review_material,
 )
 from .human import discussion_transcript, finish_agenda
+from .issue_ledger import outstanding, record_review
+from .loop_budget import assess, schedule
 from .idea import build_agenda, check_agenda, effective_facts
 from .model import DiscussionLimit
 from .planning import proposal_sections
@@ -217,7 +219,8 @@ async def reviews(flow) -> None:
         for key, issue in recheck.items():
             related = {issue.target_section, *issue.affected_sections}
             request_sources = set(issue.change_request.source_ids) if issue.change_request else set()
-            if related & changed_sections or request_sources - active_sources:
+            changed = related & changed_sections & all_sections
+            if issue.target_section in all_sections and (changed or request_sources - active_sources):
                 resolvable_issue_ids.add(key)
         scope = (revised_sections | changed_sections | {issue.target_section for issue in recheck.values()}) & all_sections
         if not (scoped and before and scope):
@@ -299,7 +302,7 @@ async def aggregate(flow) -> None:
     issues = [issue for issue, _, _ in issue_groups(card.reviews) if issue.status == "open"]
     minor = any(issue.severity == "minor" for issue in issues)
     card.verdict = ("rejected" if not card.passed else "conditional_approval" if minor else "approved")
-    auto = (flow.settings.review.partial_revision and state.review_revisions < flow.settings.workflow.max_review_revisions
+    auto = (flow.settings.review.partial_revision
             and not any(issue.change_request or issue.arbitration_reason for issue in issues))
     if auto and minor and not card.remediation:
         card.remediation = [RemediationItem(remediation_id=f"RM-{issue.issue_id}", review_id=issue.issue_id,
@@ -311,8 +314,13 @@ async def aggregate(flow) -> None:
     state.issue_review_work.clear()
     publish(state, "review", status="active")
 
-    if auto and card.remediation:
-        state.review_revisions += 1
+    limits = flow.settings.workflow
+    before = len(state.issue_ledger)
+    record_review(state, limits, card)
+    assess(state, "review", before, proposal.version)
+    targets = {item.review_id for item in card.remediation}
+    rows = [row for row in outstanding(state, "review") if targets.intersection(row.evidence_refs)]
+    if auto and card.remediation and schedule(state, "review", limits, rows):
         flow._move(Stage.SOLUTION_REVISION, version=proposal.version, verdict=card.verdict,
                    reworks=state.review_revisions)
     else:

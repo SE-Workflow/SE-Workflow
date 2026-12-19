@@ -1161,7 +1161,46 @@ class RunMetrics(Model):
     stage_usage: dict[str, StageUsage] = Field(default_factory=dict)
 
 
+class LedgerIssue(Model):
+    issue_id: Text
+    stage: Text
+    origin: Literal["review", "host", "semantic", "human"]
+    source_ref: Text
+    severity: Text
+    category: Text
+    requirement_ids: list[Text] = Field(default_factory=list)
+    design_ids: list[Text] = Field(default_factory=list)
+    target_artifact: Text
+    target_version: Version
+    description: Text
+    evidence_refs: list[Text] = Field(min_length=1)
+    status: Literal["open", "fixing", "pending_verification", "closed", "blocked"] = "open"
+    attempts: int = 0
+    max_attempts: int
+    opened_version: Version
+    last_checked_version: Version
+    closed_version: Version | None = None
+    resolution: str | None = None
+    closure_evidence: str | None = None
+    human_override: str | None = None
+
+
+class LoopUsage(Model):
+    automatic: dict[str, int] = Field(default_factory=dict)
+    human: dict[str, int] = Field(default_factory=dict)
+    reopens: list[dict] = Field(default_factory=list)
+    pending_stage: str | None = None
+    stalled: int = 0
+    last_closed: int = 0
+    last_added: int = 0
+    last_progress: str | None = None
+    stop_reason: str | None = None
+    failures: list[dict] = Field(default_factory=list)
+
+
 class FlowState(Model):
+    issue_ledger: list[LedgerIssue] = Field(default_factory=list)
+    loop_usage: LoopUsage = Field(default_factory=LoopUsage)
     schema_version: Literal[1, 2] = 1
     profile: Literal["quick", "standard", "rigorous"] = "standard"
     project_kind: Literal["new", "existing"] = "new"
