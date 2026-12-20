@@ -46,7 +46,7 @@ def test_openai_compatible_adapter_uses_autogen_against_http_fixture(
     async def run():
         def load_client(**options):
             transport = httpx.MockTransport(local_fixture)
-            return factory(**options, http_client=httpx.AsyncClient(transport=transport))
+            return factory(**options, http_client=httpx.AsyncClient(transport=transport))  # type: ignore[call-arg]
 
         monkeypatch.setattr(model, "OpenAIChatCompletionClient", load_client)
         config = ModelSettings(name=model_name, base_url=base_url, retries=1, retry_delay_seconds=0)
@@ -110,7 +110,7 @@ def test_requirement_format_failure_retries_as_validated_fields(monkeypatch, fin
         })
 
     def load_client(**options):
-        return factory(**options, http_client=httpx.AsyncClient(transport=httpx.MockTransport(local_fixture)))
+        return factory(**options, http_client=httpx.AsyncClient(transport=httpx.MockTransport(local_fixture)))  # type: ignore[call-arg]
 
     monkeypatch.setattr(model, "OpenAIChatCompletionClient", load_client)
     settings = ModelSettings(name="deepseek-ai/DeepSeek-V4.1-Flash", base_url="https://api.siliconflow.cn/v1",
@@ -156,7 +156,7 @@ def test_point_list_chapter_uses_text_format_and_preserves_schema_validation(mon
         })
 
     def load_client(**options):
-        return factory(**options, http_client=httpx.AsyncClient(transport=httpx.MockTransport(endpoint)))
+        return factory(**options, http_client=httpx.AsyncClient(transport=httpx.MockTransport(endpoint)))  # type: ignore[call-arg]
 
     monkeypatch.setattr(model, "OpenAIChatCompletionClient", load_client)
     settings = ModelSettings(name="deepseek-ai/DeepSeek-V4.1-Flash", base_url="https://api.siliconflow.cn/v1",

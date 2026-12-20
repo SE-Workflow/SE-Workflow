@@ -13,7 +13,7 @@ from idea2req.mock import MockModelClient, TOPICS
 from idea2req.model import ModelGateway
 from idea2req.planning import mapping_validation_requests, split_mapping_batch
 from idea2req.reports import export
-from idea2req.schemas import AgendaItem, IdeaDraft, IssuePlan, OpenIssue, Stage, Topic, Utterance
+from idea2req.schemas import AgendaItem, IdeaDraft, IdeaField, IssuePlan, OpenIssue, Stage, Topic, Utterance
 from idea2req.store import ConcurrentUpdate, StateStore
 from idea2req.traceability import build_matrix, lookup
 from idea2req.workflow import Workflow, create_run, retry_failed
@@ -68,6 +68,7 @@ def demo(store, settings):
 def test_tc001_complete_idea_enters_discussion(store, settings):
     settings.workflow.max_agenda_messages = 1
     state = start(store, settings)
+    assert state.brief is not None
     assert state.brief.completeness == 1.0
     assert len(state.meeting.agenda) == 8
     assert any(event["stage"] == Stage.DISCUSSION for event in store.events(state.run_id))
@@ -83,6 +84,7 @@ def test_tc002_missing_idea_pauses_and_user_can_clarify(store, settings):
 
     state = start(store, settings, raw=RAW, client=EditedMock(invented_fact))
     assert state.stage == Stage.WAITING_FOR_USER
+    assert state.brief is not None
     assert "success_criteria" in state.brief.questions
     assert "success_criteria" not in state.brief.fields
     state = store.load(state.run_id)
@@ -113,13 +115,15 @@ def test_clarification_keeps_confirmed_fields_missing_from_new_extraction(store,
 
     client = EditedMock(extraction)
     state = start(store, settings, raw=original, client=client)
+    assert state.brief is not None
     assert state.stage == Stage.WAITING_FOR_USER and state.brief.completeness == 0.4
-    prior_goal = state.brief.fields["goals"]
+    prior_goal = state.brief.fields[IdeaField.GOALS]
     respond(store, state, "clarify", "测试操作者", supplement)
     state = advance(store, store.load(state.run_id), client)
+    assert state.brief is not None
     assert state.stage == Stage.WAITING_FOR_USER and state.brief.completeness == 0.5
-    assert state.brief.fields["goals"] == prior_goal
-    assert state.brief.fields["scenarios"][0].value == "家庭练习"
+    assert state.brief.fields[IdeaField.GOALS] == prior_goal
+    assert state.brief.fields[IdeaField.SCENARIOS][0].value == "家庭练习"
     assert "goals" not in state.brief.questions
 
 
@@ -244,6 +248,7 @@ def test_tc004_proposer_cannot_close_objection_without_original_speaker(store, s
 
     state = start(store, settings, client=EditedMock(remove_confirmation))
     assert state.stage == Stage.HUMAN_ESCALATION
+    assert state.agenda_item is not None
     assert state.agenda_item.topic == Topic.RISKS
     assert state.agenda_item.rounds == 2
     assert not any(decision.agenda_id == state.agenda_item.agenda_id for decision in state.meeting.consensus)
@@ -303,6 +308,7 @@ def test_tc005_round_budget_escalates_and_deferral_keeps_issue(store, settings):
     settings.workflow.max_discussion_rounds = 1
     state = start(store, settings)
     assert state.stage == Stage.HUMAN_ESCALATION
+    assert state.agenda_item is not None
     agenda_id = state.agenda_item.agenda_id
     assert state.agenda_item.stop_reason == "议题达到最大讨论轮数"
     respond(store, state, "defer", "测试操作者", "补做提醒实验后再决策")
@@ -426,7 +432,7 @@ def test_tc007_low_scores_trigger_review_rollback(store, settings):
     state = start(store, settings, client=EditedMock(low_scores))
     first, second = state.scorecards
     assert first.weighted_score == 2 and not first.passed
-    assert first.remediation and not any(r.blocker for r in first.reviews)
+    assert first.remediation and not any(getattr(r, "blocker", False) for r in first.reviews)
     assert second.passed and second.proposal_version == 2
 
 
@@ -719,6 +725,7 @@ def test_retry_extends_only_active_agenda_time_and_keeps_prior_utterances(store,
     state = start(store, settings, client=EditedMock(failed_critic))
     assert state.stage == Stage.FAILED and state.failed_stage == Stage.DISCUSSION
     prior_turns = list(state.meeting.transcript)
+    assert state.agenda_item is not None
     state.agenda_item.active_seconds = settings.workflow.max_agenda_seconds
     store.save(state, "test_elapsed_time")
     retry_failed(store, state, agenda_time_limit=1800)
@@ -848,6 +855,7 @@ def test_agenda_budgets_cannot_produce_consensus(store, settings, field, value, 
     setattr(settings.workflow, field, value)
     state = start(store, settings)
     assert state.stage == Stage.HUMAN_ESCALATION and not state.meeting.consensus
+    assert state.agenda_item is not None
     assert reason in state.agenda_item.stop_reason
 
 
@@ -879,6 +887,7 @@ def test_domain_expert_veto_and_manual_decision(store, settings):
         return reply
 
     state = start(store, settings, client=EditedMock(expert_blocks))
+    assert state.agenda_item is not None
     assert state.agenda_item.topic == Topic.CONSTRAINTS and state.stage == Stage.HUMAN_ESCALATION
     assert "触发领域专家否决权" in state.round_notes
     action = respond(store, state, "decide", "测试操作者", "首版明确清理课表、任务和计划通知")
@@ -918,7 +927,7 @@ def test_review_requires_a_known_evidence_id_relevant_to_the_recommendation(stor
     state = start(store, settings, client=EditedMock(unacceptable_evidence))
     assert state.stage == Stage.FAILED
     assert state.metrics.invalid_outputs == 1
-    assert ("实际证据编号" if unlisted else "来自推荐方案、备选比较或推荐理由") in state.error
+    assert ("实际证据编号" if unlisted else "来自推荐方案、备选比较或推荐理由") in (state.error or "")
     assert not state.scorecards
 
 
@@ -1284,7 +1293,7 @@ def test_exhausted_semantic_mapping_can_resume_for_a_bounded_patch(store, settin
 
     advance(store, state, EditedMock(invented_evidence))
     assert state.stage == Stage.FAILED and state.recoverable and len(state.proposals) == 1
-    assert "已有的方案正文证据编号" in state.error
+    assert "已有的方案正文证据编号" in (state.error or "")
     assert state.mapping_repair_ids == ["DEC-001"]
 
 
@@ -1343,6 +1352,7 @@ def test_mapping_repairs_only_the_reported_issue_and_rechecks_it(mapping_with_is
         assert state.stage == Stage.FAILED and state.mapping_validation_work is None
         retry_failed(store, state)
         assert state.stage == Stage.SOLUTION_GENERATION
+        assert state.mapping_validation_work is not None
         assert state.mapping_repair_ids == [identifier] and state.mapping_validation_work.results
 
     with pytest.raises(ReachedReview):
@@ -1426,6 +1436,7 @@ def test_major_review_disagreement_blocks_a_high_scoring_proposal(store, setting
 
     state = start(store, settings, client=EditedMock(disagreement))
     first, second = state.scorecards
+    assert first.weighted_score is not None and first.threshold is not None
     assert first.weighted_score >= first.threshold and not first.passed
     assert first.spread == 4 and "独立总体评分极差" in first.reasons[0]
     assert second.passed and state.stage == Stage.HUMAN_APPROVAL
