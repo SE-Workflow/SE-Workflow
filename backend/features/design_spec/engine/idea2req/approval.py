@@ -3,7 +3,7 @@ import json
 import re
 from hashlib import sha256
 
-from .schemas import HumanDecision, RequirementsSpec
+from .schemas import HumanDecision, RequirementsSpec, RequirementsSpecV2
 
 
 def spec_digest(spec: RequirementsSpec) -> str:
@@ -13,6 +13,9 @@ def spec_digest(spec: RequirementsSpec) -> str:
     # Always hash the actual timestamps while retaining the legacy static-default encoding.
     dates = spec.model_dump(mode="json", include={"authored_on", "human_decisions"})
     content["authored_on"] = dates["authored_on"]
+    if isinstance(spec, RequirementsSpecV2):
+        for entry in content["requirements"]:
+            entry.pop("status", None)
     for record, dated in zip(content["human_decisions"], dates["human_decisions"], strict=True):
         record["at"] = dated["at"]
     content["human_decisions"] = [
@@ -25,6 +28,10 @@ def spec_digest(spec: RequirementsSpec) -> str:
 
 def spec_integrity_errors(spec: RequirementsSpec) -> list[str]:
     errors = list(spec.traceability.errors)
+    if isinstance(spec, RequirementsSpecV2):
+        from .spec_v2 import requirement_errors
+
+        errors.extend(requirement_errors(spec))
     matrix = spec.traceability
     if matrix.spec_version != spec.version or matrix.coverage != 1:
         errors.append("需求追溯矩阵的版本或覆盖率无效")
@@ -36,6 +43,10 @@ def spec_integrity_errors(spec: RequirementsSpec) -> list[str]:
         errors.append("需求编号重复或追溯行与需求编号不匹配")
     if any(fact.value not in fact.quote for fact in spec.confirmed_sources.values()):
         errors.append("用户原文来源缺少确认事实对应的摘录")
+    for source in spec.document_sources:
+        fact = spec.confirmed_sources.get(source.source_id)
+        if fact is None or fact.quote != source.quote or source.part < 1:
+            errors.append("文档来源与确认事实不一致")
     for requirement in spec.requirements:
         req_id, details = requirement.requirement_id, requirement.details
         if re.fullmatch(rf"{details.kind}-[0-9]{{3,}}", req_id) is None:

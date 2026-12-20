@@ -4,3 +4,5 @@ openai>=1.93,<2
 pydantic>=2.10,<3
 PyYAML>=6,<7
 python-dotenv>=1,<2
+defusedxml>=0.7.1,<1
+pypdf>=7.4.2,<8

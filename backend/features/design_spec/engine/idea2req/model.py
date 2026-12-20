@@ -201,6 +201,7 @@ class ModelGateway:
         retry_as_fields: bool = False,
         fields_first: bool = False,
         before_call: Callable[[dict], None] | None = None,
+        context_limit: int | None = None,
     ) -> Output:
         schema_json = schema.model_json_schema()
         mapping_review = schema in {MappingAssessment, MappingEvidenceAssessment}
@@ -294,6 +295,14 @@ class ModelGateway:
             if correction:
                 payload["correction"] = correction
             task = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            if context_limit and len(response_instructions) + len(task) > context_limit:
+                # Keep all pinned fields and the transcript references, even on retries.
+                pack = dict(data["rework_context"])
+                pack.pop("history", None)
+                payload["data"] = data | {"rework_context": pack}
+                task = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                if len(response_instructions) + len(task) > context_limit:
+                    raise ModelFailure("返工上下文超出字符预算，已暂停，请人工调整 max_context_chars 后重试")
             event = {"agent": role, "job": job, "attempt": attempt, "outcome": "ok",
                      "prompt_tokens": 0, "completion_tokens": 0,
                      "input_characters": len(response_instructions) + len(task)}

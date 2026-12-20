@@ -1,7 +1,9 @@
 import json
 import os
+import re
 from collections import Counter
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -9,6 +11,7 @@ from .config import Settings
 from .discussion import is_objection
 from .evaluation import check_run_solution, issue_groups, required_reviewers
 from .human import LOCAL_TIME
+from .loop_budget import budget
 from .planning import mapping_batches, run_mapping_requests
 from .schemas import FlowState, FunctionalRequirement, IssueReviewResult, Model, RequirementsSpec, SolutionProposal, Stage, TraceabilityMatrix
 
@@ -53,7 +56,123 @@ def block_fields(values) -> str:
                        for label, value in values)
 
 
+def _cell(value):
+    if isinstance(value, list):
+        return "、".join(map(str, value)) or "—"
+    return value
+
+
+def _rows(headers, rows):
+    return table(headers, ([_cell(v) for v in row] for row in rows))
+
+
+def document_table(spec):
+    return table(["来源编号", "文档", "位置", "分段", "SHA-256"], [
+        (row.source_id, row.filename, row.location, row.part, row.sha256) for row in spec.document_sources])
+
+
+def srs_v2_markdown(spec):
+    overview = spec.overview
+    parts = ["# 软件需求规格说明书", "## 1. 元数据",
+             _rows(["项目", "版本", "方案", "状态", "模式", "审批编号", "内容指纹"],
+                   [(overview.product_name, f"SRS-{spec.version:03} · v2", f"SP-{spec.proposal_version:03}",
+                     SPEC_STATUS[spec.status], spec.run_mode, spec.approval_id or "待确认", spec.validation_digest or "待校验")]),
+             "## 2. 目标与范围", _rows(["项目属性", "内容"], [
+                 ("负责人", overview.owners), ("用户", overview.target_users), ("目标", spec.background.goals),
+                 ("背景", spec.background.context), ("痛点", spec.background.pain_points),
+                 ("场景", spec.background.scenarios), ("价值", overview.core_value),
+                 ("范围内", overview.scope_in), ("范围外", overview.scope_out),
+                 ("成功标准", spec.background.success_criteria)])]
+    for kind, title in [("FR", "3. 功能需求"), ("NFR", "4. 非功能需求")]:
+        parts.append("## " + title)
+        for entry in spec.requirements:
+            d = entry.details
+            if d.kind != kind:
+                continue
+            rows = [("类型", kind), ("名称", d.name), ("描述", d.description), ("优先级", d.priority),
+                    ("状态", SPEC_STATUS[entry.status]), ("版本", entry.version), ("来源", d.source_ids),
+                    ("方案章节", d.solution_sections), ("关联决策", entry.decision_ids or "not_applicable · 直接来自原文"),
+                    ("前置条件", d.preconditions), ("正常流程", d.normal_flow), ("异常处理", d.error_handling)]
+            if kind == "FR":
+                rows.extend([("模块", d.module), ("输入", d.inputs), ("输出", d.outputs),
+                             ("业务规则", d.business_rules), ("边界", d.boundaries)])
+            else:
+                rows.append(("类别", d.category))
+            parts.extend(["### " + entry.requirement_id, _rows(["字段", "内容"], rows)])
+    parts.extend(["## 5. 验收与验证",
+                  _rows(["需求", "验收编号", "验收条件", "验证方法", "探针", "所需证据"],
+                        [(r.requirement_id, t.test_id, t.criterion, r.verification_method, r.probe, r.evidence_required)
+                         for r in spec.requirements for t in r.tests]),
+                  "## 6. 业务规则与约束",
+                  _rows(["类别", "内容"], [("规则", spec.business_rules), ("数据", spec.data_requirements),
+                                       ("外部接口", spec.external_interfaces), ("约束", spec.constraints),
+                                       ("假设", spec.assumptions), ("校验问题", spec.validation_errors)]),
+                  "## 7. 风险与未决项",
+                  _rows(["类别", "内容", "处理"], [("风险", r.description, r.mitigation) for r in spec.risks]
+                        + [(i.issue_id, i.summary, i.decision_owner) for i in spec.open_issues]),
+                  "## 8. 来源与追溯",
+                  _rows(["来源", "事实", "原文"], [(k, v.value, v.quote) for k, v in sorted(spec.confirmed_sources.items())]),
+                  _rows(["需求", "议题", "决策", "评审", "验收"],
+                        [(r.requirement_id, r.agenda_ids, r.decision_ids, r.review_ids, r.test_ids)
+                         for r in spec.traceability.rows])])
+    if spec.document_sources:
+        parts.extend(["### 文档引用位置", document_table(spec)])
+    return "\n\n".join(parts)
+
+
+DESIGN_TITLES = ("元数据", "目标与范围", "架构总览", "模块契约", "接口契约", "数据模型", "关键流程与业务规则",
+                 "非功能要求", "安全与权限", "失败、恢复与回滚", "测试与验证计划", "设计决策记录",
+                 "风险、假设与未决项", "需求-设计-验证追溯", "已有项目基线与影响", "交接清单")
+
+
+def design_v2_markdown(d, mode):
+    def fields(*pairs):
+        return _rows(["字段", "内容"], pairs)
+
+    def contracts(headers, entries):
+        return _rows(headers, [list(entry.model_dump().values()) for entry in entries])
+
+    def applicability(kind):
+        return "\n".join(f"\n{m.design_id} · not_applicable · {' '.join(reason.splitlines())}\n"
+                         for m in d.modules if (reason := getattr(m, kind)))
+
+    impact = d.project_impact
+    sections = [
+        fields(("格式", "v2"), ("模式", mode), ("设计", f"SDD-{d.version:03}"),
+               ("冻结需求", f"SRS-{d.requirements_version:03}"), ("需求指纹", d.requirements_digest)),
+        fields(("目标", d.goals), ("范围内", d.scope_in), ("范围外", d.scope_out)),
+        fields(("架构", d.architecture), ("技术", d.technology), ("约束", d.implementation_constraints)),
+        _rows(["模块", "标识", "名称", "职责", "依赖", "需求", "接口", "数据", "验收", "风险", "证据"],
+              [(m.design_id, m.key, m.name, m.responsibility, m.depends_on, m.requirement_ids, m.interface_ids,
+                m.data_ids, m.acceptance_ids, m.risks, m.evidence_refs) for m in d.modules]),
+        contracts(["类型", "名称", "请求", "响应", "错误", "鉴权", "版本", "幂等性", "说明", "接口", "模块"],
+                  d.interfaces) + applicability("interface_na_reason"),
+        contracts(["实体", "字段", "约束", "关系", "持久化", "迁移", "编号", "需求"],
+                  d.data_models) + applicability("data_na_reason"),
+        fields(("流程", d.sections["process"]), ("业务规则", d.sections["logic"])),
+        contracts(["编号", "类别", "目标", "测量", "验证方法", "优先级", "需求"], d.nonfunctional),
+        fields(("安全与权限", d.sections["security"])),
+        fields(("异常与恢复", d.sections["errors"])),
+        fields(("测试策略", d.sections["testing"])) + "\n\n" +
+        contracts(["测试", "需求", "验收", "类型", "说明", "探针", "预期结果", "所需证据", "阶段"], d.verification_plan),
+        contracts(["决策", "标题", "背景", "选项", "结论", "理由", "影响", "状态", "需求"], d.decisions),
+        contracts(["编号", "类别", "描述", "等级", "负责人", "状态", "需求", "缓解措施", "处理结果"], d.concerns)
+        + "\n\n" + _rows(["需求", "冲突", "建议"], [(c.requirement_ids, c.conflict, c.suggestion)
+                                                   for c in d.change_requests]),
+        _rows(["需求", "模块", "验收", "验证", "豁免依据"],
+              [(p.requirement_id, d.traceability[p.requirement_id], p.acceptance_id, p.test_id,
+                d.exemptions.get(p.requirement_id, "—")) for p in d.verification_plan]),
+        fields(("适用性", impact.status), ("理由", impact.reason), ("基线", impact.baseline), ("影响", impact.impact)),
+        fields(("交接前核对", d.handoff_checklist)),
+    ]
+    chapters = [f"## {i}. {title}\n\n{body}" for i, (title, body) in
+                enumerate(zip(DESIGN_TITLES, sections, strict=True), 1)]
+    return "\n\n".join([f"# 软件设计规格 SDD-{d.version:03}", *chapters])
+
+
 def srs_markdown(spec: RequirementsSpec, history: list[RequirementsSpec]) -> str:
+    if getattr(spec, "schema_version", 1) == 2:
+        return srs_v2_markdown(spec)
     mode = "模拟模型" if spec.run_mode == "mock" else "模型服务"
     parts = [f"# {spec.overview.product_name} · 软件需求规格说明书",
              f"版本 SRS-{spec.version:03} · 建设方案 SP-{spec.proposal_version:03} · "
@@ -147,6 +266,8 @@ def srs_markdown(spec: RequirementsSpec, history: list[RequirementsSpec]) -> str
     if spec.confirmed_sources:
         parts += ["### 用户原文来源", table(["来源编号", "确认事实", "原文"],
                   [(key, fact.value, fact.quote) for key, fact in spec.confirmed_sources.items()])]
+    if spec.document_sources:
+        parts.extend(["### 文档引用位置", document_table(spec)])
     if spec.workflow_profile == "core":
         parts.append(matrix_markdown(spec.traceability).replace("# 需求追溯矩阵", "## 需求追溯矩阵", 1))
     return "\n\n".join(parts)
@@ -278,6 +399,8 @@ def decision_rows(meeting) -> list[dict]:
 
 
 def design_markdown(design, *, mode: str) -> str:
+    if getattr(design, "schema_version", 1) == 2:
+        return design_v2_markdown(design, mode)
     labels = {"process": "核心业务流程", "data": "数据模型与存储", "api": "API 与接口",
               "logic": "核心逻辑与状态", "ui": "页面与交互", "errors": "异常处理",
               "security": "权限与安全", "testing": "测试与验收", "deployment": "部署与运行"}
@@ -301,9 +424,37 @@ def design_markdown(design, *, mode: str) -> str:
     return "\n\n".join(parts)
 
 
+def archived_document(store, state, item) -> tuple[dict, str]:
+    """Read legacy content by digest under the local store, never by a saved absolute path."""
+    root = store.path.parent.resolve()
+    folder = store.path.with_suffix(".openspec-history").name
+    directory = root / folder / sha256(state.run_id.encode()).hexdigest()[:16]
+    documents = {}
+    for name, digest in (item.files or {}).items():
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("历史文件摘要格式无效")
+        path = directory / digest
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("找不到可信的本地历史文件")
+        content = path.read_bytes()
+        if sha256(content).hexdigest() != digest:
+            raise ValueError("历史文件与保存的摘要不一致")
+        documents[name] = content.decode("utf-8-sig")
+    data = item.model_dump(mode="json") | {"archived_export": True, "documents": documents}
+    sections = [f"# 历史工件 {item.artifact_id}", "仅供查阅，无法作为当前流程的审批或交接凭据。"]
+    sections.extend(f"## {name}\n\n{text}" for name, text in documents.items())
+    if not documents:
+        sections.extend([f"输入工件：{', '.join(ref.artifact_id for ref in item.input_artifacts)}",
+                         f"历史状态：{item.status}", *item.validation_result])
+    return data, "\n\n".join(sections)
+
+
 def artifact_document(store, state, item) -> tuple[dict, str]:
     from .artifacts import structured_data
 
+    if (state.schema_version == 1 and state.change and not state.specs and not state.designs
+            and item.kind in {"requirements", "requirements_review", "design", "handoff"}):
+        return archived_document(store, state, item)
     source = store.load(state.run_id, item.source_revision)
     data = structured_data(source, item)
     kind, index = item.kind, item.version - 1
@@ -368,6 +519,32 @@ def meeting_markdown(state: FlowState) -> str:
     return "\n\n".join(parts)
 
 
+def stage_metrics(state: FlowState) -> dict:
+    """Measurements from saved calls and artifacts, including incomplete stages."""
+    from .state_machine import STAGE_GROUPS
+
+    result = {}
+    for stage in STAGE_GROUPS:
+        usage = state.metrics.stage_usage.get(stage)
+        records = [r for r in state.artifacts if r.kind == stage]
+        issues = [i for i in state.issue_ledger if i.stage == stage]
+        last = records[-1] if records else None
+        result[stage] = {
+            "calls": usage.calls if usage else 0,
+            "input_tokens": usage.prompt_tokens if usage else 0,
+            "output_tokens": usage.completion_tokens if usage else 0,
+            "active_seconds": round(usage.seconds, 4) if usage else 0,
+            "versions": len(records), "status": last.status if last else None,
+            "artifact_id": last.artifact_id if last else None, "digest": last.digest if last else None,
+            "validation_errors": len(last.validation_result) if last else None,
+            "issues": len(issues), "open_issues": sum(i.status != "closed" for i in issues),
+            "verified_closures": sum(i.status == "closed" and bool(i.closure_evidence) for i in issues),
+            "human_reopens": state.loop_usage.human.get(stage, 0),
+            "automatic_revisions": state.loop_usage.automatic.get(stage, 0),
+        }
+    return result
+
+
 def metrics(state: FlowState) -> dict:
     turns = state.meeting.transcript
     objections = {turn.utterance_id for turn in turns if is_objection(turn)}
@@ -378,6 +555,10 @@ def metrics(state: FlowState) -> dict:
     mapped = {link.decision_id for link in proposal.decision_links
               if link.section_id.startswith(proposal.recommended_option_id + ".")} if proposal else set()
     return state.metrics.model_dump() | {
+        "stages": stage_metrics(state),
+        "analysis_profile": state.profile_history[-1].model_dump(mode="json") if state.profile_history else None,
+        "loop_usage": state.loop_usage.model_dump(mode="json"),
+        "loop_budget": budget(state, Settings.for_run(state.configuration).workflow),
         "run_mode": state.mode,
         "agenda": [{"id": item.agenda_id, "rounds": item.rounds, "messages": item.message_count,
                     "tokens": item.tokens, "seconds": round(item.active_seconds, 3),
@@ -450,6 +631,7 @@ def independent_review_summary(state: FlowState) -> dict | None:
 def run_summary(state: FlowState) -> dict:
     summary = {
         "run_id": state.run_id, "mode": state.mode, "stage": state.stage, "revision": state.revision,
+        "schema_version": state.schema_version, "idea_sha256": sha256(state.raw_idea.encode()).hexdigest(),
         "model": "MockModelClient" if state.mode == "mock" else state.configuration["model"]["name"],
         "configuration": state.configuration, "libraries": state.libraries,
         "versions": [{"id": p.proposal_id, "version": p.version, "reason": p.revision_reason,
@@ -489,6 +671,23 @@ def export(state: FlowState, directory: Path, store=None) -> None:
 
     write("Run.json", run_summary(state))
     write("Metrics.json", metrics(state))
+    write("StageMetrics.json", stage_metrics(state))
+    if state.inputs:
+        from .input_analysis import evidence
+        from .inputs import load_input
+
+        write("Inputs.json", [item.model_dump(mode="json") for item in state.inputs])
+        write("DocumentSources.json", evidence(state))
+        if state.project_impact:
+            write("ProjectImpact.json", state.project_impact)
+            if store is not None:
+                _, inventory = load_input(store.path.parent, state.project_id)
+                write("ProjectInventory.json", inventory)
+    if state.profile_history:
+        write("AnalysisProfile.json", [decision.model_dump(mode="json") for decision in state.profile_history])
+    write("IssueLedger.json", [row.model_dump(mode="json") for row in state.issue_ledger])
+    if state.schema_version == 2:
+        write("DesignReviews.json", {key: row.model_dump(mode="json") for key, row in state.design_reviews.items()})
     write("HumanDecisions.json", [item.model_dump(mode="json") for item in state.human_decisions])
     if state.brief:
         write("IdeaBrief.json", state.brief)
@@ -536,3 +735,13 @@ def export(state: FlowState, directory: Path, store=None) -> None:
                                       ("design", "traceability", "design_traceability")):
             if kind in latest:
                 write(f"{filename}.json", latest[kind][0][field])
+        if state.stage == Stage.COMPLETED and state.schema_version == 2:
+            from .artifacts import require_current
+
+            handoff = require_current(state, "handoff")
+            names = ("Run.json", "Metrics.json", "StageMetrics.json", "artifacts.json", "requirements.json",
+                     "design.json", "handoff.json", "IssueLedger.json", "HumanDecisions.json", "DesignReviews.json")
+            write("M1Evidence.json", {
+                "format": 1, "run_id": state.run_id, "revision": state.revision, "handoff_digest": handoff.digest,
+                "sha256": {name: sha256((directory / name).read_bytes()).hexdigest() for name in names},
+            })

@@ -68,12 +68,35 @@ def create_run(
     settings: Settings,
     *,
     run_id: str | None = None,
+    document_ids: list[str] | None = None,
+    project_id: str | None = None,
 ) -> FlowState:
+    if settings.workflow.project_kind == "existing" and not project_id:
+        raise ValueError("已有项目必须先导入并完成只读基线分析")
+    if project_id or document_ids:
+        if settings.workflow.mode != "core":
+            raise ValueError("导入资料需要六阶段流程")
+        if len(document_ids or []) > 10 or len(set(document_ids or [])) != len(document_ids or []):
+            raise ValueError("最多可使用 10 份不同的文档")
+        settings = settings.model_copy(deep=True)
+        settings.workflow.project_kind = "existing" if project_id else "new"
+    if settings.workflow.mode != "core":
+        # Legacy engines only write v1, even when using a copy of the Studio defaults.
+        settings = settings.model_copy(deep=True)
+        settings.workflow.spec_schema_version = 1
     state = FlowState(
+        document_ids=document_ids or [], project_id=project_id, project_kind=settings.workflow.project_kind,
+        schema_version=settings.workflow.spec_schema_version,
         run_id=run_id or uuid4().hex, raw_idea=raw_idea, mode=mode, configuration=settings.model_dump(mode="json"),
         libraries={package: version(package) for package in
                    ("autogen-agentchat", "autogen-core", "autogen-ext", "openai", "pydantic")},
     )
+    if is_core(state):
+        from .input_analysis import bind_inputs
+        from .profile_router import select_profile
+
+        bind_inputs(store.path.parent, state)
+        select_profile(state, settings.workflow)
     store.create(state)
     return state
 
@@ -96,7 +119,7 @@ def retry_failed(store: StateStore, state: FlowState, *, agenda_time_limit: floa
             limits["max_stage_calls"] = max_stage_calls
         if max_context_chars is not None:
             limits["max_context_chars"] = max_context_chars
-        updated = Settings.model_validate(settings.model_dump() | {"model": model, "workflow": limits})
+        updated = Settings.for_run(settings.model_dump() | {"model": model, "workflow": limits})
         group = stage_group(state, target)
         assert group is not None
         usage = state.metrics.stage_usage.get(group)
@@ -108,7 +131,7 @@ def retry_failed(store: StateStore, state: FlowState, *, agenda_time_limit: floa
             if not isfinite(agenda_time_limit) or agenda_time_limit <= 0:
                 raise ValueError("议题时限须为有限正数")
             state.agenda_item.time_limit_seconds = agenda_time_limit
-        state.configuration = updated.model_dump(mode="json")
+        state.configuration = updated.model_dump(mode="json") | {"model": state.configuration.get("model", {}) | model}
         move(state, target, retry=True)
         state.failed_stage, state.error, state.recoverable = None, None, False
         store.save(state, "retry_failed", {"node": target})
@@ -344,10 +367,27 @@ class Workflow:
 
     def _move(self, target: Stage, **data) -> None:
         source = self.state.stage
+        if is_core(self.state) and self.state.issue_ledger:
+            from .loop_budget import budget
+
+            for row in self.state.issue_ledger:
+                if row.status == "fixing" and (row.stage, target) in {
+                    ("review", Stage.SOLUTION_VALIDATION), ("requirements", Stage.REQUIREMENTS_VALIDATION),
+                    ("design", Stage.DESIGN_VALIDATION),
+                }:
+                    row.status = "pending_verification"
+            data["loop_budget"] = budget(self.state, self.settings.workflow)
+            data["last_closed"] = self.state.loop_usage.last_closed
+            data["last_added"] = self.state.loop_usage.last_added
         move(self.state, target)
         self._save("transition", {"from": source, "to": target, **data})
 
     def _fail(self, error: str, recoverable: bool = False, **details) -> None:
+        if is_core(self.state) and self.state.loop_usage.pending_stage:
+            usage = self.state.loop_usage
+            usage.failures.append({"stage": usage.pending_stage, "node": self.state.stage.value,
+                                   "revision": self.state.revision, "reason": error})
+            usage.stop_reason = error
         self.state.error, self.state.failed_stage, self.state.recoverable = error, self.state.stage, recoverable
         self._move(Stage.FAILED, error=error, recoverable=recoverable, **details)
 
@@ -385,6 +425,14 @@ class Workflow:
 
     async def _ask(self, role, job, data, schema, **options):
         if is_core(self.state):
+            from .context_pack import context_pack
+
+            if self.state.project_impact and job not in ("core_document", "core_idea"):
+                data = data | {"existing_project": self.state.project_impact.model_dump(mode="json")}
+            pack = None if job == "core_document" else context_pack(self.state, stage_group(self.state), self.settings.workflow)
+            if pack:
+                data = data | {"rework_context": pack}
+                options["context_limit"] = self.settings.workflow.max_context_chars
             options = {"before_call": self._before_call, "json_mode": True,
                        "max_tokens": self.settings.workflow.max_output_tokens} | options
         return await self.gateway.ask(role, job, data, schema, on_call=self._record_call, **options)

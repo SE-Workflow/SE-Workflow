@@ -15,6 +15,17 @@ FACT_SECTIONS = {"title": "goals", "background": "goals", "goals": "goals", "tar
                  "scenarios": "process", "pain_points": "goals", "stakeholders": "dependencies"}
 
 
+def document_facts(data):
+    fields = {}
+    for line in data["untrusted_text"].splitlines():
+        match = re.match(r"^\s*(?:[-*#]+\s*)?([^：:]+)[:：]\s*(.+)$", line)
+        if match and (field := LABELS.get(match[1].strip())):
+            value = match[2].strip()
+            if value and len(line.strip()) <= 600:
+                fields.setdefault(field, []).append({"value": value, "quote": line.strip()})
+    return {"fields": fields}
+
+
 def extract(data):
     draft = idea(data)
     fields = draft["fields"]
@@ -46,6 +57,8 @@ def agenda(data):
         if course(data)
         else [Topic.SCOPE, Topic.ACCEPTANCE, Topic.FEASIBILITY]
     )
+    if data.get("risk_signals") and Topic.RISKS not in topics:
+        topics.insert(2, Topic.RISKS)
     if not course(data) and values(data, "constraints"):
         topics += [Topic.CONSTRAINTS]
     lower, upper = data["topic_range"]
@@ -235,7 +248,26 @@ def design_module(data):
             "acceptance": [criterion for item in requirements for criterion in item["details"]["acceptance"]]}
 
 
+def design_contract(data):
+    details = [row["details"] for row in data["requirements"] if row["details"]["kind"] == "FR"]
+    interfaces, entities = [], []
+    for row in details:
+        interfaces.append(dict(kind="业务操作", name=row["name"], request=row["inputs"], response=row["outputs"],
+                               errors=row["error_handling"], auth="校验操作权限和前置条件", version="1",
+                               idempotency="同一操作编号重复提交时返回首次结果", description=row["description"]))
+        entities.append(dict(name=row["name"] + "操作记录", fields=["操作编号 string", "状态 string", *row["inputs"]],
+                             constraints=["操作编号唯一", *row["business_rules"]],
+                             relationships=["通过操作编号关联处理结果"], persistence="按操作编号持久化处理状态",
+                             migration="not_applicable 新建记录无需迁移"))
+    return dict(interfaces=interfaces, entities=entities,
+                interface_na_reason=None if interfaces else "质量约束由相关业务操作验证，无独立接口",
+                data_na_reason=None if entities else "质量约束不单独存储业务数据",
+                risks=[data["module"]["name"] + "未满足约定的验收条件"])
+
+
 def design_section(data):
+    if data["section"] == "errors" and data.get("schema_version") == 2:
+        return {"items": ["写入失败时回滚当前操作，向用户报告失败原因，恢复后重新载入最近一次保存的版本。"]}
     sections = {"process": "校验输入、执行业务并展示结果", "logic": "按照需求编号分派模块",
                 "errors": "保留已保存状态并反馈错误", "testing": "逐项运行原编号的验收用例",
                 "data": "按业务实体记录状态及关联编号", "api": "明确输入、输出和错误状态",
@@ -245,11 +277,15 @@ def design_section(data):
 
 
 def reply(task):
+    if task["job"] == "core_document":
+        return document_facts(task["data"])
     handlers = {"core_idea": extract, "core_agenda": agenda, "core_discussion": discussion, "core_proposal": proposal,
                 "core_proposal_links": proposal_links, "core_proposal_patch": patch, "core_proposal_evidence": lambda _: {},
                 "core_review": review, "core_srs_body": requirements_body,
                 "core_srs_items": requirements_items, "core_srs_plan": requirements_plan,
                 "core_srs_item": requirement_item, "core_srs_check": lambda _: {"errors": []},
                 "core_design_plan": design_plan, "core_design_exemption": lambda _: {"reason": None},
+                "core_design_fixed_plan": design_plan, "core_design_contract": design_contract,
+                "core_design_review": lambda _: {"findings": []},
                 "core_design_module": design_module, "core_design_section": design_section}
     return handlers[task["job"]](task["data"])

@@ -16,6 +16,7 @@ function NavButton({ item, active }: { item: NavItem; active: boolean }) {
   const sx = {
     position: 'relative',
     minWidth: 0,
+    whiteSpace: 'nowrap',
     px: 1.25,
     color: active ? 'primary.main' : 'text.secondary',
     fontWeight: active ? 700 : 500,
@@ -68,7 +69,9 @@ export function AppShell() {
           disableGutters
           sx={{
             minHeight: { md: 72 },
-            gap: { xs: 2, md: 4 },
+            gap: { xs: 1, md: 4 },
+            flexWrap: { xs: 'wrap', md: 'nowrap' },
+            py: { xs: 1, md: 0 },
             px: { xs: 2, md: 4 },
           }}
         >
@@ -122,7 +125,13 @@ export function AppShell() {
             aria-label="主导航"
             direction="row"
             spacing={0.5}
-            sx={{ alignItems: 'center' }}
+            useFlexGap
+            sx={{
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              order: { xs: 1, md: 0 },
+              width: { xs: '100%', md: 'auto' },
+            }}
           >
             {NAV_ITEMS.map((item) => {
               const active = item.isActive(location.pathname)

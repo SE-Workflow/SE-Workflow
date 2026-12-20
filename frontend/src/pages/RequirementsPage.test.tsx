@@ -49,11 +49,13 @@ describe('RequirementsPage', () => {
   function mockRequirementsApi(options: {
     snapshot?: RequirementsSnapshot
     artifact?: RequirementArtifactDocument
+    otherDocuments?: RequirementArtifactDocument[]
     runs?: RequirementRun[]
     events?: JsonRecord[]
   } = {}) {
     const snapshot = options.snapshot ?? ideaGateSnapshot
     const artifact = options.artifact ?? ideaArtifactDocument
+    const documents = [artifact, ...(options.otherDocuments || [])]
     const runs = options.runs ?? requirementsRunsFixture
     const events = options.events ?? []
     fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
@@ -71,12 +73,10 @@ describe('RequirementsPage', () => {
       if (input === `/api/requirements/runs/${requirementsRunId}`) {
         return jsonResponse(snapshot)
       }
-      if (
-        input ===
-        `/api/requirements/runs/${requirementsRunId}/artifacts/idea/1`
-      ) {
-        return jsonResponse(artifact)
-      }
+      const document = documents.find(({ artifact }) =>
+        input === `/api/requirements/runs/${requirementsRunId}/artifacts/${artifact.kind}/${artifact.version}`,
+      )
+      if (document) return jsonResponse(document)
       if (input === `/api/requirements/runs/${requirementsRunId}/events`) {
         return jsonResponse({ events })
       }
@@ -118,11 +118,115 @@ describe('RequirementsPage', () => {
     await waitFor(() => expect(captured.create).toBeDefined())
     expect(captured.create?.idea).toBe(courseExampleFixture)
     expect(captured.create?.mode).toBe('mock')
+    expect(captured.create?.profile).toBeNull()
     expect(captured.create?.request_id).toMatch(/^[0-9a-f]{32}$/)
     expect(
       await screen.findByRole('heading', { name: '课程管理系统' }),
     ).toBeInTheDocument()
     expect(screen.queryByLabelText('产品想法')).not.toBeInTheDocument()
+  })
+
+  it('submits the selected depth and explains a different recommendation', async () => {
+    mockRequirementsApi({ snapshot: {
+      ...ideaGateSnapshot,
+      metrics: {
+        analysis_profile: {
+          requested: 'quick', selected: 'quick', recommended: 'rigorous',
+          reasons: ['涉及身份与权限'], risks: ['身份与权限'],
+        },
+        loop_budget: { total_limit: 6, total_remaining: 4, open_count: 1 },
+      },
+      state: {
+        ...ideaGateSnapshot.state,
+        brief: {
+          ...ideaGateSnapshot.state.brief,
+          fields: { goals: [{ value: '管理教学资料' }] },
+          assumptions: ['仅面向本校师生'],
+        },
+        issue_ledger: [{ status: 'blocked', description: '需要确认账号来源' }],
+      },
+    } })
+    const user = userEvent.setup()
+    renderApp('/requirements')
+    await user.type(await screen.findByLabelText(/产品想法/), '学校账号登录')
+    await user.click(screen.getByRole('combobox', { name: '分析深度' }))
+    await user.click(screen.getByRole('option', { name: '快速' }))
+    await user.click(screen.getByRole('button', { name: '开始分析 →' }))
+    expect(await screen.findByText('快速分析')).toBeVisible()
+    expect(captured.create?.profile).toBe('quick')
+    expect(screen.getByText(/系统建议严格/)).toBeVisible()
+    expect(screen.getByText('管理教学资料')).toBeVisible()
+    expect(screen.getByText('仅面向本校师生')).toBeVisible()
+    expect(screen.getByText('身份与权限')).toBeVisible()
+    expect(screen.getByText(/需要确认账号来源/)).toBeVisible()
+    expect(screen.getByText(/自动修订剩余 4/)).toBeVisible()
+  })
+
+  it('shows final documents and keeps approvals bound to the design version', async () => {
+    const design = { artifact_id: 'DESIGN-002', kind: 'design', version: 2 }
+    const requirements = { artifact_id: 'SRS-001', kind: 'requirements', version: 1 }
+    mockRequirementsApi({
+      snapshot: {
+        ...ideaGateSnapshot,
+        actions: ['revise-design', 'revise-spec'],
+        state: { ...ideaGateSnapshot.state, stage: 'COMPLETED', artifacts: [requirements, design] },
+        stages: [requirements, design].map((row) => ({
+          ...row, active: row.kind === 'design', status: 'completed',
+        })),
+        gate: { ...design, revision: 3 },
+      },
+      otherDocuments: [{
+        ...ideaArtifactDocument,
+        artifact: requirements,
+        structured_data: {
+          requirements: [{
+            requirement_id: 'FR-001',
+            details: { name: '课程管理', description: '维护选课信息', acceptance: ['按学号查询课程'] },
+          }],
+        },
+      }],
+      artifact: {
+        ...ideaArtifactDocument,
+        artifact: design,
+        structured_data: {
+          architecture: '本地存储',
+          modules: [{ design_id: 'MOD-1', name: '课程维护', responsibilities: ['添加课程'] }],
+        },
+      },
+    })
+    const user = userEvent.setup()
+    openRun()
+    expect(await screen.findByText('添加课程')).toBeVisible()
+    expect(screen.getByRole('link', { name: '下载需求规格' })).toHaveAttribute(
+      'href', `/api/requirements/runs/${requirementsRunId}/artifacts/requirements/1?format=md`,
+    )
+    expect(screen.getByRole('link', { name: '下载设计规格' })).toHaveAttribute(
+      'href', `/api/requirements/runs/${requirementsRunId}/artifacts/design/2?format=md`,
+    )
+    expect(screen.getByRole('button', { name: '修订设计规格' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '查看需求规格' }))
+    expect(await screen.findByText('按学号查询课程')).toBeVisible()
+    expect(screen.queryByText('FR-001')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '修订设计规格' })).toBeDisabled()
+    expect(captured.respond).toBeUndefined()
+  })
+
+  it('does not carry a busy cancellation into the next confirmation', async () => {
+    const snapshot: RequirementsSnapshot = {
+      ...ideaGateSnapshot,
+      gate: null,
+      busy: true,
+      actions: ['cancel'],
+      state: { ...ideaGateSnapshot.state, stage: 'IDEA_CLARIFICATION', revision: 2 },
+    }
+    mockRequirementsApi({ snapshot })
+    openRun()
+    expect(await screen.findByRole('button', { name: '取消流程' })).toBeVisible()
+    Object.assign(snapshot, ideaGateSnapshot)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '操作' })).toHaveTextContent('补充信息'))
+    expect(screen.queryByRole('button', { name: '取消流程' })).not.toBeInTheDocument()
+    expect(captured.respond).toBeUndefined()
   })
 
   it('submits clarification answers with gate binding', async () => {
@@ -167,6 +271,13 @@ describe('RequirementsPage', () => {
       `/requirements#${requirementsRunId}`,
     )
     mockRequirementsApi({
+      snapshot: {
+        ...ideaGateSnapshot,
+        metrics: { ...ideaGateSnapshot.metrics, stages: { idea: {
+          versions: 1, calls: 2, input_tokens: 1234, output_tokens: 126, active_seconds: 3.5,
+          automatic_revisions: 0, open_issues: 0,
+        } } },
+      },
       events: [
         {
           at: '2026-12-18T08:00:00+00:00',
@@ -183,6 +294,8 @@ describe('RequirementsPage', () => {
 
     expect(await screen.findByText('请求次数')).toBeInTheDocument()
     expect(await screen.findByText(/mock_event/)).toBeInTheDocument()
+    await user.click(screen.getByText('分阶段用量与耗时'))
+    expect(screen.getByRole('table', { name: '六阶段指标' })).toHaveTextContent('1234')
   })
 
   it('keeps the demo run read-only and hides create/list controls', async () => {

@@ -43,7 +43,8 @@ class StateStore:
             db.execute("INSERT INTO runs VALUES (?, ?, ?, ?, ?)",
                        (state.run_id, 0, state.stage, at, payload))
             db.execute("INSERT INTO snapshots VALUES (?, ?, ?, ?, ?, ?, ?)",
-                       (state.run_id, 0, state.stage, at, payload, "created", "{}"))
+                       (state.run_id, 0, state.stage, at, payload, "created",
+                        state.profile_history[0].model_dump_json() if state.profile_history else "{}"))
 
     def save(self, state: FlowState, kind: str, data: dict[str, Any] | None = None) -> None:
         revision = state.revision + 1
