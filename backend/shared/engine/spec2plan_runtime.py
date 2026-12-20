@@ -175,7 +175,8 @@ def rebuild_taskplan(plan: dict):
 
     handoff_module, taskplan_module = _service()
     task_plan = plan.get("task_decomposition") or {}
-    lifecycle = task_plan.get("lifecycle") if isinstance(task_plan.get("lifecycle"), dict) else {}
+    raw_lifecycle = task_plan.get("lifecycle")
+    lifecycle = raw_lifecycle if isinstance(raw_lifecycle, dict) else {}
     if lifecycle.get("frozen"):
         raise ValueError("TaskPlan 已冻结，不能重排；请先创建新修订版。")
     context_payload = ((task_plan.get("source") or {}).get("context")) or {}
@@ -558,8 +559,9 @@ def _ui_snapshot(task_plan: dict, plan: dict) -> dict:
         }
         for level, rows in sorted(stages.items())
     ]
+    raw_meta = data.get("meta")
     data["meta"] = {
-        **(data.get("meta") if isinstance(data.get("meta"), dict) else {}),
+        **(raw_meta if isinstance(raw_meta, dict) else {}),
         "mode": "spec2plan",
         "engine": ENGINE,
         "agent_profiles": list(data.get("agents") or []),

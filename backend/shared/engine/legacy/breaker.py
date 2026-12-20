@@ -362,4 +362,4 @@ class TaskBreaker:
         return warnings
 
     def _agent(self, agent: str | None) -> str:
-        return agent if agent in self.agents else DEFAULT_AGENT
+        return agent if agent is not None and agent in self.agents else DEFAULT_AGENT

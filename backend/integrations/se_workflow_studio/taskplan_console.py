@@ -285,7 +285,8 @@ def _task_stats(task_plan: dict[str, Any]) -> dict[str, Any]:
 
 
 def _documents(task_plan: dict[str, Any]) -> dict[str, str]:
-    docs = task_plan.get("documents") if isinstance(task_plan.get("documents"), dict) else {}
+    raw_docs = task_plan.get("documents")
+    docs = raw_docs if isinstance(raw_docs, dict) else {}
     tasks_md = str(docs.get("tasks_md") or "")
     orchestration_md = str(docs.get("orchestration_md") or "")
     plan_json = json.dumps(task_plan, ensure_ascii=False, indent=2)

@@ -9,7 +9,9 @@
     icon  流程图方框与图例上的小图标
 """
 
-AGENTS = {
+from typing import Any
+
+AGENTS: dict[str, dict[str, Any]] = {
     "pm": {
         "name": "PM Agent",
         "role": "需求澄清、范围管理、验收把关",
