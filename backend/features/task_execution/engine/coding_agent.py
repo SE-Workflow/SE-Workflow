@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 from backend.shared.config import AGENTS
 from .agent_workspace import AgentWorkspace, WorkspaceError
-from .llm_client import ChatResult, LLMClient, LLMError
+from backend.shared.engine.llm_client import ChatResult, LLMClient, LLMError
 
 
 class AgentError(RuntimeError):

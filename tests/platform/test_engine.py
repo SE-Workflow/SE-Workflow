@@ -32,7 +32,7 @@ from backend.shared.config import Settings, mask_secret  # noqa: E402
 from backend.shared.engine import PipelineError, PlanStore, build_view, generate, validate_saved_plan  # noqa: E402
 from backend.shared.engine.json_utils import JSONParseError, extract_json  # noqa: E402
 from backend.shared.engine.agent_document import generate_agent_document  # noqa: E402
-from backend.shared.engine.execution_runtime import ExecutionManager  # noqa: E402
+from backend.features.task_execution.engine.execution_runtime import ExecutionManager  # noqa: E402
 from backend.shared.engine.orchestrator_bridge import (  # noqa: E402
     agent_catalog,
     apply_schedule_to_plan,

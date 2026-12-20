@@ -352,7 +352,7 @@ class TestCoreSnapshotContract:
             assert f"设计追溯：{'、'.join(node['design_ids'])}" in document
 
         http_settings = replace(load_settings(), execution_backend="http", execution_endpoint="http://unused.invalid")
-        with patch("backend.app.main.load_settings", return_value=http_settings), patch("backend.app.main.configure_execution_manager") as configure:
+        with patch("backend.features.task_execution.api.load_settings", return_value=http_settings), patch("backend.features.task_execution.api.configure_execution_manager") as configure:
             blocked = core_client.post(f"/api/plan/{plan_id}/execution/start", json={})
             assert blocked.status_code == 400
             page = core_client.get(result_path)

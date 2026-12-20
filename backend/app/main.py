@@ -29,15 +29,12 @@ API：
 from __future__ import annotations
 
 import copy
-import io
 import json
 import logging
 import os
-import mimetypes
 import re
 from datetime import datetime
 from html import escape as html_escape
-from pathlib import Path
 
 from flask import (
     Flask,
@@ -47,7 +44,6 @@ from flask import (
     redirect,
     render_template,
     request,
-    send_file,
     send_from_directory,
     url_for,
 )
@@ -73,26 +69,17 @@ from backend.shared.engine import (
     validate_saved_plan,
 )
 from backend.shared.engine.llm_client import LLMClient, LLMError
-from backend.shared.engine.schema import COURSE_DEMO_LABEL, plan_design_handoff
+from backend.shared.engine.schema import COURSE_DEMO_LABEL
 from backend.shared.engine.store import StoreConflictError
 from backend.shared.engine.taskplan_bridge import plan_from_taskplan
 from backend.shared.engine.agent_document import generate_agent_document, needs_agent_document
-from backend.shared.engine.execution_runtime import (
+from backend.features.task_execution.engine.execution_runtime import (
     EXECUTION_MANAGER,
-    ExecutionError,
-    ExecutionGateError,
     configure_execution_manager,
-    execution_gate_reason,
 )
-from backend.shared.engine.agent_execution import (
+from backend.features.task_execution.engine.agent_execution import (
     AGENT_EXECUTION_MANAGER,
     configure_agent_execution,
-)
-from backend.shared.engine.agent_workspace import (
-    IGNORED_DIRS,
-    WorkspaceError,
-    normalize_artifact_path,
-    zip_workspace,
 )
 from backend.shared.engine.orchestrator_bridge import (
     ExternalOrchestrationError,
@@ -181,6 +168,9 @@ def _public_demo_cases() -> list[dict]:
     return cases
 
 from backend.features.design_spec.api import bp as requirements_blueprint, install_demo_requirements_state
+from backend.features.task_execution.api import (
+    create_blueprint as create_task_execution_blueprint,
+)
 from backend.app.demo_cases import (
     case_for_plan,
     demo_case_for_plan,
@@ -254,6 +244,15 @@ def _ensure_demo_plan(plan_id: str) -> dict | None:
 
 def _demo_plan_locked(plan_id: str) -> bool:
     return case_for_plan(plan_id) is not None or is_demo_plan(store.get(plan_id))
+
+
+app.register_blueprint(
+    create_task_execution_blueprint(
+        get_store=lambda: store,
+        ensure_plan=_ensure_demo_plan,
+        plan_locked=_demo_plan_locked,
+    )
+)
 
 
 def _prepare_result_plan(plan_id: str) -> tuple[dict | None, dict | None]:
@@ -1113,153 +1112,8 @@ def api_regenerate_plan_document(plan_id: str):
 
 
 # ----------------------------------------------------------------------
-# 任务执行
+# TaskPlan 执行门禁人工放行（执行运行时在 backend/features/task_execution）
 # ----------------------------------------------------------------------
-@app.get("/api/plan/<plan_id>/execution")
-def api_execution_state(plan_id: str):
-    state = AGENT_EXECUTION_MANAGER.get(plan_id)
-    if state is None:
-        state = EXECUTION_MANAGER.get(plan_id)
-    if state is None:
-        return jsonify({"error": "尚未开始执行"}), 404
-    return jsonify(state)
-
-
-@app.get("/api/plan/<plan_id>/execution-context")
-def api_execution_context(plan_id: str):
-    plan = store.get(plan_id)
-    if plan is None:
-        plan = _ensure_demo_plan(plan_id)
-    if plan is None:
-        return jsonify({"error": "方案不存在或已过期"}), 404
-    settings = load_settings()
-    simulation = settings.execution_backend not in {"http", "agent"}
-    block = execution_block(plan, settings)
-    gate = execution_gate_reason(plan, simulated=simulation)
-    http_gate = execution_gate_reason(plan)
-    validation = (
-        (plan.get("task_decomposition") or {}).get("validation_result") or {}
-    )
-    demo_locked = bool(
-        is_demo_plan(plan) or case_for_plan(plan_id) is not None
-    )
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "execution_backend": settings.execution_backend,
-            "execution_block": block,
-            "execution_gate": gate,
-            "http_gate": http_gate,
-            "demo_locked": demo_locked,
-            "can_approve": bool(
-                http_gate
-                and not block
-                and validation.get("passed") is True
-                and not demo_locked
-            ),
-            "approval": (plan.get("meta") or {}).get("approval"),
-        }
-    )
-
-
-def _execution_session(plan_id: str) -> dict | None:
-    state = AGENT_EXECUTION_MANAGER.get(plan_id)
-    if state is None:
-        state = EXECUTION_MANAGER.get(plan_id)
-    return state
-
-
-def _execution_workspace(state: dict) -> Path:
-    raw = str(state.get("workspace") or "").strip()
-    if not raw:
-        raise WorkspaceError("本次执行没有可下载的工作区。")
-    path = Path(raw)
-    if not path.is_absolute():
-        path = ROOT / path
-    return path.resolve()
-
-
-@app.get("/api/plan/<plan_id>/execution/workspace")
-def api_execution_workspace(plan_id: str):
-    state = _execution_session(plan_id)
-    if state is None:
-        return jsonify({"error": "尚未开始执行"}), 404
-    try:
-        workspace = _execution_workspace(state)
-    except WorkspaceError as exc:
-        return jsonify({"error": str(exc)}), 400
-    if not workspace.is_dir():
-        return jsonify({"error": "工作区不存在（可能已被清理）", "files": []}), 404
-    files = []
-    for current, dirs, names in os.walk(workspace):
-        dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
-        for name in sorted(names):
-            path = Path(current) / name
-            try:
-                size = path.stat().st_size
-            except OSError:
-                continue
-            files.append(
-                {
-                    "path": path.relative_to(workspace).as_posix(),
-                    "size": size,
-                }
-            )
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "run_id": state.get("run_id"),
-            "workspace": state.get("workspace"),
-            "execution_mode": state.get("execution_mode"),
-            "files": files,
-        }
-    )
-
-
-@app.get("/api/plan/<plan_id>/execution/file")
-def api_execution_file(plan_id: str):
-    state = _execution_session(plan_id)
-    if state is None:
-        return jsonify({"error": "尚未开始执行"}), 404
-    try:
-        workspace = _execution_workspace(state)
-        target = normalize_artifact_path(workspace, str(request.args.get("path") or ""))
-    except WorkspaceError as exc:
-        return jsonify({"error": str(exc)}), 400
-    if not target.is_file():
-        return jsonify({"error": "文件不存在"}), 404
-    as_attachment = str(request.args.get("download") or "").lower() in {"1", "true", "yes"}
-    mimetype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-    return send_file(
-        str(target),
-        mimetype=mimetype,
-        as_attachment=as_attachment,
-        download_name=target.name if as_attachment else None,
-    )
-
-
-@app.get("/api/plan/<plan_id>/execution/workspace.zip")
-def api_execution_workspace_zip(plan_id: str):
-    state = _execution_session(plan_id)
-    if state is None:
-        return jsonify({"error": "尚未开始执行"}), 404
-    try:
-        workspace = _execution_workspace(state)
-    except WorkspaceError as exc:
-        return jsonify({"error": str(exc)}), 400
-    if not workspace.is_dir():
-        return jsonify({"error": "工作区不存在（可能已被清理）"}), 404
-    buffer = io.BytesIO()
-    zip_workspace(workspace, buffer)
-    buffer.seek(0)
-    return send_file(
-        buffer,
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name=f"workspace-{plan_id}.zip",
-    )
-
-
 @app.post("/api/plan/<plan_id>/approval")
 def api_plan_approval(plan_id: str):
     """人工放行 conditional 的 M5 TaskPlan，记录 reviewer/scope/时间。"""
@@ -1307,123 +1161,6 @@ def api_plan_approval(plan_id: str):
             "task_plan": task_plan,
         }
     )
-
-
-def execution_block(plan, settings):
-    if settings.execution_backend == "agent":
-        if plan.get("meta", {}).get("mock_demo") or plan_design_handoff(plan).get("run_mode") == "mock":
-            return {"error": "这是演示或 Mock 预览计划，不能启动真实 Agent 执行；请先生成真实计划。"}
-        if not settings.execution_configured:
-            return {
-                "error": "未配置编码模型，无法使用内置 Agent 执行后端",
-                "hint": "请在 .env 配置 LLM_API_KEY（或 CODING_LLM_API_KEY）后重启平台。",
-            }
-        return None
-    if settings.execution_backend != "http":
-        return None
-    if plan.get("meta", {}).get("mock_demo") or plan_design_handoff(plan).get("run_mode") == "mock":
-        return {"error": "这是演示或 Mock 预览计划，请将执行方式切换为模拟执行后再启动。"}
-    if not settings.execution_configured:
-        return {"error": "未配置 EXECUTION_ENDPOINT，无法使用 HTTP 执行后端",
-                "hint": "请在 .env 配置执行服务地址并重启平台，或将执行方式设为模拟执行。"}
-    return None
-
-
-@app.post("/api/plan/<plan_id>/execution/start")
-def api_execution_start(plan_id: str):
-    plan = store.get(plan_id)
-    if plan is None:
-        return jsonify({"error": "方案不存在或已过期"}), 404
-    if is_demo_plan(plan) or case_for_plan(plan_id) is not None:
-        return jsonify({"error": "演示案例为只读回放，不能重新启动执行。"}), 403
-    payload = request.get_json(silent=True) or {}
-    inject_conflict = bool(payload.get("inject_conflict"))
-    settings = load_settings()
-    if block := execution_block(plan, settings):
-        return jsonify(block), 400
-    if settings.execution_backend == "agent":
-        configure_agent_execution(settings)
-        EXECUTION_MANAGER.clear(plan_id)
-        try:
-            state = AGENT_EXECUTION_MANAGER.start(
-                plan_id, plan, inject_conflict=inject_conflict
-            )
-        except ExecutionGateError as exc:
-            return jsonify(
-                {
-                    "error": "计划未通过执行就绪门禁",
-                    "detail": str(exc),
-                    "code": "plan_not_execution_ready",
-                }
-            ), 409
-        except ExecutionError as exc:
-            return jsonify({"error": str(exc)}), 400
-        return jsonify(state)
-    configure_execution_manager(settings)
-    AGENT_EXECUTION_MANAGER.clear(plan_id)
-    try:
-        state = EXECUTION_MANAGER.start(plan_id, plan, inject_conflict=inject_conflict)
-    except ExecutionGateError as exc:
-        return jsonify(
-            {
-                "error": "计划未通过执行就绪门禁",
-                "detail": str(exc),
-                "code": "plan_not_execution_ready",
-            }
-        ), 409
-    except ExecutionError as exc:
-        return jsonify({"error": str(exc)}), 400
-    return jsonify(state)
-
-
-@app.post("/api/plan/<plan_id>/execution/step")
-def api_execution_step(plan_id: str):
-    if _demo_plan_locked(plan_id):
-        return jsonify({"error": "演示案例为只读回放，不能单步推进执行。"}), 403
-    if AGENT_EXECUTION_MANAGER.get(plan_id) is not None:
-        return jsonify(
-            {"error": "真实 Agent 在后台自动推进，不需要单步执行；请轮询执行状态。"}
-        ), 409
-    try:
-        state = EXECUTION_MANAGER.step(plan_id)
-    except ExecutionError as exc:
-        return jsonify({"error": str(exc)}), 409
-    return jsonify(state)
-
-
-@app.post("/api/plan/<plan_id>/execution/stop")
-def api_execution_stop(plan_id: str):
-    if _demo_plan_locked(plan_id):
-        return jsonify({"error": "演示案例为只读回放，不能停止或修改执行。"}), 403
-    if AGENT_EXECUTION_MANAGER.get(plan_id) is not None:
-        try:
-            return jsonify(AGENT_EXECUTION_MANAGER.stop(plan_id))
-        except ExecutionError as exc:
-            return jsonify({"error": str(exc)}), 409
-    try:
-        state = EXECUTION_MANAGER.stop(plan_id)
-    except ExecutionError as exc:
-        return jsonify({"error": str(exc)}), 409
-    return jsonify(state)
-
-
-@app.post("/api/plan/<plan_id>/execution/decision")
-def api_execution_decision(plan_id: str):
-    if _demo_plan_locked(plan_id):
-        return jsonify({"error": "演示案例为只读回放，不能提交人工决定。"}), 403
-    payload = request.get_json(silent=True) or {}
-    option = str(payload.get("option") or "")
-    note = str(payload.get("note") or "")[:500]
-    if AGENT_EXECUTION_MANAGER.get(plan_id) is not None:
-        try:
-            return jsonify(AGENT_EXECUTION_MANAGER.decide(plan_id, option, note))
-        except ExecutionError as exc:
-            return jsonify({"error": str(exc)}), 409
-    try:
-        state = EXECUTION_MANAGER.decide(plan_id, option, note)
-    except ExecutionError as exc:
-        return jsonify({"error": str(exc)}), 409
-    return jsonify(state)
 
 
 @app.post("/api/llm/test")
