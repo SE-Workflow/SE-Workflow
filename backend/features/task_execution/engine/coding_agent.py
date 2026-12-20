@@ -648,7 +648,10 @@ class CodingAgent:
                 }
             )
             return None
-        assistant = {"role": "assistant", "content": content or ""}
+        assistant: dict[str, Any] = {
+            "role": "assistant",
+            "content": content or "",
+        }
         assistant["tool_calls"] = calls
         messages.append(assistant)
         finished: dict | None = None
@@ -699,7 +702,8 @@ class CodingAgent:
             )
             return None
         name = str(obj.get("tool") or "").strip()
-        args = obj.get("args") if isinstance(obj.get("args"), dict) else {}
+        raw_args = obj.get("args")
+        args = raw_args if isinstance(raw_args, dict) else {}
         if not name:
             if self.mode == "execute" and isinstance(obj.get("final"), str):
                 return {"summary": obj["final"]}
@@ -738,6 +742,10 @@ class CodingAgent:
 
     def _dispatch(self, name: str, args: dict, turn: int) -> tuple[dict, dict | None]:
         started = time.perf_counter()
+        payload: dict[str, Any] = {
+            "ok": False,
+            "error": f"工具未执行：{name}",
+        }
         if name not in self._tool_map:
             payload = {"ok": False, "error": f"未知工具：{name}"}
             self._record_tool(name, args, payload, started, turn)

@@ -67,6 +67,7 @@ class ExecutorError(RuntimeError):
 class TaskExecutor(Protocol):
     def execute(self, task: dict, context: dict) -> dict:
         """执行一个任务，返回规范化结果。"""
+        ...
 
 
 def normalize_result(data: Any) -> dict:
