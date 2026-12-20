@@ -83,6 +83,7 @@ from backend.shared.engine.agent_document import (
 from backend.shared.engine.llm_client import LLMClient, LLMError
 from backend.shared.engine.orchestrator_bridge import (
     ExternalOrchestrationError,
+    ExternalOrchestrationResult,
     ensure_schedule_snapshot,
     external_snapshot,
     orchestrate_from_plan,
@@ -105,7 +106,7 @@ app = Flask(
     static_folder=str(ROOT / "frontend" / "static"),
     static_url_path="/static",
 )
-app.json.ensure_ascii = False
+app.json.ensure_ascii = False  # type: ignore[attr-defined]
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 app.config["JSON_SORT_KEYS"] = False
 
@@ -527,6 +528,7 @@ def planner_generate():
     form, plan_id, error, status = _planner_generation_attempt()
     if error:
         return _planner_home(form=form, error=error), status
+    assert plan_id is not None
     response = redirect(url_for("result", plan_id=plan_id, _anchor="decompose"))
     response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
     return response
@@ -542,6 +544,7 @@ def api_planner_generate():
     _, plan_id, error, status = _planner_generation_attempt()
     if error:
         return jsonify(error=error), status
+    assert plan_id is not None
     response = jsonify(
         plan_id=plan_id,
         redirect=url_for("result", plan_id=plan_id, _anchor="decompose"),
@@ -660,7 +663,9 @@ def result(plan_id: str):
     return response
 
 
-def _orchestration_report_result(plan_id: str):
+def _orchestration_report_result(
+    plan_id: str,
+) -> tuple[ExternalOrchestrationResult | None, str, Exception | None]:
     """加载 plan 并计算报告结果，返回 (result, kind, exception)。"""
     plan = store.get(plan_id)
     if plan is None:
@@ -704,9 +709,11 @@ def api_plan_orchestration_report(plan_id: str):
     if kind == "missing":
         return jsonify({"error": "方案不存在或已过期"}), 404
     if kind == "external":
+        assert isinstance(exc, ExternalOrchestrationError)
         return jsonify({**exc.as_dict(), "error": exc.message}), 502
     if kind == "internal":
         return jsonify({"error": "生成 Agent 编排报告失败", "detail": str(exc)[:400]}), 500
+    assert result is not None
     report = jsonify(report_payload(result))
     report.headers["Cache-Control"] = "no-store"
     return report
@@ -723,6 +730,7 @@ def orchestration_report(plan_id: str):
             mimetype="text/html; charset=utf-8",
         )
     if kind == "external":
+        assert isinstance(exc, ExternalOrchestrationError)
         return Response(
             "<h1>Agent 编排报告生成失败</h1><p>"
             + html_escape(exc.message + (f"；{exc.hint}" if exc.hint else ""))
@@ -738,6 +746,7 @@ def orchestration_report(plan_id: str):
             status=500,
             mimetype="text/html; charset=utf-8",
         )
+    assert result is not None
     html = render_report(result)
     return Response(
         html,
