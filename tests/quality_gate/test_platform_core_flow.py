@@ -252,11 +252,13 @@ class TestKnownDefects:
         run_id = core_client.post("/api/requirements/runs",
                                  json={"idea": "我的自定义产品", "mode": "mock"}).get_json()["run_id"]
         deadline = time.monotonic() + 60
+        state = None
         while time.monotonic() < deadline:
             state = core_client.get(f"/api/requirements/runs/{run_id}").get_json()["state"]
             if not core_client.get(f"/api/requirements/runs/{run_id}").get_json()["busy"]:
                 break
             time.sleep(0.3)
+        assert state is not None
         assert state["raw_idea"] == fixture
 
 

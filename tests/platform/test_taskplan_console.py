@@ -200,6 +200,7 @@ class TaskplanConsoleTests(unittest.TestCase):
         self.assertIn("设计规格 Markdown", body)
         match = PLAN_ID_RE.search(body)
         self.assertIsNotNone(match, "页面必须给出可下载的计划链接")
+        assert match is not None
         plan_id = match.group(1)
 
         tasks = self.client.get(f"/tools/taskplan/{plan_id}/download/tasks")
@@ -259,6 +260,7 @@ class TaskplanConsoleTests(unittest.TestCase):
         self.assertIn("模块 1 SDD Markdown", body)
         match = PLAN_ID_RE.search(body)
         self.assertIsNotNone(match)
+        assert match is not None
         plan_json = self.client.get(
             f"/tools/taskplan/{match.group(1)}/download/json"
         )
@@ -292,6 +294,7 @@ class TaskplanConsoleTests(unittest.TestCase):
         self.assertIn("模块 1 SDD Markdown", body)
         match = PLAN_ID_RE.search(body)
         self.assertIsNotNone(match)
+        assert match is not None
         payload = json.loads(
             self.client.get(f"/tools/taskplan/{match.group(1)}/download/json").get_data(
                 as_text=True

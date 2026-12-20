@@ -50,6 +50,7 @@ class TaskPlanBridgeTests(unittest.TestCase):
         plan = plan_from_taskplan(self.task_plan)
         snapshot = plan.get("orchestration")
         self.assertIsInstance(snapshot, dict)
+        assert isinstance(snapshot, dict)
         self.assertFalse(snapshot.get("stale"))
         self.assertIsNotNone(plan["stats"]["schedule_makespan"])
         self.assertEqual(plan["stats"]["heft_assigned"], len(plan["nodes"]))
@@ -110,6 +111,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         plan_id = location.split("#",1)[0].rstrip("/").split("/")[-1]
         plan = app_module.store.get(plan_id)
         self.assertIsNotNone(plan)
+        assert plan is not None
         self.assertEqual(plan["meta"]["task_plan_id"], self.task_plan["plan_id"])
         page = self.client.get(location)
         self.assertEqual(page.status_code, 200)
@@ -167,6 +169,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
                 }
             }
         )
+        assert design is not None
         self.assertEqual(design["label"], "SDD-009")
         self.assertEqual(
             design["url"],
@@ -233,7 +236,7 @@ class TaskDecompositionPanelTests(unittest.TestCase):
     def test_demo_download(self) -> None:
         response = self.client.get("/tools/decomposition/course-demo/download/md")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("text/markdown", response.mimetype)
+        self.assertIn("text/markdown", response.mimetype or "")
         self.assertIn("# 项目任务分解计划", response.get_data(as_text=True))
 
     def test_navigation_lists_projects_and_switches_in_result_page(self):
@@ -271,7 +274,9 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         plan_id = response.request.path.rsplit('/',1)[-1]
         context = self.client.get(f'/api/plan/{plan_id}/graph-context').get_json()
         self.assertTrue(context['plan']['meta']['mock_demo'])
-        self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
+        stored = app_module.store.get(plan_id)
+        assert stored is not None
+        self.assertTrue(stored['meta']['mock_demo'])
         edited = self.client.get(f'/api/plan/{plan_id}').get_json()['plan']
         edited['nodes'][0]['name'] += '（已编辑）'
         edited['meta'].pop('mock_demo')
@@ -279,7 +284,9 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         saved = self.client.put(f'/api/plan/{plan_id}', json={'plan': edited})
         self.assertEqual(saved.status_code, 200)
         self.assertTrue(saved.get_json()['plan']['meta']['mock_demo'])
-        self.assertTrue(app_module.store.get(plan_id)['meta']['mock_demo'])
+        stored = app_module.store.get(plan_id)
+        assert stored is not None
+        self.assertTrue(stored['meta']['mock_demo'])
         from dataclasses import replace
         from backend.shared.config import load_settings
         with patch('backend.features.task_execution.api.load_settings',return_value=replace(load_settings(),execution_backend='simulated')):
@@ -413,7 +420,9 @@ class TaskDecompositionPanelTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 302)
         import re as _re
-        plan_id = _re.search(r'/result/([^/?#]+)', resp.headers['Location']).group(1)
+        location_match = _re.search(r'/result/([^/?#]+)', resp.headers['Location'])
+        assert location_match is not None
+        plan_id = location_match.group(1)
         before = self.client.get(f'/api/v1/task-plans/{plan_id}').get_json()['data']
         plan = self.client.get(f'/api/plan/{plan_id}').get_json()['plan']
         old_revision = int(before.get('revision') or 1)

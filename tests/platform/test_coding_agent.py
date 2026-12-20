@@ -11,13 +11,14 @@ import zipfile
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import patch
 
 from backend.shared.config import Settings
 from backend.features.task_execution.engine.agent_execution import DELIVERY_ACCEPTANCE, AgentExecutionManager
 from backend.features.task_execution.engine.agent_workspace import AgentWorkspace, WorkspaceError
 from backend.features.task_execution.engine.coding_agent import CodingAgent
-from backend.shared.engine.llm_client import ChatResult, LLMError
+from backend.shared.engine.llm_client import ChatResult, LLMClient, LLMError
 from backend.shared.engine.store import PlanStore
 
 
@@ -319,7 +320,7 @@ class CodingAgentRuntimeTests(unittest.TestCase):
 
         agent = CodingAgent(
             workspace,
-            FallbackLLM(),
+            cast(LLMClient, FallbackLLM()),
             mode="execute",
             max_turns=6,
             tool_protocol="auto",
@@ -342,7 +343,7 @@ class CodingAgentRuntimeTests(unittest.TestCase):
                 tool_call("submit_task", {"summary": "重复检查已停止，提交任务。"}),
             ]
         )
-        agent = CodingAgent(workspace, fake, mode="execute", max_turns=6)
+        agent = CodingAgent(workspace, cast(LLMClient, fake), mode="execute", max_turns=6)
         result = agent.run(
             {"id": "T01", "name": "循环保护", "description": "检查工作区", "acceptance": "任务能提交"},
             {"requirement": "测试", "plan": [], "upstream_results": {}},
@@ -370,7 +371,7 @@ class CodingAgentRuntimeTests(unittest.TestCase):
                 tool_call("run_command", {"command": prefix + "A B C D E"}),
             ]
         )
-        agent = CodingAgent(workspace, fake, mode="execute", max_turns=8)
+        agent = CodingAgent(workspace, cast(LLMClient, fake), mode="execute", max_turns=8)
         result = agent.run(
             {"id": "T02", "name": "发现相似重复", "description": "检查", "acceptance": "任务能提交"},
             {"requirement": "测试", "plan": [], "upstream_results": {}},
@@ -387,7 +388,7 @@ class CodingAgentRuntimeTests(unittest.TestCase):
     def test_executor_turn_limit_submits_for_independent_verification(self):
         workspace = AgentWorkspace(Path(self.tmp.name) / "turn-limit", initialize_git=False)
         fake = FakeLLM([tool_call("list_files", {"path": "."})])
-        agent = CodingAgent(workspace, fake, mode="execute", max_turns=1)
+        agent = CodingAgent(workspace, cast(LLMClient, fake), mode="execute", max_turns=1)
         result = agent.run(
             {"id": "T03", "name": "轮次上限", "description": "检查", "acceptance": "任务能提交"},
             {"requirement": "测试", "plan": [], "upstream_results": {}},
