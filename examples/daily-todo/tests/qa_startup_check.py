@@ -57,6 +57,7 @@ def main() -> int:
     try:
         ready = False
         last_error: Exception | None = None
+        status, body = 0, ""
         for _ in range(60):
             time.sleep(0.5)
             try:

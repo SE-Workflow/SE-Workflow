@@ -708,7 +708,7 @@ class Nfr001ScopeAcceptanceTests(unittest.TestCase):
             rules = {
                 (rule.rule, method)
                 for rule in app.url_map.iter_rules()
-                for method in rule.methods
+                for method in (rule.methods or ())
                 if method not in {"HEAD", "OPTIONS"}
             }
         finally:
