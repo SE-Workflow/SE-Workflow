@@ -1,6 +1,22 @@
 import { requestJson } from './client'
 
 export type JsonRecord = Record<string, any>
+export type AnalysisProfile = 'quick' | 'standard' | 'rigorous'
+
+export interface RequirementInput {
+  input_id: string
+  source: 'document' | 'directory' | 'zip'
+  name: string
+  sha256: string
+  size: number
+  count: number
+  characters: number
+  baseline?: string[]
+}
+
+export function uploadRequirementInput(kind: 'documents' | 'projects', body: FormData) {
+  return requestJson<RequirementInput>(`/api/requirements/${kind}`, { method: 'POST', body })
+}
 
 export interface RequirementRun {
   run_id: string
@@ -87,6 +103,10 @@ export async function getRequirementRuns(): Promise<RequirementRun[]> {
 export async function createRequirementRun(payload: {
   idea: string
   mode: string
+  profile?: AnalysisProfile | null
+  project_kind?: 'new' | 'existing'
+  project_id?: string
+  document_ids?: string[]
   request_id?: string
 }): Promise<{ run_id: string }> {
   return requestJson<{ run_id: string }>('/api/requirements/runs', {

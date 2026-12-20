@@ -9,6 +9,11 @@ import {
   Chip,
   MenuItem,
   Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
   TextField,
   Typography,
 } from '@mui/material'
@@ -38,8 +43,11 @@ import {
   type ClarificationDraft,
 } from './helpers'
 import { RequirementIdeaDetail } from './RequirementIdeaDetail'
+import { GuidedOverview, GuidedSummary } from './GuidedOverview'
 
 interface Props {
+  guided: boolean
+  onAdvanced: () => void
   runId: string
   data: RequirementsSnapshot
   initialStage: string
@@ -58,6 +66,8 @@ function currentColor(kind: string): 'primary' | 'secondary' {
 }
 
 export function RequirementWorkspace({
+  guided,
+  onAdvanced,
   runId,
   data,
   initialStage,
@@ -68,13 +78,14 @@ export function RequirementWorkspace({
 }: Props) {
   const core = data.profile === 'core'
   const state = data.state
-  const actions = data.actions || []
+  const actions = (data.actions || []).filter((item) => !guided || item !== 'edit-artifact')
   const currentStage = data.stages.find((stage) => stage.active)
   const caption = currentStage
     ? `${STAGE_NAMES[currentStage.kind] || currentStage.kind} · ${STATUS_LABELS[currentStage.status] || currentStage.status}`
     : state.stage
   const title =
     state.specs?.at(-1)?.overview?.product_name ||
+    state.brief?.fields?.title?.[0]?.value ||
     String(state.raw_idea || '').slice(0, 80) ||
     '未命名流程'
   const summary = `${state.meeting?.transcript?.length || 0} 条发言 · ${state.proposals?.length || 0} 版方案 · ${state.specs?.length || 0} 版需求 · ${state.designs?.length || 0} 版设计`
@@ -104,7 +115,8 @@ export function RequirementWorkspace({
   const [detailErrorMessage, setDetailErrorMessage] = useState('')
   const [events, setEvents] = useState<JsonRecord[]>([])
   const [eventsFor, setEventsFor] = useState('')
-  const [selectedAction, setSelectedAction] = useState(actions[0] || '')
+  // A running snapshot may only offer cancel. Never carry that default into a new gate.
+  const [actionChoice, setActionChoice] = useState({ gate: '', value: '' })
   const [actor, setActor] = useState('')
   const [note, setNote] = useState('')
   const [versionValue, setVersionValue] = useState('')
@@ -117,10 +129,11 @@ export function RequirementWorkspace({
   const [clarification, setClarification] =
     useState<ClarificationDraft | null>(null)
   const [openQuestions, setOpenQuestions] = useState<Set<string>>(new Set())
-  const tab = manualTab ? selectedTab : currentStage?.kind || selectedTab
-  const action = actions.includes(selectedAction)
-    ? selectedAction
-    : actions[0] || ''
+  const [finalTab, setFinalTab] = useState('design')
+  const completed = state.stage === 'COMPLETED'
+  const tab = guided
+    ? completed ? finalTab : data.gate?.kind || currentStage?.kind || 'idea'
+    : manualTab ? selectedTab : currentStage?.kind || selectedTab
 
   const clarificationRef = useRef<ClarificationDraft | null>(null)
   const noteRef = useRef<HTMLTextAreaElement | null>(null)
@@ -130,6 +143,11 @@ export function RequirementWorkspace({
   const recordKey = (gate: RequirementGate | null) =>
     gate ? `${runId}/${gate.artifact_id}/${gate.revision}` : ''
   const currentGateKey = recordKey(data.gate)
+  const actionKey = currentGateKey || state.stage
+  const setSelectedAction = (value: string) => setActionChoice({ gate: actionKey, value })
+  const action = actionChoice.gate === actionKey && actions.includes(actionChoice.value)
+    ? actionChoice.value
+    : actions[0] || ''
   const versions: any[] = core
     ? (state.artifacts || [])
         .filter((item: any) => item.kind === tab)
@@ -137,17 +155,20 @@ export function RequirementWorkspace({
     : tab === 'requirements'
       ? [...(state.specs || [])].reverse()
       : []
-  const selectedVersion = selectedVersions[tab]
+  const selectedVersion = guided
+    ? data.gate?.kind === tab ? data.gate.version : undefined
+    : selectedVersions[tab]
   const choice =
     versions.find((item) => item.version === selectedVersion) || versions[0]
   const choiceVersion = choice?.version
-  const detailKey = `${runId}/${tab}/${state.revision}/${selectedVersion ?? 'latest'}`
+  const detailKey = `${runId}/${tab}/${state.revision}/${choiceVersion ?? 'latest'}`
   const currentPreview = previewFor === detailKey ? preview : null
   const currentDetailError =
     detailErrorFor === detailKey ? detailErrorMessage : ''
   const read =
-    Boolean(currentPreview) &&
-    currentPreview?.artifact.artifact_id === data.gate?.artifact_id
+    Boolean(currentPreview && data.gate) &&
+    currentPreview?.artifact.artifact_id === data.gate?.artifact_id &&
+    currentPreview?.artifact.version === data.gate?.version
   const clarificationKey =
     data.busy || !actions.includes('clarify')
       ? null
@@ -160,14 +181,10 @@ export function RequirementWorkspace({
     clarification && clarification.key === clarificationKey
       ? clarification
       : null
-  const gateDocumentMatches =
-    Boolean(currentPreview && data.gate) &&
-    currentPreview?.artifact.artifact_id === data.gate?.artifact_id &&
-    currentPreview?.artifact.version === data.gate?.version
   const ideaCanClarify =
     tab === 'idea' &&
     Boolean(clarificationKey) &&
-    (!core || !choice || gateDocumentMatches)
+    (!core || !choice || read)
   const editing = action === 'edit-artifact'
   const draftReady = editing && draftGate === currentGateKey
 
@@ -220,7 +237,8 @@ export function RequirementWorkspace({
   }
   const actionHint = hint[action] || ''
   const actionHelp = data.gate
-    ? `${data.gate.artifact_id} · 已保存修订 ${data.gate.revision}`
+    ? guided ? `请先核对${STAGE_NAMES[data.gate.kind]}第 ${data.gate.version} 版，再填写决定和说明。`
+      : `${data.gate.artifact_id} · 已保存修订 ${data.gate.revision}`
     : data.busy
       ? '当前节点在后台执行。'
       : '本节点没有待审工件。'
@@ -230,11 +248,11 @@ export function RequirementWorkspace({
   const handoffHelp =
     handoff?.help ||
     (handoff?.design_version
-      ? `已加载设计 v${handoff.design_version} 与需求 v${handoff.version}，进入后可选择生成。`
+      ? `已加载第 ${handoff.design_version} 版设计和第 ${handoff.version} 版需求，进入后可选择生成。`
       : handoff?.kind === 'demo'
         ? '打开既有课程任务演示。'
         : handoff
-          ? `使用已冻结需求 v${handoff.version}。`
+          ? `使用已冻结的第 ${handoff.version} 版需求。`
           : core
             ? '设计规格获批后可以打开任务编排工作台。'
             : '审批冻结旧流程的规格后可以继续。')
@@ -295,7 +313,6 @@ export function RequirementWorkspace({
     runId,
     tab,
     state.revision,
-    selectedVersion,
     core,
     choiceVersion,
     detailKey,
@@ -506,6 +523,12 @@ export function RequirementWorkspace({
 
   const eventsContent = (
     <>
+      {state.profile_history?.length > 0 && (
+        <Box component="details" sx={{ mb: 2 }}>
+          <summary>分析深度选择记录</summary>
+          <pre style={{ overflowX: 'auto' }}>{JSON.stringify(state.profile_history, null, 2)}</pre>
+        </Box>
+      )}
       <Box
         sx={{
           display: 'grid',
@@ -544,10 +567,36 @@ export function RequirementWorkspace({
       </Typography>
       <Box component="details" sx={{ mt: 1.5 }}>
         <summary>分阶段用量与耗时</summary>
-        <Box
+        {data.metrics?.stages ? (
+          <Box sx={{ mt: 1, overflowX: 'auto' }}>
+            <Table size="small" aria-label="六阶段指标" sx={{ whiteSpace: 'nowrap' }}>
+              <TableHead>
+                <TableRow>
+                  {['阶段', '版本数', '调用次数', '输入 Token', '输出 Token', '耗时（秒）', '自动修订', '未关闭问题'].map(
+                    (column, index) => <TableCell key={column} align={index ? 'right' : 'left'}>{column}</TableCell>,
+                  )}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {Object.entries(STAGE_NAMES).map(([kind, label]) => {
+                  const row = data.metrics.stages[kind]
+                  if (!row) return null
+                  return (
+                    <TableRow key={kind}>
+                      <TableCell component="th" scope="row">{label}</TableCell>
+                      {['versions', 'calls', 'input_tokens', 'output_tokens', 'active_seconds', 'automatic_revisions', 'open_issues'].map(
+                        (field) => <TableCell key={field} align="right">{row[field] ?? '—'}</TableCell>,
+                      )}
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </Box>
+        ) : <Box
           sx={{ mt: 1 }}
           dangerouslySetInnerHTML={{ __html: prettyHtml(data.metrics?.stage_usage) }}
-        />
+        />}
       </Box>
       <Box component="details" sx={{ mt: 1 }}>
         <summary>人工决定</summary>
@@ -584,7 +633,7 @@ export function RequirementWorkspace({
         return currentDetailError ? (
           <Alert severity="error">{currentDetailError}</Alert>
         ) : (
-          <Typography color="text.secondary">正在读取工件…</Typography>
+          <Typography color="text.secondary">正在读取内容…</Typography>
         )
       }
       const article = currentPreview.structured_data || {}
@@ -596,9 +645,13 @@ export function RequirementWorkspace({
       const activeDiscussion = data.stages.some(
         (stage) => stage.kind === 'discussion' && stage.active,
       )
+      const markdown = (
+        <Box className="artifact-markdown" sx={{ overflowX: 'auto' }}
+          dangerouslySetInnerHTML={{ __html: markdownHtml(currentPreview.content) }} />
+      )
       return (
         <>
-          <Typography
+          {!guided && <Typography
             variant="caption"
             color="text.secondary"
             component="div"
@@ -608,12 +661,15 @@ export function RequirementWorkspace({
             {STATUS_LABELS[currentPreview.artifact.status] ||
               currentPreview.artifact.status}
             {incoming ? ` · 依据 ${incoming}` : ''}
-          </Typography>
+          </Typography>}
           {validation.length > 0 && (
             <Alert severity="warning" sx={{ mb: 2 }}>
-              <Box
+              {guided ? <details>
+                <summary>还有 {validation.length} 项检查未通过，查看详情</summary>
+                <Box dangerouslySetInnerHTML={{ __html: prettyHtml(validation) }} />
+              </details> : <Box
                 dangerouslySetInnerHTML={{ __html: prettyHtml(validation) }}
-              />
+              />}
             </Alert>
           )}
           {tab === 'discussion' && activeDiscussion && (
@@ -622,7 +678,7 @@ export function RequirementWorkspace({
               dangerouslySetInnerHTML={{ __html: liveDiscussionHtml(state) }}
             />
           )}
-          {tab === 'review' && (
+          {!guided && tab === 'review' && (
             <Box
               className="review-issues"
               dangerouslySetInnerHTML={{
@@ -634,7 +690,7 @@ export function RequirementWorkspace({
             <RequirementIdeaDetail
               article={article}
               canClarify={Boolean(
-                ideaCanClarify && gateDocumentMatches,
+                ideaCanClarify && read,
               )}
               core={core}
               draft={
@@ -653,20 +709,21 @@ export function RequirementWorkspace({
               }}
               submitting={submitting}
             />
-          ) : (
-            <Box
-              className="artifact-markdown"
-              dangerouslySetInnerHTML={{
-                __html: markdownHtml(currentPreview.content),
-              }}
-            />
-          )}
-          <Box component="details" sx={{ mt: 2 }}>
+          ) : guided ? (
+            <>
+              <GuidedSummary kind={tab} article={article} />
+              <Box component="details" sx={{ mt: 2 }}>
+                <summary>查看完整{STAGE_NAMES[tab]}</summary>
+                {markdown}
+              </Box>
+            </>
+          ) : markdown}
+          {!guided && <Box component="details" sx={{ mt: 2 }}>
             <summary>查看结构化内容</summary>
             <pre style={{ whiteSpace: 'pre-wrap', overflowX: 'auto' }}>
               {JSON.stringify(article, null, 2)}
             </pre>
-          </Box>
+          </Box>}
         </>
       )
     }
@@ -718,7 +775,7 @@ export function RequirementWorkspace({
           : [...(state.scorecards || [])].reverse()
       if (!rows.length) {
         return (
-          <Typography color="text.secondary">工件生成后可查看。</Typography>
+          <Typography color="text.secondary">本阶段内容生成后可查看。</Typography>
         )
       }
       return rows.map((row: any, index: number) => (
@@ -736,15 +793,21 @@ export function RequirementWorkspace({
       <Typography color="text.secondary">
         {!core && tab === 'design'
           ? '此历史流程的设计信息记录在需求规格中。'
-          : '工件生成后可查看。'}
+          : '本阶段内容生成后可查看。'}
       </Typography>
     )
   })()
 
   return (
     <>
-      <Card sx={{ mb: 3 }}>
+      <Card sx={{ my: 3 }}>
         <CardContent>
+          {guided ? (
+            <GuidedOverview data={data} title={title} onEvents={() => {
+              onAdvanced()
+              jump('events')
+            }} />
+          ) : <>
           <Stack
             direction={{ xs: 'column', md: 'row' }}
             spacing={2}
@@ -815,7 +878,7 @@ export function RequirementWorkspace({
             }}
           >
             <Typography variant="body2" color="text.secondary">
-              {summary}
+              {summary}{state.schema_version ? ` · 规格格式 v${state.schema_version}` : ''}
             </Typography>
             <Button
               variant={tab === 'events' ? 'contained' : 'outlined'}
@@ -909,6 +972,7 @@ export function RequirementWorkspace({
               )}
           </Box>
 
+          </>}
           {failure && (
             <Alert severity="error" sx={{ mt: 2 }}>
               {failure}
@@ -967,13 +1031,22 @@ export function RequirementWorkspace({
       <Box
         sx={{
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 360px' },
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 360px' },
+          overflowWrap: 'anywhere',
           gap: 3,
           alignItems: 'start',
         }}
       >
         <Card>
           <CardContent>
+            {guided && completed && (
+              <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+                {['requirements', 'design'].map((kind) => (
+                  <Button key={kind} variant={tab === kind ? 'contained' : 'outlined'}
+                    onClick={() => setFinalTab(kind)}>查看{STAGE_NAMES[kind]}</Button>
+                ))}
+              </Stack>
+            )}
             {decisionHtml && (
               <Box
                 className="decision-context"
@@ -992,7 +1065,9 @@ export function RequirementWorkspace({
                   mb: 2,
                 }}
               >
-                <TextField
+                {guided ? <Typography variant="h6" component="h3">
+                  {STAGE_NAMES[tab]} · 第 {choice.version} 版
+                </Typography> : <TextField
                   select
                   size="small"
                   label="产物版本"
@@ -1011,7 +1086,7 @@ export function RequirementWorkspace({
                       {STATUS_LABELS[version.status] || version.status}
                     </MenuItem>
                   ))}
-                </TextField>
+                </TextField>}
                 <Button
                   component="a"
                   href={
@@ -1024,7 +1099,7 @@ export function RequirementWorkspace({
                 >
                   Markdown
                 </Button>
-                <Button
+                {!guided && <Button
                   component="a"
                   href={
                     core
@@ -1035,7 +1110,7 @@ export function RequirementWorkspace({
                   size="small"
                 >
                   JSON
-                </Button>
+                </Button>}
                 {core &&
                   currentPreview?.editable &&
                   data.gate?.kind === tab &&
@@ -1096,7 +1171,7 @@ export function RequirementWorkspace({
         </Card>
 
         <Box sx={{ display: 'grid', gap: 2 }}>
-          <Card>
+          {(!guided || handoff) && <Card>
             <CardContent>
               <Typography variant="h6" component="h3" sx={{ fontWeight: 650 }}>
                 任务分解与编排
@@ -1119,12 +1194,12 @@ export function RequirementWorkspace({
                 </Button>
               )}
             </CardContent>
-          </Card>
+          </Card>}
 
-          <Card>
+          {(!guided || actions.length > 0) && <Card>
             <CardContent>
               <Typography variant="h6" component="h3" sx={{ fontWeight: 650 }}>
-                人工操作
+                {guided ? (completed || !data.gate ? '流程操作' : '需要你确认') : '人工操作'}
               </Typography>
               <Typography
                 variant="body2"
@@ -1148,7 +1223,7 @@ export function RequirementWorkspace({
                   sx={{ mt: 1.5 }}
                   variant="outlined"
                   size="small"
-                  onClick={() => data.gate && jump(data.gate.kind)}
+                  onClick={() => data.gate && (guided ? setFinalTab(data.gate.kind) : jump(data.gate.kind))}
                 >
                   查看待处理版本
                 </Button>
@@ -1233,18 +1308,25 @@ export function RequirementWorkspace({
                       (needsRead && !read && !(editing && draftReady))
                     }
                   >
-                    {answering ? '汇总提交补充' : '提交决定'}
+                    {answering ? '汇总提交补充' : guided ? ACTION_LABELS[action] || '提交决定' : '提交决定'}
                   </Button>
                 </Box>
               )}
             </CardContent>
-          </Card>
+          </Card>}
 
           <Card>
             <CardContent>
               <Typography variant="h6" component="h3" sx={{ fontWeight: 650 }}>
                 流程档案
               </Typography>
+              {guided && completed && data.stages.map(({ kind, version }) =>
+                version && ['requirements', 'design'].includes(kind) && (
+                  <Button key={kind} component="a" fullWidth sx={{ mt: 1 }}
+                    href={`${downloadBase}/artifacts/${kind}/${version}?format=md`}>
+                    下载{STAGE_NAMES[kind]}
+                  </Button>
+                ))}
               <Button
                 component="a"
                 href={zipHref}

@@ -37,6 +37,43 @@ class IdeaFact(Model):
     quote: Text
 
 
+class DocumentFacts(Model):
+    fields: dict[IdeaField, list[IdeaFact]]
+
+
+class InputReference(Model):
+    input_id: Text
+    name: Text
+    source: Literal["document", "directory", "zip"]
+    size: int
+    sha256: Text
+    parsed_at: datetime
+    count: int
+    characters: int = 0
+    commit: Text | None = None
+    skipped: int = 0
+    batches: int = 1
+    risks: list[Text] = Field(default_factory=list)
+
+
+class DocumentLocation(Model):
+    document_id: Text
+    location: Text
+    part: int
+
+
+class DocumentSource(DocumentLocation):
+    source_id: Text
+    filename: Text
+    sha256: Text
+    quote: Text
+
+
+class DocumentCitation(DocumentLocation):
+    field: IdeaField
+    fact: IdeaFact
+
+
 class PendingIdeaItem(Model):
     field: IdeaField
     summary: Text
@@ -57,6 +94,23 @@ class IdeaDraft(Model):
     corrections: list[IdeaCorrection] = Field(default_factory=list)
     resolved_pending: dict[Text, Text] = Field(default_factory=dict)
     alternative_request: Text | None = None
+
+
+AnalysisProfile = Literal["quick", "standard", "rigorous"]
+
+
+class RoutedIdeaDraft(IdeaDraft):
+    suggested_profile: AnalysisProfile | None = Field(default=None, description="只在需要更深入的分析时建议升级。")
+
+
+class ProfileDecision(Model):
+    recommended: AnalysisProfile
+    selected: AnalysisProfile
+    requested: AnalysisProfile | None = None
+    suggested: AnalysisProfile | None = None
+    reasons: Items
+    risks: list[Text]
+    revision: int
 
 
 class IdeaBrief(IdeaDraft):
@@ -976,6 +1030,7 @@ class HumanDecision(Model):
 
 
 class RequirementsSpec(SpecSections):
+    document_sources: list[DocumentSource] = Field(default_factory=list)
     version: Version
     proposal_version: Version
     run_mode: Literal["model", "mock"]
@@ -1050,6 +1105,7 @@ class DesignExemptionDecision(Model):
 
 
 class DesignWork(Model):
+    contracts: dict[Text, "ModuleContracts"] = Field(default_factory=dict)
     version: Version
     requirements_version: Version
     requirements_digest: Text
@@ -1101,6 +1157,11 @@ class ArtifactRef(Model):
     artifact_id: Text
     kind: ArtifactKind
     version: Version
+    # Metadata present on both records and input references in older Studio exports.
+    files: dict | None = None
+    baseline: dict | None = None
+    proposal_version: Version | None = None
+    traceability: dict | None = None
 
 
 class ArtifactRecord(ArtifactRef):
@@ -1156,7 +1217,263 @@ class RunMetrics(Model):
     stage_usage: dict[str, StageUsage] = Field(default_factory=dict)
 
 
+RequirementId = Annotated[str, Field(pattern=r"^(FR|NFR)-[0-9]{3,}$")]
+ModuleId = Annotated[str, Field(pattern=r"^DES-[0-9]{3,}$")]
+AcceptanceId = Annotated[str, Field(pattern=r"^AC-(FR|NFR)-[0-9]{3,}-[0-9]{2,}$")]
+V2_SECTIONS = ("process", "logic", "security", "errors", "testing")
+
+
+class RequirementV2(Requirement):
+    requirement_id: RequirementId
+    verification_method: Text
+    probe: Text
+    evidence_required: Items
+    decision_ids: list[Annotated[str, Field(pattern=r"^(DEC|HD)-[0-9]{3,}$")]]
+    version: Version
+    status: Literal["pending_validation", "draft", "invalid", "rejected", "frozen"]
+
+
+class RequirementsSpecV2(RequirementsSpec):
+    schema_version: Literal[2]
+    requirements: Annotated[list[RequirementV2], Field(min_length=2)]
+    business_rules: list[Text]
+    data_requirements: list[Text]
+    external_interfaces: list[Text]
+
+
+class FixedDesignPlan(DesignOverview):
+    modules: Annotated[list[DesignModulePlan], Field(min_length=1)]
+    change_requests: list[DesignChange] = Field(default_factory=list)
+
+
+class InterfaceContent(Model):
+    kind: Text
+    name: Text
+    request: Items
+    response: Items
+    errors: Items
+    auth: Text
+    version: Text
+    idempotency: Text
+    description: Text
+
+
+class InterfaceContract(InterfaceContent):
+    interface_id: Annotated[str, Field(pattern=r"^API-[0-9]{3,}-[0-9]{2,}$")]
+    module_id: ModuleId
+
+
+class EntityContent(Model):
+    name: Text
+    fields: Items
+    constraints: Items
+    relationships: Items
+    persistence: Text
+    migration: Text
+
+
+class DataContract(EntityContent):
+    entity_id: Annotated[str, Field(pattern=r"^DATA-[0-9]{3,}-[0-9]{2,}$")]
+    requirement_ids: Items
+
+
+class ModuleContracts(Model):
+    interfaces: list[InterfaceContent]
+    interface_na_reason: Text | None
+    entities: list[EntityContent]
+    data_na_reason: Text | None
+    risks: Items
+
+    @model_validator(mode="after")
+    def applicability(self):
+        for rows, reason in [(self.interfaces, self.interface_na_reason), (self.entities, self.data_na_reason)]:
+            if bool(rows) == bool(reason):
+                raise ValueError("契约清单为空时必须说明不适用理由，有内容时理由须为 null")
+            if len({row.name for row in rows}) != len(rows):
+                raise ValueError("同模块契约名称重复")
+        return self
+
+
+class DesignModuleV2(DesignModule):
+    responsibility: Text
+    interface_ids: list[Text]
+    data_ids: list[Text]
+    acceptance_ids: Annotated[list[AcceptanceId], Field(min_length=1)]
+    risks: Items
+    evidence_refs: Items
+    interface_na_reason: Text | None
+    data_na_reason: Text | None
+
+
+class NfrContract(Model):
+    nfr_id: Annotated[str, Field(pattern=r"^NFR-[0-9]{3,}$")]
+    category: Text
+    target: Text
+    measurement: Text
+    verification_method: Text
+    priority: Text
+    requirement_id: Text
+
+
+class VerificationPlan(Model):
+    test_id: Annotated[str, Field(pattern=r"^TEST-(FR|NFR)-[0-9]{3,}-[0-9]{2,}$")]
+    requirement_id: RequirementId
+    acceptance_id: AcceptanceId
+    type: Text
+    description: Text
+    probe: Text
+    expected: Text
+    evidence_required: Items
+    phase: Text
+
+
+class DesignDecision(Model):
+    decision_id: Annotated[str, Field(pattern=r"^DEC-[0-9]{3,}$")]
+    title: Text
+    context: Text
+    options: Items
+    decision: Text
+    rationale: Text
+    consequences: Items
+    status: Text
+    related_requirement_ids: Items
+
+
+class DesignConcern(Model):
+    item_id: Annotated[str, Field(pattern=r"^ITEM-[0-9]{3,}$")]
+    kind: Literal["risk", "assumption", "open_issue"]
+    description: Text
+    severity: Text
+    owner: Text
+    status: Text
+    related_requirement_ids: Items
+    mitigation: Text
+    resolution: Text
+
+
+class ProjectImpact(Model):
+    status: Literal["not_applicable", "assessed"]
+    reason: Text
+    baseline: list[Text]
+    impact: list[Text]
+
+
+class IncrementalHandoff(DesignHandoff):
+    project_impact: ProjectImpact
+
+
+class DesignDraftV2(DesignDraft):
+    contracts: dict[Text, ModuleContracts]
+
+
+class DesignSpecV2(DesignSpec):
+    schema_version: Literal[2]
+    requirements_digest: Text
+    scope_in: Items
+    scope_out: Items
+    modules: Annotated[list[DesignModuleV2], Field(min_length=1)]
+    interfaces: list[InterfaceContract]
+    data_models: list[DataContract]
+    nonfunctional: Annotated[list[NfrContract], Field(min_length=1)]
+    verification_plan: Annotated[list[VerificationPlan], Field(min_length=1)]
+    decisions: list[DesignDecision]
+    concerns: Annotated[list[DesignConcern], Field(min_length=1)]
+    project_impact: ProjectImpact
+    handoff_checklist: Items
+    exemptions: dict[Text, Text]
+    change_requests: list[DesignChange]
+
+    @model_validator(mode="after")
+    def fixed_sections(self):
+        if set(self.sections) != set(V2_SECTIONS):
+            raise ValueError("设计必须包含全部固定叙述章节")
+        return self
+
+
+class DesignReviewFinding(Model):
+    design_id: ModuleId
+    requirement_id: RequirementId
+    description: Text
+    evidence: Text
+    kind: Literal["repair", "conflict"]
+
+
+class DesignReview(Model):
+    findings: list[DesignReviewFinding]
+
+
+class DesignHandoffV2(DesignHandoff):
+    schema_version: Literal[2]
+    requirements_digest: Text
+    requirements_approval_id: Text
+    design_contracts: DesignSpecV2
+    requirement_acceptance: dict[Text, Items]
+    verification_plan: list[VerificationPlan]
+    evidence_refs: dict[Text, Items]
+    project_impact: ProjectImpact
+    risks_and_open_items: list[DesignConcern]
+
+
+class LedgerIssue(Model):
+    issue_id: Text
+    stage: Text
+    origin: Literal["review", "host", "semantic", "human"]
+    source_ref: Text
+    severity: Text
+    category: Text
+    requirement_ids: list[Text] = Field(default_factory=list)
+    design_ids: list[Text] = Field(default_factory=list)
+    target_artifact: Text
+    target_version: Version
+    description: Text
+    evidence_refs: list[Text] = Field(min_length=1)
+    status: Literal["open", "fixing", "pending_verification", "closed", "blocked"] = "open"
+    attempts: int = 0
+    max_attempts: int
+    opened_version: Version
+    last_checked_version: Version
+    closed_version: Version | None = None
+    resolution: str | None = None
+    closure_evidence: str | None = None
+    human_override: str | None = None
+
+
+class LoopUsage(Model):
+    automatic: dict[str, int] = Field(default_factory=dict)
+    human: dict[str, int] = Field(default_factory=dict)
+    reopens: list[dict] = Field(default_factory=list)
+    pending_stage: str | None = None
+    stalled: int = 0
+    last_closed: int = 0
+    last_added: int = 0
+    last_progress: str | None = None
+    stop_reason: str | None = None
+    failures: list[dict] = Field(default_factory=list)
+
+
 class FlowState(Model):
+    inputs: list[InputReference] = Field(default_factory=list)
+    document_cursor: int = 0
+    document_citations: list[DocumentCitation] = Field(default_factory=list)
+    project_impact: ProjectImpact | None = None
+    issue_ledger: list[LedgerIssue] = Field(default_factory=list)
+    loop_usage: LoopUsage = Field(default_factory=LoopUsage)
+    schema_version: Literal[1, 2] = 1
+    profile: AnalysisProfile = "standard"
+    profile_history: list[ProfileDecision] = Field(default_factory=list)
+    project_kind: Literal["new", "existing"] = "new"
+    document_ids: list[Text] = Field(default_factory=list)
+    project_id: Text | None = None
+    # Preserve known v1 extension data without allowing arbitrary unknown fields.
+    change: dict | None = None
+    readonly: bool = False
+    configured_stage: str | None = None
+    budget_override_baselines: dict = Field(default_factory=dict)
+    rule_report: dict | None = None
+    core_proposal_draft_work: dict | None = None
+    core_proposal_links_work: dict | None = None
+    issue_review_batches: dict = Field(default_factory=dict)
+    review_choices: dict = Field(default_factory=dict)
     run_id: Text
     raw_idea: Text
     mode: Literal["model", "mock"]
@@ -1178,7 +1495,7 @@ class FlowState(Model):
     pending_reviews: list[ReviewResult | IssueReviewResult] = Field(default_factory=list)
     issue_review_work: dict[Reviewer, IssueReviewWork] = Field(default_factory=dict)
     scorecards: list[Scorecard] = Field(default_factory=list)
-    specs: list[RequirementsSpec] = Field(default_factory=list)
+    specs: list[RequirementsSpecV2 | RequirementsSpec] = Field(default_factory=list)
     requirements_work: RequirementsWork | None = None
     spec_validation_work: SpecValidationWork | None = None
     human_decisions: list[HumanDecision] = Field(default_factory=list)
@@ -1195,13 +1512,20 @@ class FlowState(Model):
     failed_stage: Stage | None = None
     recoverable: bool = False
     artifacts: list[ArtifactRecord] = Field(default_factory=list)
-    designs: list[DesignSpec] = Field(default_factory=list)
+    designs: list[DesignSpecV2 | DesignSpec] = Field(default_factory=list)
+    design_reviews: dict[Text, DesignReview] = Field(default_factory=dict)
     design_work: DesignWork | None = None
     design_feedback: list[Text] = Field(default_factory=list)
     proposal_feedback: list[Text] = Field(default_factory=list)
     idea_ruling: HumanDecision | None = None
     accepted_feedback: list[HumanDecision] = Field(default_factory=list)
     discussion_seed_version: Version | None = None
+
+    @model_validator(mode="after")
+    def consistent_schema(self):
+        if any(getattr(item, "schema_version", 1) != self.schema_version for item in (*self.specs, *self.designs)):
+            raise ValueError("运行与规格格式版本不一致")
+        return self
 
     @property
     def agenda_item(self) -> AgendaItem | None:

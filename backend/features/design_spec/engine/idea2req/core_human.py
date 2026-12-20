@@ -3,9 +3,16 @@
 from .approval import spec_digest, spec_integrity_errors
 from .artifacts import invalidate, latest, publish, require_current
 from .design import build_design, design_errors
+from .config import Settings
+from .issue_ledger import accept_feedback, blocked, observe
+from .loop_budget import REOPEN, reopen
 from .evaluation import BLOCKING_SEVERITIES, passed_current_review
-from .schemas import AgendaItem, CoreRequirementsDraft, DesignDraft, HumanDecision, SolutionDraft, Stage, Topic
+from .schemas import (
+    AgendaItem, CoreRequirementsDraft, DesignDraft, DesignDraftV2, DesignModuleDraft, DesignSpecV2,
+    HumanDecision, SolutionDraft, Stage, Topic,
+)
 from .state_machine import move, stage_group
+from .spec_v2 import contract_inputs, set_status
 
 GATES = {
     Stage.WAITING_FOR_USER: "idea", Stage.HUMAN_ESCALATION: "discussion", Stage.PROPOSAL_APPROVAL: "proposal",
@@ -24,6 +31,17 @@ def gate(state) -> dict | None:
 
 
 def actions(state) -> tuple[str, ...]:
+    if state.readonly or (state.change and state.stage == Stage.COMPLETED and not state.specs):
+        return ()
+    limit = Settings.for_run(state.configuration).workflow.max_human_reopens
+    approvals = {"approve-proposal": "proposal", "approve-review": "review",
+                 "approve": "requirements", "approve-design": "design"}
+    return tuple(action for action in _gate_actions(state)
+                 if (action not in REOPEN or state.loop_usage.human.get(REOPEN[action], 0) < limit)
+                 and (action not in approvals or not blocked(state, approvals[action])))
+
+
+def _gate_actions(state) -> tuple[str, ...]:
     if state.stage == Stage.WAITING_FOR_USER:
         return ("clarify", "accept-idea", "cancel")
     if state.stage == Stage.HUMAN_ESCALATION:
@@ -46,7 +64,10 @@ def actions(state) -> tuple[str, ...]:
         approve = ("approve",) if check and not check.validation_result else ()
         return (*approve, "edit-artifact", "reject-spec", "reject-solution", "cancel")
     if state.stage == Stage.DESIGN_APPROVAL:
-        approve = () if latest(state, "design").validation_result else ("approve-design",)
+        item = latest(state, "design")
+        review = state.design_reviews.get(item.digest)
+        checked = state.schema_version == 1 or (review is not None and not review.findings)
+        approve = ("approve-design",) if checked and not item.validation_result else ()
         return (*approve, "edit-artifact", "reject-design", "revise-spec", "cancel")
     if state.stage == Stage.COMPLETED:
         return ("revise-design", "revise-spec")
@@ -54,6 +75,8 @@ def actions(state) -> tuple[str, ...]:
 
 
 def editable(kind: str, data: dict) -> dict | None:
+    if data.get("archived_export"):
+        return None
     if kind == "proposal":
         return {key: data[key] for key in SolutionDraft.model_fields}
     if kind == "requirements":
@@ -61,10 +84,33 @@ def editable(kind: str, data: dict) -> dict | None:
             "requirements": [entry["details"] for entry in data["requirements"]],
         }
     if kind == "design":
+        if data.get("schema_version") == 2:
+            design = DesignSpecV2.model_validate(data)
+            return design.model_dump(mode="json", include=set(DesignDraft.model_fields) - {"modules"}) | {
+                "modules": [row.model_dump(mode="json", include=set(DesignModuleDraft.model_fields))
+                            for row in design.modules],
+                "contracts": {key: value.model_dump(mode="json") for key, value in contract_inputs(design).items()},
+            }
         return {key: data[key] for key in DesignDraft.model_fields if key != "modules"} | {
             "modules": [{key: val for key, val in entry.items() if key != "design_id"} for entry in data["modules"]],
         }
     return None
+
+
+def check_edit_structure(before, after):
+    if isinstance(before, dict):
+        if not isinstance(after, dict) or before.keys() != after.keys():
+            raise ValueError("v2 编辑必须保留原有字段和章节")
+        for key in before:
+            if key in {"key", "kind", "source_ids", "solution_sections", "requirement_ids"} and before[key] != after[key]:
+                raise ValueError(f"v2 编辑不能更改结构标识 {key}")
+            check_edit_structure(before[key], after[key])
+    elif isinstance(before, list) and (any(isinstance(row, dict) for row in before)
+                                      or isinstance(after, list) and any(isinstance(row, dict) for row in after)):
+        if not isinstance(after, list) or len(before) != len(after):
+            raise ValueError("v2 编辑不能增删结构化条目")
+        for left, right in zip(before, after, strict=True):
+            check_edit_structure(left, right)
 
 
 def _rewind_discussion(state, decision_id: str | None, note: str) -> None:
@@ -96,7 +142,6 @@ def _rewind_discussion(state, decision_id: str | None, note: str) -> None:
     state.round_constraints = []
     state.round_open_questions = []
     state.resolved_objections = []
-    state.review_revisions = 0
     state.solution_reason = f"落实 {agenda_id} 的复议结果"
 
 
@@ -105,6 +150,9 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
     from . import core
     from .human import discussion_transcript, finish_agenda
 
+    limits = Settings.for_run(state.configuration).workflow
+    if action in REOPEN and state.loop_usage.human.get(REOPEN[action], 0) >= limits.max_human_reopens:
+        raise ValueError("人工重开预算已用尽，请调整范围或配置")
     if action not in actions(state):
         raise ValueError(f"当前门不接受 {action}")
     previous = state.stage
@@ -120,6 +168,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
                            spec_digest=item.digest if item else None,
                            subject_id=state.agenda_item.agenda_id if action in {"decide", "defer"} else None)
 
+    original = record
     if action == "clarify":
         state.idea_ruling = None
         target = Stage.IDEA_CLARIFICATION
@@ -146,7 +195,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
                                                   for issue in state.scorecards[-1].open_review_issues):
             raise ValueError("未解决的阻断或重大问题禁止进入需求规格")
         item.status, item.approval_info = "approved", record
-        state.spec_revisions, state.spec_feedback = 0, []
+        state.spec_feedback = []
         state.accepted_feedback.append(record)
         target = Stage.REQUIREMENTS_GENERATION
     elif action == "approve":
@@ -156,7 +205,8 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
                 or spec.status != "draft" or spec_integrity_errors(spec) or spec_digest(spec) != item.digest
                 or not passed_current_review(state)):
             raise ValueError("当前需求规格仍有错误，须重新校验")
-        spec.status, spec.approval_id = "frozen", record.decision_id
+        set_status(spec, "frozen")
+        spec.approval_id = record.decision_id
         spec.human_decisions.append(record)
         item.status, item.approval_info = "approved", record
         check.status, check.approval_info = "approved", record
@@ -173,16 +223,20 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
     elif action == "edit-artifact":
         if not isinstance(content, dict):
             raise ValueError("请提交可编辑的结构化内容对象")
+        if state.schema_version == 2 and item.kind in {"requirements", "design"}:
+            current = state.specs[-1] if item.kind == "requirements" else state.designs[-1]
+            check_edit_structure(editable(item.kind, current.model_dump(mode="json")), content)
         if item.kind == "proposal":
             state.solution_reason = f"人工编辑 {item.artifact_id}"
             core.save_proposal(state, core.proposal_candidate(state, SolutionDraft.model_validate(content)))
             target = Stage.SOLUTION_VALIDATION
         elif item.kind == "requirements":
-            state.spec_feedback, state.spec_revisions = [note], 0
+            state.spec_feedback = [note]
             core.save_requirements(state, CoreRequirementsDraft.model_validate(content))
             target = Stage.REQUIREMENTS_VALIDATION
         else:
-            state.designs.append(build_design(state, DesignDraft.model_validate(content)))
+            cls = DesignDraftV2 if state.schema_version == 2 else DesignDraft
+            state.designs.append(build_design(state, cls.model_validate(content)))
             publish(state, "design")
             target = Stage.DESIGN_VALIDATION
     elif action == "return-discussion":
@@ -201,7 +255,6 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         state.idea_ruling = None
         record = clarification
         state.proposal_feedback = [note]
-        state.review_revisions = 0
         target = Stage.IDEA_CLARIFICATION
     elif action in {"reject-proposal", "reject-review", "reject-solution"}:
         invalidate(state, item, "rejected")
@@ -209,14 +262,13 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
             invalidate(state, require_current(state, "proposal"), "rejected")
         state.proposal_feedback = [note]
         state.solution_reason = f"人工要求整改 {item.artifact_id}"
-        state.review_revisions = 0
         target = Stage.SOLUTION_REVISION
     elif action in {"reject-spec", "revise-spec"}:
         requirements = latest(state, "requirements")
         invalidate(state, requirements, "rejected" if action == "reject-spec" else "stale")
         if action == "reject-spec":
-            state.specs[-1].status = "rejected"
-        state.spec_feedback, state.spec_revisions = [note], 0
+            set_status(state.specs[-1], "rejected")
+        state.spec_feedback = [note]
         target = Stage.REQUIREMENTS_GENERATION
     elif action in {"reject-design", "revise-design"}:
         invalidate(state, item, "rejected" if action == "reject-design" else "stale")
@@ -226,8 +278,20 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         target = Stage.CANCELLED
     if action != "approve-design":
         state.human_decisions.append(record)
+    event = record.model_dump(mode="json") | {"from": previous}
+    if action in REOPEN:
+        event["reopen"] = reopen(state, limits, REOPEN[action], item, original)
+    if action == "edit-artifact":
+        observe(state, limits, item.kind, item, "human", record.decision_id, note,
+                [record.decision_id], "non_blocking")
+    if action in {"approve-proposal", "approve-review", "approve", "approve-design", "accept-idea", "decide"}:
+        event["accepted_issue_ids"] = accept_feedback(state, item.kind, record)
+    if action == "approve-proposal":
+        # A return to the idea or discussion can complete without another manual gate there.
+        for stage in ("idea", "discussion"):
+            event["accepted_issue_ids"].extend(accept_feedback(state, stage, record))
     move(state, target)
-    store.save(state, "human_decision", record.model_dump(mode="json") | {"from": previous})
+    store.save(state, "human_decision", event)
     return record
 
 

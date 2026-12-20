@@ -28,13 +28,36 @@ flowchart LR
 | `max_discussion_rounds` / `max_unchanged_rounds` | `3` / `2` | 单议题轮次与连续无新增信息的上限。独立角色意见存在分歧时才启动质疑。 |
 | `recent_discussion_turns` / `full_discussion_context` | `4` / `false` | 默认保留当前候选、未结异议和近期相关发言。完整记录在会议档案。 |
 | `max_review_revisions` / `max_validation_revisions` | `2` / `2` | 限制自动方案返工和需求修订。达到上限时保留稿件，交人工处理。 |
-| `max_stage_calls` / `max_context_chars` / `max_output_tokens` | `90` / `100000` / `6144` | 阶段请求次数、单请求字符数与输出上限。字符预算包含任务、提示词和 Schema，Token 来自模型用量回执。 |
+| `max_stage_calls` / `max_context_chars` / `max_output_tokens` | `300` / `500000` / `10000` | 阶段请求次数、单请求字符数与输出上限。字符预算包含任务、提示词和 Schema，Token 来自模型用量回执。 |
+| `max_agenda_tokens` | `2000000` | 每个讨论议题的 Token 上限。 |
 | `proposal_confirmation` / `requirements_semantic_review` | `true` / `false` | 方案人工门与附加的模型语义复核开关。确定性追溯、需求审批和设计审批始终执行。 |
 | `model.timeout_seconds` / `model.retries` | `90` / `2` | 每次请求时限及有限的失败／无效输出修复。 |
 
 在 Web 中用「重试／恢复流程」继续已保存节点。CLI 用 `show RUN_ID` 查 `gate`，然后提交 `respond RUN_ID ACTION --by 操作者 --note 说明 --artifact-id 工件编号 --version 版本 --revision 修订号`。`resume RUN_ID` 从提交点继续。失败时可传 `--retry-failed`，以及 `--model-timeout`、`--max-stage-calls` 或 `--max-context-chars` 以重试预算受限的节点。
 
+## Core 返工与人工重开
+
+下列参数位于 `settings.yaml` 的 `workflow`。启动后以运行快照为准。自动返工按进入整改节点的次数计费，网络重试和从中断节点继续执行沿用原轮次。
+
+| 配置 | 默认 | 作用 |
+| --- | --- | --- |
+| `max_issue_attempts` | 2 | 单个问题可自动修复的次数 |
+| `max_review_revisions`、`max_validation_revisions`、`max_design_revisions` | 各 2 | 方案评审、需求校验、设计校验分别计数 |
+| `max_auto_revisions` | 6 | 整个运行的自动返工总数 |
+| `max_stalled_revisions` | 2 | 连续未验证关闭问题的自动轮数达到上限后转人工 |
+| `max_human_reopens` | 1 | 按重开的目标阶段分别计费 |
+
+方案独立复审跟踪原意见编号和修改章节。程序校验只在对应检查实际运行通过、关联编号仍存在时关闭原问题。自动修复无法处理需求变更时，在设计审批门交给用户决定。阻断问题未关闭时不提供对应批准操作。批准非阻断意见时记录决定编号与涉及的问题。
+
+退回想法、复议讨论、拒绝方案或评审、退回需求或设计、完成后重开都记录原因和预算变化。直接编辑当前草案仍需创建新版本并校验，不消耗人工重开额度。两类操作均保留已使用的自动额度。
+
+每轮修订从快照重新组装原文、澄清、确认事实、决策、约束、验收条件、问题和证据、版本差异及失败记录。模型请求过大时先移除最近发言正文并保留引用。如果仍超限，保存为可恢复失败并暂停。核对材料后可用 `resume RUN_ID --retry-failed --max-context-chars N` 指定新的字符上限。
+
+运行详情中的 `state.issue_ledger` 保存问题明细，`metrics.loop_usage` 和 `metrics.loop_budget` 展示次数、最近进展、停止原因和余额。阶段迁移与人工决定沿用现有事件记录。导出文件包含 `IssueLedger.json` 和 `Metrics.json`。旧运行保留原有计数，历史中未记录的问题和人工操作预算不做推断。
+
 ## 工件与 HTTP 接口
+
+早期以文件保存的 OpenSpec 记录依赖数据库旁的 `workflows.openspec-history`。导出时按运行编号定位本地历史目录，逐文件校验 SHA-256。仅有归档文件、没有结构化需求与设计的已完成记录可只读查阅。评审和交接清单展示已保存的元数据，不签发新的交接凭据。
 
 | 请求 | 返回 |
 | --- | --- |
@@ -45,6 +68,40 @@ flowchart LR
 | `GET /api/requirements/runs/<id>/artifacts.zip` | 历史工件、决策与评审账本、需求及设计追踪、交接文件和运行统计。 |
 
 统一 API 提供对应的 `/api/v1/requirements/…` 路径。每版产物保留上游编号，回退或修改会把受影响的产物标记为 `stale`。连续编辑用新版本重新校验，审批始终针对已查看的工件与运行修订。
+
+## v2 规格与交接
+
+core 的 Mock 和真实模型运行默认使用 v2，快速、标准、严格三种分析深度共用同一格式。Web 创建接口 `POST /api/requirements/runs` 及其别名 `/api/v1/requirements/runs` 接受整数 `schema_version`，显式请求 1 可创建兼容运行。CLI 读取 `workflow.spec_schema_version`。旧工作流模式沿用 v1。恢复时以运行快照为准，缺失版本字段的旧快照按 v1 处理。重试同一请求编号时，省略版本可取回原运行，显式指定冲突版本会被拒绝。
+
+运行指标的 `stages` 按想法、讨论、方案、评审、需求和设计记录用量、耗时、版本、指纹及问题处理情况。阶段 ZIP 另含 `StageMetrics.json`。已完成的 v2 交接导出 `M1Evidence.json`，将运行编号、修订号、交接指纹与十份 JSON 文件的 SHA-256 绑定。校验方法见[离线评测说明](../../../../docs/guides/m1-benchmark.md)。
+
+```json
+{
+  "mode": "mock",
+  "schema_version": 2,
+  "idea": "名称：物品借还\n目标：追踪记录\n用户：社团成员\n范围：登记借用、确认归还\n验收：能查询未归还物品"
+}
+```
+
+### 数据与审批
+
+- `RequirementsSpecV2` 沿用 `requirements[].details` 和 `tests`。条目补充验证方法、操作探针、证据要求、关联决策、版本和状态。审批时同步冻结条目。验证描述是计划，M1 不执行被设计项目的命令。
+- `DesignSpecV2` 由程序固定章序。目标与范围、架构、模块契约、接口、数据、非功能目标、验证计划、决策和风险分别来自结构化字段。`sections` 只保存流程、规则、安全、失败恢复和测试策略五类正文。模型不能指定章节编号。模块契约按模块保存检查点。没有独立接口或实体的模块必须说明理由。新建项目的基线章节标注 `not_applicable`。已有项目的基线与影响分析由 Phase 4 接入。
+- 每条验收用例对应一个验证计划。需求编号关联验收编号和设计模块，模块关联接口、数据、验收及来源。设计校验检查冻结版本与指纹、引用、覆盖、依赖和豁免。程序校验通过后，独立设计复核须引用对应模块和需求的原文。可修复项沿用返工预算，冲突转人工。复核结果绑定设计指纹，重新编辑后必须复核新版本。
+- 编辑时使用工件接口返回的 `editable`。可以修改内容，不能增删字段、章节或结构化条目，不能直接改来源、模块键和需求绑定。结构性调整可通过现有退回操作处理。
+
+### 下载与下游
+
+运行详情中的 `state.schema_version` 表示规格格式，与 HTTP 路由的版本独立。沿用 `spec.json`、`spec.md`、工件版本接口和 `artifacts.zip`。v2 压缩包新增按设计指纹索引的 `DesignReviews.json`。审批完成后，`handoff.json` 保留原有 `design_content`、`design_modules`、`traceability`、`acceptance_criteria`，补充以下数据。
+
+| 字段 | 用途 |
+| --- | --- |
+| `schema_version`、`design_contracts` | 版本和完整结构化设计 |
+| `requirement_acceptance`、`verification_plan`、`evidence_refs` | 需求到验收及验证计划的映射、来源证据 |
+| `project_impact`、`risks_and_open_items` | 项目基线、风险、假设与未决事项 |
+| `requirements_approval_id`、`requirements_digest`、`design_approval_id`、`design_digest` | 双版本审批和内容指纹 |
+
+任务分解页面的上下文接口继续返回模块摘要。实际生成任务时，Studio 通过原有 `design_bundle` 读取审批后的完整交接包。下游独立判定执行及发布条件，场景描述本身不构成可执行测试证据。
 
 ## 历史轻量流程参考
 

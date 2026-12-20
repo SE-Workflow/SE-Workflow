@@ -21,12 +21,13 @@ UNKNOWN_VALUES = {"待确认", "未知", "暂无信息"}
 
 
 def build_brief(draft: IdeaDraft, user_inputs: list[str], *, previous: IdeaBrief | None = None,
-                settings: WorkflowSettings | None = None) -> IdeaBrief:
+                settings: WorkflowSettings | None = None, document_quotes: list[str] | None = None) -> IdeaBrief:
     limits = settings or WorkflowSettings()
     lightweight = limits.mode != "legacy"
 
     def has_source(fact: IdeaFact) -> bool:
-        return fact.value in fact.quote and any(fact.quote in original for original in user_inputs)
+        return fact.value in fact.quote and (fact.quote in (document_quotes or [])
+                                            or any(fact.quote in original for original in user_inputs))
 
     fields: dict[IdeaField, list[IdeaFact]] = {}
     assumptions = list(draft.assumptions)

@@ -9,6 +9,8 @@ import {
   MenuItem,
   Stack,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from '@mui/material'
 import {
@@ -16,10 +18,15 @@ import {
   getRequirementExample,
   getRequirementRuns,
   getRequirementSnapshot,
+  type AnalysisProfile,
   type RequirementRun,
+  type RequirementInput,
   type RequirementsSnapshot,
 } from '../api/requirements'
 import { RequirementWorkspace } from './requirements/RequirementWorkspace'
+import { InputPicker } from './requirements/InputPicker'
+import { GuidedStages } from './requirements/GuidedOverview'
+import { PROFILE_NAMES } from './requirements/helpers'
 import './requirements/requirements.css'
 
 function errorMessage(error: unknown): string {
@@ -47,7 +54,13 @@ export function RequirementsPage() {
   const [createOpen, setCreateOpen] = useState(!initialHash)
   const [idea, setIdea] = useState('')
   const [mode, setMode] = useState('mock')
+  const [profile, setProfile] = useState<AnalysisProfile | 'auto'>('auto')
+  const [advanced, setAdvanced] = useState(Boolean(initialStage))
   const [creating, setCreating] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [inputs, setInputs] = useState<RequirementInput[]>([])
+  const documents = inputs.filter((item) => item.source === 'document')
+  const project = inputs.find((item) => item.source !== 'document')
   const requestIdRef = useRef<string | undefined>(undefined)
   const runIdRef = useRef(initialHash)
   const dataRef = useRef<RequirementsSnapshot | null>(null)
@@ -57,6 +70,8 @@ export function RequirementsPage() {
   }, [])
 
   const applySnapshot = useCallback((next: RequirementsSnapshot) => {
+    if (next.state.run_id && next.state.run_id !== runIdRef.current) return
+    if (dataRef.current && next.state.revision < dataRef.current.state.revision) return
     dataRef.current = next
     setData(next)
     setConnection(next.busy ? '运行中 · 每 3 秒刷新' : '已同步')
@@ -68,12 +83,6 @@ export function RequirementsPage() {
       try {
         const next = await getRequirementSnapshot(targetRunId)
         if (runIdRef.current !== targetRunId) return
-        if (
-          dataRef.current &&
-          next.state.revision < dataRef.current.state.revision
-        ) {
-          return
-        }
         applySnapshot(next)
       } catch (reason) {
         if (runIdRef.current === targetRunId) {
@@ -121,6 +130,7 @@ export function RequirementsPage() {
   }, [runId, refreshSnapshot])
 
   function selectRun(next: string) {
+    setCreateOpen(!next)
     runIdRef.current = next
     setRunId(next)
     dataRef.current = null
@@ -143,7 +153,7 @@ export function RequirementsPage() {
     event: FormEvent<HTMLFormElement>,
   ) {
     event.preventDefault()
-    if (creating) return
+    if (creating || uploading) return
     setCreating(true)
     setError('')
     try {
@@ -151,6 +161,10 @@ export function RequirementsPage() {
       const result = await createRequirementRun({
         idea: idea.trim(),
         mode,
+        profile: profile === 'auto' ? null : profile,
+        document_ids: documents.map((item) => item.input_id),
+        project_id: project?.input_id,
+        project_kind: project ? 'existing' : 'new',
         request_id: requestIdRef.current,
       })
       requestIdRef.current = undefined
@@ -159,6 +173,7 @@ export function RequirementsPage() {
       dataRef.current = null
       setData(null)
       setCreateOpen(false)
+      setInputs([])
       setStageHint('')
       window.location.hash = result.run_id
       await loadRuns()
@@ -174,6 +189,7 @@ export function RequirementsPage() {
   }
 
   const demo = Boolean(data?.demo)
+  const guided = !advanced && (!data || data.profile === 'core')
   const demoCase = data?.demo_case || {}
   const handoff = data?.handoff || null
   const demoScope =
@@ -227,27 +243,46 @@ export function RequirementsPage() {
             从项目想法到已确认的设计规格，查看每个阶段的决策与产物。
           </Typography>
         </Box>
-        {!demo && (
-          <Button
-            variant="outlined"
-            onClick={() => setCreateOpen((previous) => !previous)}
-          >
-            ＋ 新建需求流程
-          </Button>
-        )}
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+          {(!data || data.profile === 'core') && (
+            <ToggleButtonGroup
+              aria-label="工作台视图"
+              exclusive
+              value={advanced ? 'advanced' : 'guided'}
+              onChange={(_, value) => {
+                if (value) setAdvanced(value === 'advanced')
+              }}
+              size="small"
+              color="primary"
+            >
+              <ToggleButton value="guided">引导视图</ToggleButton>
+              <ToggleButton value="advanced">高级视图</ToggleButton>
+            </ToggleButtonGroup>
+          )}
+          {!demo && (
+            <Button
+              variant="outlined"
+              onClick={() => setCreateOpen((previous) => !previous)}
+            >
+              ＋ 新建需求流程
+            </Button>
+          )}
+        </Stack>
       </Box>
 
       {!demo && createOpen && (
         <Card sx={{ mb: 2.5 }}>
           <CardContent sx={{ p: { xs: 2.5, md: 3 } }}>
+            {guided && <GuidedStages />}
             <Box component="form" onSubmit={handleCreate}>
               <Box
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.4fr) minmax(280px, .6fr)' },
+                  gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1.4fr) minmax(300px, .6fr)' },
                   gap: 2.5,
                 }}
               >
+                <Box sx={{ minWidth: 0 }}>
                 <TextField
                   id="a-idea"
                   label="产品想法"
@@ -258,12 +293,40 @@ export function RequirementsPage() {
                   }}
                   multiline
                   minRows={5}
-                  required
-                  placeholder="描述目标、用户、首版范围、约束和验收条件"
+                  required={!documents.length}
+                  placeholder={project ? '描述希望对已有项目做哪些改动' : '描述目标、用户、首版范围、约束和验收条件'}
                   slotProps={{ htmlInput: { maxLength: 20000 } }}
                   fullWidth
                 />
+                <InputPicker inputs={inputs} setUploading={setUploading} disabled={uploading || creating}
+                  model={mode === 'model'} onChange={(next) => {
+                    setInputs(next)
+                    resetRequestId()
+                  }} />
+                </Box>
                 <Box>
+                  <TextField
+                    select
+                    label="分析深度"
+                    value={profile}
+                    onChange={(event) => {
+                      setProfile(event.target.value as typeof profile)
+                      resetRequestId()
+                    }}
+                    fullWidth
+                    sx={{ mb: 2 }}
+                    helperText={{
+                      auto: '根据描述长度、约束和风险选择，可在这里手动指定。',
+                      quick: '聚焦核心议题，保留必要的评审与确认。',
+                      standard: '按常规范围讨论目标、方案和验收条件。',
+                      rigorous: '扩展讨论范围，并额外复核需求内容。',
+                    }[profile]}
+                  >
+                    <MenuItem value="auto">自动选择</MenuItem>
+                    {Object.entries(PROFILE_NAMES).map(([key, label]) => (
+                      <MenuItem key={key} value={key}>{label}</MenuItem>
+                    ))}
+                  </TextField>
                   <TextField
                     id="a-mode"
                     select
@@ -293,7 +356,7 @@ export function RequirementsPage() {
                     spacing={1.5}
                     sx={{ mt: 1.5, flexWrap: 'wrap' }}
                   >
-                    <Button type="submit" variant="contained" disabled={creating}>
+                    <Button type="submit" variant="contained" disabled={creating || uploading}>
                       开始分析 →
                     </Button>
                     <Button
@@ -315,14 +378,14 @@ export function RequirementsPage() {
         </Card>
       )}
 
-      <Typography
+      {(!guided || !data) && <Typography
         id="next-step-help"
         variant="body2"
         color="text.secondary"
         sx={{ mt: 1.5, lineHeight: 1.8 }}
       >
         {nextStepHelp}
-      </Typography>
+      </Typography>}
 
       {!demo && (
         <>
@@ -390,6 +453,8 @@ export function RequirementsPage() {
           runId={runId}
           data={data}
           initialStage={stageHint}
+          guided={guided}
+          onAdvanced={() => setAdvanced(true)}
           setPageError={setError}
           onSnapshot={applySnapshot}
           onRefreshSnapshot={() => refreshSnapshot(runIdRef.current)}

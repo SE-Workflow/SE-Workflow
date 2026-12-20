@@ -11,6 +11,9 @@ from .evaluation import (
     index_section_evidence, issue_groups, passed_current_review,
 )
 from .idea import build_brief, complete
+from .input_analysis import extract_documents, refresh_impact
+from .issue_ledger import blocked, outstanding, record_checks
+from .loop_budget import assess, schedule
 from .model import ModelInvalidOutput, ModelOutputLimit
 from .planning import (
     SolutionPatchEvidenceError, appendable_sections, apply_solution_patch, finalize_solution_patch,
@@ -20,23 +23,37 @@ from .schemas import (
     CoreNonfunctionalRequirement, CoreNonfunctionalRequirementContent, CoreProposalDraft, CoreProposalLinks,
     CoreRequirementPlanBatch, CoreRequirementsDraft, FunctionalRequirement, FunctionalRequirementBatch,
     FunctionalRequirementContent, GateAssessment, IdeaDraft, IssueReviewResult, NonfunctionalRequirementBatch,
-    RequirementPlan, RequirementsBody, RequirementsWork, SolutionDraft, SolutionEvidenceLinks, SolutionOutline,
+    RequirementPlan, RequirementsBody, RequirementsWork, RoutedIdeaDraft, SolutionDraft, SolutionEvidenceLinks, SolutionOutline,
     SolutionPatch, SolutionProposal, Stage,
 )
 from .specification import RequirementLink, index_requirement_links, resolve_requirement_links
 from .traceability import build_spec, trace_sections
+from .spec_v2 import review_design, set_status
+from .profile_router import select_profile
 
 
 async def idea(flow) -> None:
     state, limits = flow.state, flow.settings.workflow
     previous = state.brief
+    if state.document_ids:
+        await extract_documents(flow)
     supplements = [entry.note for entry in state.human_decisions if entry.action == "clarify"]
     draft = await flow._ask("idea_clarifier", "core_idea", {
+        **({"analysis_profile": state.profile} if state.profile_history else {}),
         "raw_idea": state.raw_idea, "supplements": supplements, "required_core_fields": limits.required_core_fields,
         "previous_fields": previous.model_dump(mode="json")["fields"] if previous else {},
         "previous_pending": [item.model_dump(mode="json") for item in previous.pending_items] if previous else [],
-    }, IdeaDraft)
-    state.brief = build_brief(draft, [state.raw_idea, *supplements], previous=previous, settings=limits)
+    }, RoutedIdeaDraft if state.profile_history else IdeaDraft)
+    if previous is None:
+        for citation in state.document_citations:
+            if citation.fact not in draft.fields.setdefault(citation.field, []):
+                draft.fields[citation.field].append(citation.fact)
+    quotes = [entry.fact.quote for entry in state.document_citations]
+    state.brief = build_brief(draft, [state.raw_idea, *supplements], previous=previous,
+                              settings=limits, document_quotes=quotes)
+    refresh_impact(flow.store.path.parent, state, supplements)
+    if state.profile_history:
+        select_profile(state, limits, draft.suggested_profile)
     ready = complete(state.brief, limits)
     publish(state, "idea", status="approved" if ready else "draft")
     flow._move(Stage.DISCUSSION if ready else Stage.WAITING_FOR_USER, questions=list(state.brief.questions.values()))
@@ -235,6 +252,8 @@ async def revise_proposal(flow) -> None:
         # The review stays available for manual feedback when a bounded patch cannot be validated.
         entry = latest(state, "review")
         if entry and entry.status == "active":
+            state.loop_usage.stop_reason = str(exc)
+            assess(state, "review", len(state.issue_ledger), previous.version)
             flow._move(Stage.REVIEW_APPROVAL, reason=str(exc))
             return
         raise
@@ -247,6 +266,7 @@ async def validate_proposal(flow) -> None:
     proposal = state.proposals[-1]
     record = require_current(state, "proposal", approved=False)
     errors = check_run_solution(state, proposal)
+    record_checks(state, flow.settings.workflow, "proposal", record, errors)
     record.validation_result = errors
     if errors:
         flow._fail("。".join(errors), recoverable=True)
@@ -348,7 +368,8 @@ async def _draft_requirements_batch(flow, work: RequirementsWork, data: dict, li
 async def requirements(flow) -> None:
     state = flow.state
     require_current(state, "review")
-    if not passed_current_review(state) or any(issue.critical for issue in state.meeting.open_issues):
+    if (blocked(state, "review") or not passed_current_review(state)
+            or any(issue.critical for issue in state.meeting.open_issues)):
         flow._fail("需求规格需要通过评审且无阻断的建设方案")
         return
     proposal = state.proposals[-1]
@@ -420,8 +441,12 @@ async def validate_requirements(flow) -> None:
     require_current(state, "review")
     item = require_current(state, "requirements", approved=False)
     spec = state.specs[-1]
-    errors = spec_integrity_errors(spec)
-    if not errors and flow.settings.workflow.requirements_semantic_review:
+    before = len(state.issue_ledger)
+    limits = flow.settings.workflow
+    host_errors = spec_integrity_errors(spec)
+    errors = host_errors
+    semantic_checked = not host_errors and (limits.requirements_semantic_review or state.profile == "rigorous")
+    if semantic_checked:
         result = await flow._ask("requirements_validator", "core_srs_check", {
             "decisions": core_meetings.decisions(state), "facts": core_meetings.facts(state),
             "requirements": [entry.model_dump(mode="json") for entry in spec.requirements],
@@ -430,12 +455,22 @@ async def validate_requirements(flow) -> None:
         errors = result.errors
     item.validation_result = errors
     spec.validation_errors = errors
-    spec.status = "invalid" if errors else "draft"
+    set_status(spec, "invalid" if errors else "draft")
     item.source_revision = state.revision + 1
     item.digest = spec.validation_digest = spec_digest(spec)
+    record_checks(state, limits, "requirements", item, host_errors)
+    if semantic_checked:
+        record_checks(state, limits, "requirements", item, errors, "semantic")
+    if not errors and blocked(state, "requirements"):
+        errors = [f"{row.issue_id} 缺少原检查通过的证据：{row.description}"
+                  for row in outstanding(state, "requirements") if row.origin != "human"]
+        item.validation_result = spec.validation_errors = errors
+        set_status(spec, "invalid")
+        item.digest = spec.validation_digest = spec_digest(spec)
     publish(state, "requirements_review", status="active", errors=errors)
-    if errors and state.spec_revisions < flow.settings.workflow.max_validation_revisions:
-        state.spec_revisions += 1
+    assess(state, "requirements", before, item.version)
+    rows = [row for row in outstanding(state, "requirements") if row.status == "open" and row.origin != "human"]
+    if errors and schedule(state, "requirements", limits, rows):
         state.spec_feedback = errors
         if all(error.startswith("缺少可追溯需求的共识") for error in errors):
             # A coverage-only failure requires another FR pass. Keep the checked body and NFRs.
@@ -460,8 +495,34 @@ async def design(flow) -> None:
 async def validate_design(flow) -> None:
     state = flow.state
     item = require_current(state, "design", approved=False)
-    item.validation_result = design_errors(state.designs[-1], state.specs[-1])
+    design, spec = state.designs[-1], state.specs[-1]
+    errors = design_errors(design, spec)
+    review = None
+    if state.schema_version == 2 and not errors:
+        review = await review_design(flow, design, spec)
+        state.design_reviews[item.digest] = review
+    item.validation_result = list(errors)
     item.status = "active"
+    before = len(state.issue_ledger)
+    limits = flow.settings.workflow
+    record_checks(state, limits, "design", item, errors)
+    if review is not None:
+        findings = [f"{row.design_id} {row.requirement_id} {row.description}" for row in review.findings]
+        refs = {message: f"DesignReviews.json#{item.digest}/findings/{index}"
+                for index, message in enumerate(findings)}
+        record_checks(state, limits, "design", item, findings, "semantic", evidence=refs)
+        item.validation_result.extend(findings)
+        if not findings and blocked(state, "design"):
+            item.validation_result.extend(f"{row.issue_id} 缺少修复证据：{row.description}"
+                                          for row in outstanding(state, "design") if row.origin != "human")
+    assess(state, "design", before, item.version)
+    rows = [row for row in outstanding(state, "design") if row.description in item.validation_result]
+    conflict = review and any(row.kind == "conflict" for row in review.findings)
+    if (item.validation_result and not conflict and not design.change_requests and design.requirements_version == spec.version
+            and schedule(state, "design", limits, rows)):
+        state.design_feedback = list(item.validation_result)
+        flow._move(Stage.DESIGN_GENERATION, version=item.version, errors=item.validation_result)
+        return
     flow._move(Stage.DESIGN_APPROVAL, version=item.version, errors=item.validation_result)
 
 

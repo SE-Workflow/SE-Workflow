@@ -1,5 +1,7 @@
 # SE Workflow Studio · V5
 
+> 从想法到设计规格，见 [六阶段操作与 v2 交接](docs/guides/m1-phase5.md) 和 [M1 公开数据集评测报告](docs/guides/m1-benchmark.md)。
+
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
@@ -851,7 +853,7 @@ python tests/quality_gate/run_all.py
 python -m pytest tests/platform tests/vendor -q
 ```
 
-最近一次完整本地门禁（2026-12-18）：平台与第三方 341 passed、M1 127 passed、M5 通过、M6 722 passed（4 skipped, 1 xfailed），合计 1264 collected，门禁全部通过。测试与质量页面现在读取最近一次门禁写入 `data/quality_gate/latest.json` 的真实统计，不再使用写死的用例数；运行完整门禁后刷新页面即可更新。
+2026-12-20 的完整本地门禁共收集 1,323 项，1,318 项通过，4 项跳过，1 项预期失败。平台与第三方通过 344 项，M1 通过 183 项，M5 通过 69 项，M6 通过 722 项。测试与质量页面读取 `data/quality_gate/latest.json`，运行完整门禁后刷新页面即可查看最新统计。
 
 - JSON 提取 / 尾逗号修复 / 非法输出；
 - 字段别名、ID 去重、工作量与优先级收敛、Agent 名称归一化；
