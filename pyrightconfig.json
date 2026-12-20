@@ -11,6 +11,8 @@
     }
   ],
   "exclude": [
-    "workspaces"
+    "workspaces",
+    "vendor",
+    "tests/vendor"
   ]
 }
