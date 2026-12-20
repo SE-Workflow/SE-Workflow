@@ -80,10 +80,13 @@ def record_review(state, limits, card):
                         break
 
 
-def record_checks(state, limits, stage, item, errors, origin="host"):
+def record_checks(state, limits, stage, item, errors, origin="host", *, evidence=None):
     # A failed or skipped validation cannot certify that a former error disappeared.
     for message in errors:
-        observe(state, limits, stage, item, origin, stage, message, [f"{item.artifact_id}:{item.digest}"])
+        refs = [f"{item.artifact_id}:{item.digest}"]
+        if evidence and message in evidence:
+            refs.append(evidence[message])
+        observe(state, limits, stage, item, origin, stage, message, refs)
     if errors:
         return
     ids = set()
@@ -97,11 +100,20 @@ def record_checks(state, limits, stage, item, errors, origin="host"):
         if not set(row.requirement_ids + row.design_ids) <= ids:
             row.status = "blocked"
             continue
-        if origin == "semantic":
+        if origin == "semantic" and stage == "design":
+            from .spec_v2 import module_material
+
+            old, current = state.designs[row.target_version - 1], state.designs[-1]
+            if (old.sections == current.sections and old.requirements_digest == current.requirements_digest
+                    and all(module_material(old, key) == module_material(current, key) for key in row.design_ids)):
+                row.status = "blocked"
+                continue
+        elif origin == "semantic":
             # A changed verdict on identical requirements is not a repair.
             fields = set(RequirementsBody.model_fields) | {"requirements"}
-            prior = state.specs[row.target_version - 1].model_dump(include=fields)
-            if prior == state.specs[-1].model_dump(include=fields):
+            lifecycle = {"requirements": {"__all__": {"status", "version"}}}
+            prior = state.specs[row.target_version - 1].model_dump(include=fields, exclude=lifecycle)
+            if prior == state.specs[-1].model_dump(include=fields, exclude=lifecycle):
                 row.status = "blocked"
                 continue
         if item.version > row.target_version:

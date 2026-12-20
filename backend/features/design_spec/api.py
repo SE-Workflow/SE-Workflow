@@ -18,6 +18,7 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from flask import Blueprint, jsonify, render_template, request, Response, url_for
+from werkzeug.exceptions import BadRequest, RequestEntityTooLarge
 
 from backend.app.demo_cases import case_for_requirement_run, is_demo_requirement_run
 
@@ -42,7 +43,7 @@ def modules():
                     logging.getLogger(logger_name).setLevel(logging.WARNING)
                 _modules = {n: importlib.import_module("idea2req." + n) for n in
                             ("config", "workflow", "model", "mock", "store", "human", "reports", "state_machine",
-                             "approval", "artifacts", "core_human")}
+                             "approval", "artifacts", "core_human", "inputs", "project_inputs")}
             except ImportError as exc:
                 raise RuntimeError("需求模块依赖未安装或版本不兼容，请运行 python -m pip install -r backend/features/design_spec/engine/requirements.txt") from exc
         return _modules
@@ -247,6 +248,10 @@ def launch(run_id):
 
 @bp.errorhandler(Exception)
 def error(exc):
+    if isinstance(exc, RequestEntityTooLarge):
+        return jsonify(error="上传超出大小或文件数量限制，请分批或按模块导入"), 413
+    if isinstance(exc, BadRequest):
+        return jsonify(error="请求格式不正确"), 400
     if isinstance(exc, LookupError):
         return jsonify(error="没有找到该流程"), 404
     if isinstance(exc, (ValueError, RuntimeError)):
@@ -288,10 +293,51 @@ def example():
     return jsonify(text=text)
 
 
+@bp.post("/api/requirements/documents")
+def upload_document():
+    inputs = modules()["inputs"]
+    files = request.files.getlist("file")
+    if len(files) != 1 or not files[0].filename:
+        return jsonify(error="请上传一份文档"), 400
+    try:
+        ref = inputs.import_document(DATA_ROOT, files[0].filename, files[0].stream.read(4 * inputs.MB + 1))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(document_id=ref.input_id, **ref.model_dump(mode="json")), 201
+
+
+@bp.post("/api/requirements/projects")
+def upload_project():
+    projects = modules()["project_inputs"]
+    request.max_form_parts = projects.MAX_FILES + 2
+    archive, files = request.files.getlist("file"), request.files.getlist("files")
+    commit = request.form.get("commit")
+    try:
+        if len(archive) == 1 and not files and archive[0].filename:
+            ref = projects.import_zip(DATA_ROOT, archive[0].filename, archive[0].read(), commit)
+        elif files and not archive and all(f.filename for f in files):
+            ref = projects.import_directory(DATA_ROOT, files, commit, request.form.get("previous_id"))
+        else:
+            return jsonify(error="请选择一个项目目录或一个 ZIP 文件"), 400
+        _, rows = modules()["inputs"].load_input(DATA_ROOT, ref.input_id)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(project_id=ref.input_id, baseline=projects.summary(ref, rows), **ref.model_dump(mode="json")), 201
+
+
 @bp.post("/api/requirements/runs")
 def create():
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify(error="请输入有效的需求参数"), 400
+    documents = payload.get("document_ids", [])
+    project = payload.get("project_id")
+    if (not isinstance(documents, list) or any(not isinstance(key, str) for key in documents)
+            or (project is not None and (not isinstance(project, str) or not project))):
+        return jsonify(error="请输入有效的文档或项目编号"), 400
     idea = payload.get("idea", "")
+    if documents and isinstance(idea, str) and not idea.strip():
+        idea = "根据导入文档整理需求"
     mode = payload.get("mode", "mock")
     request_id = payload.get("request_id")
     if not isinstance(idea, str) or not idea.strip() or len(idea) > 20000:
@@ -306,17 +352,42 @@ def create():
         if mode == "model" and not m["config"].api_key():
             raise ValueError("需求模块缺少 MODEL_API_KEY；请配置项目根目录 .env（或 backend/features/design_spec/engine/.env）后重启平台")
         settings = m["config"].load_settings(MODULE_ROOT / "config" / "settings.yaml")
+        default_version = settings.workflow.spec_schema_version if settings.workflow.mode == "core" else 1
+        version = payload.get("schema_version", default_version)
+        if type(version) is not int or version not in (1, 2):
+            return jsonify(error="schema_version 必须为整数 1 或 2"), 400
+        if version == 2 and settings.workflow.mode != "core":
+            return jsonify(error="v2 规格需要 core 六阶段流程"), 409
+        settings.workflow.spec_schema_version = version
+        requested = payload.get("profile", settings.workflow.profile)
+        if requested not in (None, "quick", "standard", "rigorous"):
+            return jsonify(error="分析深度须为 quick、standard 或 rigorous"), 400
+        if requested and settings.workflow.mode != "core":
+            return jsonify(error="分析深度选择需要 core 六阶段流程"), 409
+        kind = payload.get("project_kind", "existing" if project else settings.workflow.project_kind)
+        if kind not in ("new", "existing"):
+            return jsonify(error="无效的项目类型"), 400
+        if kind == "existing" and not project:
+            return jsonify(error="已有项目必须先导入并完成只读基线分析"), 409
+        if kind == "new" and project:
+            return jsonify(error="已有项目不能跳过基线分析"), 409
+        settings.workflow.project_kind = kind
+        settings.workflow.profile = requested
         if mode == "mock" and settings.workflow.mode != "core":
             idea = (MODULE_ROOT / "examples" / "course_idea.txt").read_text(encoding="utf-8-sig")
         run_id = uuid5(NAMESPACE_URL, "se-workflow/requirements/" + request_id).hex if request_id else None
         try:
-            state = m["workflow"].create_run(store(), idea.strip(), mode, settings, run_id=run_id)
+            state = m["workflow"].create_run(store(), idea.strip(), mode, settings, run_id=run_id,
+                                             document_ids=documents, project_id=project)
         except sqlite3.IntegrityError:
             if run_id is None:
                 raise
             state = store().load(run_id)
-            if state.raw_idea != idea.strip() or state.mode != mode:
-                raise ValueError("该请求编号已被另一份想法使用")
+            previous = state.configuration.get("workflow", {}).get("profile")
+            if (state.raw_idea != idea.strip() or state.mode != mode
+                    or ("schema_version" in payload and state.schema_version != version)
+                    or requested != previous or state.document_ids != documents or state.project_id != project):
+                return jsonify(error="该请求编号已用于其他想法、输入资料、运行模式、分析深度或规格版本"), 409
             return jsonify(run_id=run_id), 202
         launch(state.run_id)
         return jsonify(run_id=state.run_id), 202
@@ -356,10 +427,14 @@ def respond(run_id):
         cancelling = action == "cancel" and m["state_machine"].is_core(state)
         if run_id in _active and not cancelling:
             raise ValueError("Agent 正在运行，请等待人工节点再提交")
-        m["human"].respond(records, state, action, actor.strip(), note.strip(), payload.get("version"),
-                            issue_id=payload.get("issue_id"), artifact_id=payload.get("artifact_id"),
-                            revision=payload.get("revision"), decision_id=payload.get("decision_id"),
-                            content=payload.get("content"))
+        try:
+            m["human"].respond(records, state, action, actor.strip(), note.strip(), payload.get("version"),
+                               issue_id=payload.get("issue_id"), artifact_id=payload.get("artifact_id"),
+                               revision=payload.get("revision"), decision_id=payload.get("decision_id"),
+                               content=payload.get("content"))
+        except ValueError as exc:
+            # The /api/v1 alias runs outside this blueprint's error handler.
+            return error(exc)
         if cancelling and run_id in _segments:
             loop, task = _segments[run_id]
             with suppress(RuntimeError):

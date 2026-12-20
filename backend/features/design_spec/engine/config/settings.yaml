@@ -8,6 +8,13 @@ model:
   retry_delay_seconds: 0.5
 workflow:
   mode: core
+  spec_schema_version: 2
+  profile: null
+  project_kind: new
+  quick_max_chars: 180
+  rigorous_min_chars: 1500
+  rigorous_min_documents: 2
+  rigorous_min_files: 100
   required_core_fields: [goals, target_users, scope, success_criteria]
   target_min_topics: 3
   target_max_topics: 5

@@ -910,6 +910,8 @@ def test_core_srs_recovers_truncated_typed_batch_and_resumes_saved_items(test_st
 
 
 def test_invalid_design_references_and_illegal_move(test_store, settings):
+    # This fixture validates the v1 DesignDraft editing contract.
+    settings.workflow.spec_schema_version = 1
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.DESIGN_APPROVAL)
     raw = editable("design", artifact_document(test_store, state, latest(state, "design"))[0])
     raw["modules"][0]["requirement_ids"] = ["FR-999"]
@@ -921,6 +923,8 @@ def test_invalid_design_references_and_illegal_move(test_store, settings):
 
 @pytest.mark.parametrize("reason", ["由独立验收流程核对。", None])
 def test_design_resumes_saved_modules_and_checks_exemptions_by_frozen_id(test_store, settings, reason):
+    # This regression specifically interrupts core_design_plan and its v1 sections.
+    settings.workflow.spec_schema_version = 1
     settings.model.retries = 1
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.HUMAN_APPROVAL)
     exempt_id = next(row.requirement_id for row in state.specs[-1].requirements

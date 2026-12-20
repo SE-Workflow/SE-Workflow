@@ -59,12 +59,34 @@ from .store import ConcurrentUpdate, StateStore
 from .traceability import build_spec
 
 
-def create_run(store: StateStore, raw_idea: str, mode: str, settings: Settings, *, run_id: str | None = None) -> FlowState:
+def create_run(store: StateStore, raw_idea: str, mode: str, settings: Settings, *, run_id: str | None = None,
+               document_ids: list[str] | None = None, project_id: str | None = None) -> FlowState:
+    if settings.workflow.project_kind == "existing" and not project_id:
+        raise ValueError("已有项目必须先导入并完成只读基线分析")
+    if project_id or document_ids:
+        if settings.workflow.mode != "core":
+            raise ValueError("导入资料需要六阶段流程")
+        if len(document_ids or []) > 10 or len(set(document_ids or [])) != len(document_ids or []):
+            raise ValueError("最多可使用 10 份不同的文档")
+        settings = settings.model_copy(deep=True)
+        settings.workflow.project_kind = "existing" if project_id else "new"
+    if settings.workflow.mode != "core":
+        # Legacy engines only write v1, even when using a copy of the Studio defaults.
+        settings = settings.model_copy(deep=True)
+        settings.workflow.spec_schema_version = 1
     state = FlowState(
+        document_ids=document_ids or [], project_id=project_id, project_kind=settings.workflow.project_kind,
+        schema_version=settings.workflow.spec_schema_version,
         run_id=run_id or uuid4().hex, raw_idea=raw_idea, mode=mode, configuration=settings.model_dump(mode="json"),
         libraries={package: version(package) for package in
                    ("autogen-agentchat", "autogen-core", "autogen-ext", "openai", "pydantic")},
     )
+    if is_core(state):
+        from .input_analysis import bind_inputs
+        from .profile_router import select_profile
+
+        bind_inputs(store.path.parent, state)
+        select_profile(state, settings.workflow)
     store.create(state)
     return state
 
@@ -391,7 +413,9 @@ class Workflow:
         if is_core(self.state):
             from .context_pack import context_pack
 
-            pack = context_pack(self.state, stage_group(self.state), self.settings.workflow)
+            if self.state.project_impact and job not in ("core_document", "core_idea"):
+                data = data | {"existing_project": self.state.project_impact.model_dump(mode="json")}
+            pack = None if job == "core_document" else context_pack(self.state, stage_group(self.state), self.settings.workflow)
             if pack:
                 data = data | {"rework_context": pack}
                 options["context_limit"] = self.settings.workflow.max_context_chars

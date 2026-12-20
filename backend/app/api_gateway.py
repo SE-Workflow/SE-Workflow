@@ -174,6 +174,8 @@ def install_api_v1(app, remember) -> None:
         ("/api/v1/plans/<plan_id>/execution/workspace", "v1_execution_workspace", "api_execution_workspace", ["GET"]),
         ("/api/v1/plans/<plan_id>/execution/file", "v1_execution_file", "api_execution_file", ["GET"]),
         ("/api/v1/plans/<plan_id>/execution/workspace.zip", "v1_execution_workspace_zip", "api_execution_workspace_zip", ["GET"]),
+        ("/api/v1/requirements/documents", "v1_requirements_document", "requirements.upload_document", ["POST"]),
+        ("/api/v1/requirements/projects", "v1_requirements_project", "requirements.upload_project", ["POST"]),
         ("/api/v1/requirements/runs", "v1_requirements_runs", "requirements.runs", ["GET"]),
         ("/api/v1/requirements/runs", "v1_requirements_create", "requirements.create", ["POST"]),
         ("/api/v1/requirements/runs/<run_id>", "v1_requirements_read", "requirements.read", ["GET"]),

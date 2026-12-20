@@ -1,3 +1,11 @@
+import type { AnalysisProfile } from '../../api/requirements'
+
+export const PROFILE_NAMES: Record<AnalysisProfile, string> = {
+  quick: '快速',
+  standard: '标准',
+  rigorous: '严格',
+}
+
 export const STAGE_NAMES: Record<string, string> = {
   idea: '想法',
   discussion: '多方讨论',

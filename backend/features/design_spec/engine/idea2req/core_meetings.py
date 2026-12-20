@@ -14,6 +14,7 @@ from .loop_budget import assess, schedule
 from .idea import build_agenda, check_agenda, effective_facts
 from .model import DiscussionLimit
 from .planning import proposal_sections
+from .profile_router import discussion_policy
 from .schemas import (
     ISSUE_REVIEWERS, AgendaDraft, ChallengeSpeech, IssueReviewDraft, IssueReviewResult, IssueReviewSubmission,
     IssueReviewWork, OpenIssue, OpenQuestion, ProposalSpeech, RemediationItem, Stage, Utterance,
@@ -42,9 +43,11 @@ async def discussion(flow) -> None:
     idea = require_current(state, "idea")
     if state.discussion_seed_version != idea.version:
         source_facts = facts(state)
+        low, high = discussion_policy(state, limits)
+        agenda_limits = limits.model_copy(update={"target_min_topics": low, "target_max_topics": high})
 
         def check(draft):
-            check_agenda(draft, limits)
+            check_agenda(draft, agenda_limits)
             for item in draft.items:
                 if set(item.source_ids) - source_facts.keys() or len(set(item.specialists)) != len(item.specialists):
                     raise ValueError("议题须使用有效的原文编号和不重复的专业角色")
@@ -52,7 +55,8 @@ async def discussion(flow) -> None:
         agenda = await flow._ask("chair", "core_agenda", {
             "facts": source_facts, "topic_checklist": ["goals", "user_needs", "scope", "feasibility",
                                                         "constraints", "cost", "risks", "acceptance"],
-            "topic_range": [limits.target_min_topics, limits.target_max_topics],
+            "topic_range": [low, high],
+            "risk_signals": state.profile_history[-1].risks if state.profile_history else [],
             "allow_expansion": limits.allow_topic_expansion,
             "pending": [item.model_dump(mode="json") for item in state.brief.pending_items],
             "ruling": state.idea_ruling.note if state.idea_ruling else None,

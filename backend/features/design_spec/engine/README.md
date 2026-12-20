@@ -4,6 +4,8 @@
 
 Python 状态机控制跨阶段迁移、版本校验和人工门。模型请求复用 AutoGen 模型客户端与结构化网关，历史群聊运行仍使用原 `SelectorGroupChat` 协议。
 
+core 六阶段流程新建运行默认生成 v2 规格和交接包。兼容调用可显式指定 `schema_version: 1`，历史运行按创建时的格式恢复。详见 [v2 规格与交接](WORKFLOW.md#v2-规格与交接)、[页面操作](../../../../docs/guides/m1-phase5.md) 和 [M1 评测与测试板块接口](../../../../docs/guides/m1-benchmark.md)。
+
 ## 安装与运行
 
 需要 Python 3.11 或以上。以下命令在项目根目录的 PowerShell 中执行。
@@ -24,6 +26,33 @@ python -m venv .venv
 ```
 
 [settings.yaml](config/settings.yaml) 中可配置模型地址、超时、重试、核心澄清字段、议题目标、讨论预算、方案上限、必要评审和复核范围。启动后有效配置与库版本会随运行保存。用 `main.py --config 其他配置.yaml start` 为新运行选择配置。
+
+## 分析深度
+
+新建六阶段流程时，`POST /api/requirements/runs` 可传 `profile`。省略时使用 `config/settings.yaml` 的 `workflow.profile`，传 `null` 时自动判断。可手动指定 `quick`、`standard` 或 `rigorous`。手动选择会保留系统建议和风险提示。分析深度与规格版本相互独立。
+
+- 默认情况下，简短的新项目在 180 字以内且没有明显风险或复杂约束时采用快速分析，其他一般项目采用标准分析。达到 1500 字、涉及高风险或明确要求严格分析时采用严格分析。对应配置为 `quick_max_chars` 和 `rigorous_min_chars`。文档正文计入字数。文档数量阈值 `rigorous_min_documents` 默认为 2，已有项目文件数阈值 `rigorous_min_files` 默认为 100，达到任一阈值时推荐严格分析。
+- 快速分析通常聚焦 2 至 3 个议题，标准分析沿用配置，严格分析通常从 4 个议题起并启用需求语义复核。议题上限仍受配置约束。三种深度共用审批、返工预算与版本校验。
+- 澄清后会重新检查风险，模型只能建议提高深度。快照中的 `state.profile` 是实际深度，`state.profile_history` 与导出包的 `AnalysisProfile.json` 保存选择记录。顶层 `profile` 仍标识 `core` 或 `compat`。旧快照没有选择记录时沿用原策略。
+- 已有项目无论选择哪种深度都必须提供有效项目基线，不能通过指定新项目绕过分析。
+
+## 导入与增量设计
+
+在平台根目录安装更新后的 `requirements.txt`。PDF 使用 pypdf，DOCX 通过 defusedxml 解析正文，不运行宏、不访问外部引用。以下接口也支持 `/api/v1/requirements/` 前缀，版本化响应的结果位于 `data`。
+
+| POST 路径 | 输入 | 结果 |
+| --- | --- | --- |
+| `/api/requirements/documents` | 表单 `file`，每次一份 MD、TXT、DOCX 或 PDF | `document_id`、文件名、大小、SHA-256、解析时间、分段数 |
+| `/api/requirements/projects` | 表单 `file` 为 ZIP，或多个 `files`，文件名包含同一根目录下的相对路径 | `project_id`、基线摘要、清单指纹、处理数量 |
+| `/api/requirements/runs` | 原 JSON 参数可增加 `document_ids`、`project_id` 和 `project_kind` | 仍返回 `run_id`。提供文档时可以省略想法。项目编号会自动选择 `existing` |
+
+一次最多绑定 10 份不同文档。单份最多 4 MiB、40 万字，PDF 不超过 300 页。MD 和 TXT 使用 UTF-8。只有图片的 PDF 需要先做文字识别。每段最多 4000 字，按标题、行、段落或页码记录位置。提取调用计入现有阶段预算，恢复时按 `document_cursor` 继续。离线模式识别按名称、目标、用户、范围、约束、验收等标签分行填写的事实。未提取到的内容需要人工澄清。
+
+平台单请求上限为 8 MiB，包含表单开销。目录分批时带上上一批的 `previous_id`（即返回的 `project_id`），使用最后一批的编号创建运行。可传入 `commit` 记录完整提交哈希，ZIP 也接受 Git 归档注释中的提交哈希。未提供时记录为未知。浏览器只传项目目录名和相对路径。提交信息来自导入者或归档，未连接 Git 仓库验证。实际基线由纳入的相对路径和文件内容哈希确定。
+
+静态分析每批处理 100 个文件，最多 5000 个条目、64 MiB 展开内容，跳过超过 1 MiB 的单个项目文件。仅纳入支持的源码、测试、说明和部分依赖清单。跳过隐藏目录、凭据、依赖、缓存和构建产物。ZIP 在内存中读取，拒绝路径穿越、特殊文件、重复路径、加密和异常压缩比。不会运行项目或安装项目依赖。分析按路径、路由、模型名及直接导入关系推断影响范围，需要人工确认动态依赖和回归范围。
+
+输入资料保存在 `data/idea2req_platform/inputs/`。文档保存解析后的文本，项目保存清单与结构线索。上传前请移除敏感资料，自动筛查无法识别所有秘密。选择真实模型时，文档分段用于事实提取，项目只提供有限的结构摘要。快照与规格包含已引用的原文。导出包增加 `Inputs.json`、`DocumentSources.json`，已有项目另含 `ProjectInventory.json` 和 `ProjectImpact.json`。v1、v2 设计与交接均携带已有项目的变更建议。
 
 ## 人工操作与结果查询
 

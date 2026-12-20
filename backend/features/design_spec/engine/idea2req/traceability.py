@@ -4,11 +4,13 @@ from .evaluation import recommended_sections
 from .idea import effective_facts
 from .schemas import (
     AcceptanceTest, CoreRequirementsDraft, FlowState, IssueReviewResult, RemediationTrace, Requirement, RequirementsDraft, RequirementsSpec,
-    TraceabilityMatrix, TraceRow,
+    RequirementsSpecV2, TraceabilityMatrix, TraceRow,
 )
 
 
 def build_spec(state: FlowState, draft: RequirementsDraft | CoreRequirementsDraft) -> RequirementsSpec:
+    from .input_analysis import evidence
+
     proposal = state.proposals[-1]
     scorecard = state.scorecards[-1]
     version = len(state.specs) + 1
@@ -39,13 +41,23 @@ def build_spec(state: FlowState, draft: RequirementsDraft | CoreRequirementsDraf
         for card in state.scorecards for item in card.dissent
     ]
     chosen = next(option for option in proposal.options if option.option_id == proposal.recommended_option_id)
-    return RequirementsSpec(
+    cls, extra = RequirementsSpec, {}
+    if state.schema_version == 2:
+        from .spec_v2 import requirement_v2
+
+        requirements = [requirement_v2(entry, row, version, "pending_validation")
+                        for entry, row in zip(requirements, matrix.rows, strict=True)]
+        cls, extra = RequirementsSpecV2, {"schema_version": 2}
+    sources = {key: fact for key, (_, fact) in effective_facts(state).items()} if proposal.source_links else {}
+    return cls(
+        **extra,
         version=version, proposal_version=scorecard.proposal_version, run_mode=state.mode, run_id=state.run_id,
         requirements=requirements,
         status="pending_validation", traceability=matrix, open_issues=state.meeting.open_issues,
         dissent=[*state.meeting.dissent, *dissent], risks=chosen.risks,
         human_decisions=list(state.human_decisions),
-        confirmed_sources={key: fact for key, (_, fact) in effective_facts(state).items()} if proposal.source_links else {},
+        confirmed_sources=sources,
+        document_sources=[entry for entry in evidence(state) if entry["source_id"] in sources],
         workflow_profile="core" if core else None,
         **draft.model_dump(exclude={"requirements"}),
     )

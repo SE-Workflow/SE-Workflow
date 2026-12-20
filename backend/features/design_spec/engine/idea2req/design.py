@@ -4,7 +4,9 @@ from collections.abc import Sequence
 from graphlib import CycleError, TopologicalSorter
 
 from .approval import frozen_spec_errors
+from .spec_v2 import build_v2, contract_inputs, design_v2_errors
 from .schemas import (
+    DesignDraftV2, DesignSpecV2, FixedDesignPlan, ModuleContracts, RequirementsSpecV2, V2_SECTIONS,
     DesignChange, DesignDraft, DesignExemptionDecision, DesignModule, DesignModuleContent, DesignModuleDraft,
     DesignModulePlan, DesignOverview, DesignPlan, DesignSpec, DesignWork, FlowState, RequirementsSpec, SpecPoints,
 )
@@ -70,9 +72,11 @@ async def _draft_design_plan(flow, work: DesignWork, spec: RequirementsSpec,
         if work.plan is None:
             required = {key for key, decision in work.exemption_decisions.items() if decision.reason is None}
             candidates = eligible - required
-            work.plan = await flow._ask("design_architect", "core_design_plan", context | {
+            v2 = flow.state.schema_version == 2
+            plan = await flow._ask("design_architect", "core_design_fixed_plan" if v2 else "core_design_plan", context | {
                 "previous": prior, "exemption_candidates": sorted(candidates),
-            }, DesignPlan, check=lambda plan: check_design_plan(plan, spec, candidates))
+            }, FixedDesignPlan if v2 else DesignPlan, check=lambda plan: check_design_plan(plan, spec, candidates))
+            work.plan = DesignPlan(**plan.model_dump()) if v2 else plan
             flow._save("design_plan_saved", {"version": work.version, "modules": len(work.plan.modules)})
 
         pending = check_design_plan(work.plan, spec, eligible)
@@ -105,6 +109,7 @@ async def draft_design(flow, requirements_digest: str) -> DesignDraft:
                                               requirements_digest=requirements_digest)
 
     context = {
+        **({"schema_version": 2} if state.schema_version == 2 else {}),
         "requirements_version": spec.version, "scope": spec.overview.model_dump(mode="json"),
         "constraints": spec.constraints, "business_rules": spec.business_rules,
         "data_requirements": spec.data_requirements, "external_interfaces": spec.external_interfaces,
@@ -122,7 +127,8 @@ async def draft_design(flow, requirements_digest: str) -> DesignDraft:
         prior = previous.model_dump(mode="json", include=set(DesignOverview.model_fields) | {"exemptions", "change_requests"})
         prior["modules"] = [module.model_dump(mode="json", include=set(DesignModulePlan.model_fields))
                             for module in previous.modules]
-        prior["section_ids"] = list(previous.sections)
+        if state.schema_version == 1:
+            prior["section_ids"] = list(previous.sections)
     plan, exemptions = await _draft_design_plan(flow, work, spec, context | {"requirements": summaries}, requirements, prior)
 
     overview = plan.model_dump(mode="json", include=set(DesignOverview.model_fields))
@@ -139,7 +145,21 @@ async def draft_design(flow, requirements_digest: str) -> DesignDraft:
         }, DesignModuleContent, retry_as_fields=True)
         flow._save("design_module_saved", {"version": version, "module": module.key})
 
-    for section in dict.fromkeys((*REQUIRED_DESIGN_SECTIONS, *plan.section_ids)):
+    v2 = state.schema_version == 2
+    if v2:
+        old = contract_inputs(previous) if previous else {}
+        for module, descriptor in zip(plan.modules, modules, strict=True):
+            if module.key in work.contracts:
+                continue
+            work.contracts[module.key] = await flow._ask("design_architect", "core_design_contract", context | {
+                "module": descriptor, "content": work.modules[module.key].model_dump(mode="json"),
+                "requirements": [requirements[key] for key in module.requirement_ids],
+                "previous": old[module.key].model_dump(mode="json") if module.key in old else None,
+            }, ModuleContracts)
+            flow._save("design_contract_saved", {"version": version, "module": module.key})
+
+    sections = V2_SECTIONS if v2 else dict.fromkeys((*REQUIRED_DESIGN_SECTIONS, *plan.section_ids))
+    for section in sections:
         if section in work.sections:
             continue
         field = {"data": "interfaces", "api": "interfaces", "ui": "interfaces", "testing": "acceptance"}.get(
@@ -156,9 +176,11 @@ async def draft_design(flow, requirements_digest: str) -> DesignDraft:
         work.sections[section] = body.items
         flow._save("design_section_saved", {"version": version, "section": section})
 
-    return DesignDraft(**overview, sections=work.sections, exemptions=exemptions, change_requests=plan.change_requests,
-                       modules=[DesignModuleDraft(**module.model_dump(), **work.modules[module.key].model_dump())
-                                for module in plan.modules])
+    cls = DesignDraftV2 if v2 else DesignDraft
+    return cls(**overview, **({"contracts": work.contracts} if v2 else {}),
+               sections=work.sections, exemptions=exemptions, change_requests=plan.change_requests,
+               modules=[DesignModuleDraft(**module.model_dump(), **work.modules[module.key].model_dump())
+                        for module in plan.modules])
 
 
 def build_design(state: FlowState, draft: DesignDraft) -> DesignSpec:
@@ -178,8 +200,21 @@ def build_design(state: FlowState, draft: DesignDraft) -> DesignSpec:
     traceability = {req.requirement_id: [module.design_id for module in modules
                                         if req.requirement_id in module.requirement_ids]
                     for req in spec.requirements}
-    return DesignSpec(version=len(state.designs) + 1, requirements_version=spec.version, modules=modules,
-                      traceability=traceability, **draft.model_dump(exclude={"modules"}))
+    base = DesignSpec(version=len(state.designs) + 1, requirements_version=spec.version, modules=modules,
+                      traceability=traceability, **draft.model_dump(exclude={"modules", "contracts"}))
+    if state.project_impact:
+        impact = state.project_impact
+        additions = [impact.reason, *impact.impact]
+        if state.schema_version == 1:
+            additions = [*impact.baseline, *additions]
+        else:
+            additions = [line for line in additions if line.startswith(("兼容约束", "增量设计", "回归范围"))]
+        base.implementation_constraints = list(dict.fromkeys([*base.implementation_constraints, *additions]))
+    if state.schema_version == 2:
+        if not isinstance(draft, DesignDraftV2) or set(draft.sections) != set(V2_SECTIONS):
+            raise ValueError("v2 设计须保留固定章节和模块契约")
+        return build_v2(state, base, draft.contracts)
+    return base
 
 
 def design_errors(design: DesignSpec, spec: RequirementsSpec) -> list[str]:
@@ -193,9 +228,12 @@ def design_errors(design: DesignSpec, spec: RequirementsSpec) -> list[str]:
                 for req in spec.requirements}
     if design.traceability != expected:
         errors.append("设计追溯矩阵与模块来源不一致")
-    raw = design.model_dump(exclude={"version", "requirements_version", "traceability"})
-    for module in raw["modules"]:
-        module.pop("design_id")
+    if isinstance(design, DesignSpecV2) != isinstance(spec, RequirementsSpecV2):
+        return ["设计和需求规格格式版本不一致"]
+    if isinstance(design, DesignSpecV2):
+        errors.extend(design_v2_errors(design, spec))
+    raw = design.model_dump(include=set(DesignDraft.model_fields))
+    raw["modules"] = [module.model_dump(include=set(DesignModuleDraft.model_fields)) for module in design.modules]
     try:
         check_design_draft(DesignDraft.model_validate(raw), spec)
     except ValueError as exc:

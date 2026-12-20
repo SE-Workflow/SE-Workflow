@@ -8,7 +8,7 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import Field, field_validator, model_validator
 
-from .schemas import DISCUSSANTS, DecisionMode, Dimension, IdeaField, Model, Reviewer, Text, Topic
+from .schemas import AnalysisProfile, DISCUSSANTS, DecisionMode, Dimension, IdeaField, Model, Reviewer, Text, Topic
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,6 +35,13 @@ class ModelSettings(Model):
 
 
 class WorkflowSettings(Model):
+    profile: AnalysisProfile | None = None
+    project_kind: Literal["new", "existing"] = "new"
+    quick_max_chars: int = Field(default=180, ge=1)
+    rigorous_min_chars: int = Field(default=1500, ge=2)
+    rigorous_min_documents: int = Field(default=2, ge=1)
+    rigorous_min_files: int = Field(default=100, ge=1)
+    spec_schema_version: Literal[1, 2] = 2
     mode: Literal["core", "lightweight", "legacy"] = "lightweight"
     completeness_threshold: float = Field(default=0.8, gt=0, le=1)
     required_core_fields: list[IdeaField] = Field(
@@ -73,6 +80,8 @@ class WorkflowSettings(Model):
 
     @model_validator(mode="after")
     def valid_topic_targets(self) -> "WorkflowSettings":
+        if self.quick_max_chars >= self.rigorous_min_chars:
+            raise ValueError("快速分析的字数上限必须低于严格分析的字数下限")
         if self.target_min_topics > self.target_max_topics:
             raise ValueError("议题数量的目标下限不能超过目标上限")
         return self
@@ -132,7 +141,7 @@ class Settings(Model):
     @classmethod
     def for_run(cls, configuration: dict) -> "Settings":
         # Snapshots created before workflow modes must resume with their original rules.
-        workflow = {"mode": "legacy"} | configuration.get("workflow", {})
+        workflow = {"mode": "legacy", "spec_schema_version": 1} | configuration.get("workflow", {})
         # Some archived Studio snapshots carry job-specific timeouts and a
         # larger token limit. Keep the stored configuration intact.
         model = dict(configuration.get("model", {}))

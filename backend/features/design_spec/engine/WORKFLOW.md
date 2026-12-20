@@ -69,6 +69,40 @@ flowchart LR
 
 统一 API 提供对应的 `/api/v1/requirements/…` 路径。每版产物保留上游编号，回退或修改会把受影响的产物标记为 `stale`。连续编辑用新版本重新校验，审批始终针对已查看的工件与运行修订。
 
+## v2 规格与交接
+
+core 的 Mock 和真实模型运行默认使用 v2，快速、标准、严格三种分析深度共用同一格式。Web 创建接口 `POST /api/requirements/runs` 及其别名 `/api/v1/requirements/runs` 接受整数 `schema_version`，显式请求 1 可创建兼容运行。CLI 读取 `workflow.spec_schema_version`。旧工作流模式沿用 v1。恢复时以运行快照为准，缺失版本字段的旧快照按 v1 处理。重试同一请求编号时，省略版本可取回原运行，显式指定冲突版本会被拒绝。
+
+运行指标的 `stages` 按想法、讨论、方案、评审、需求和设计记录用量、耗时、版本、指纹及问题处理情况。阶段 ZIP 另含 `StageMetrics.json`。已完成的 v2 交接导出 `M1Evidence.json`，将运行编号、修订号、交接指纹与十份 JSON 文件的 SHA-256 绑定。校验方法见[离线评测说明](../../../../docs/guides/m1-benchmark.md)。
+
+```json
+{
+  "mode": "mock",
+  "schema_version": 2,
+  "idea": "名称：物品借还\n目标：追踪记录\n用户：社团成员\n范围：登记借用、确认归还\n验收：能查询未归还物品"
+}
+```
+
+### 数据与审批
+
+- `RequirementsSpecV2` 沿用 `requirements[].details` 和 `tests`。条目补充验证方法、操作探针、证据要求、关联决策、版本和状态。审批时同步冻结条目。验证描述是计划，M1 不执行被设计项目的命令。
+- `DesignSpecV2` 由程序固定章序。目标与范围、架构、模块契约、接口、数据、非功能目标、验证计划、决策和风险分别来自结构化字段。`sections` 只保存流程、规则、安全、失败恢复和测试策略五类正文。模型不能指定章节编号。模块契约按模块保存检查点。没有独立接口或实体的模块必须说明理由。新建项目的基线章节标注 `not_applicable`。已有项目的基线与影响分析由 Phase 4 接入。
+- 每条验收用例对应一个验证计划。需求编号关联验收编号和设计模块，模块关联接口、数据、验收及来源。设计校验检查冻结版本与指纹、引用、覆盖、依赖和豁免。程序校验通过后，独立设计复核须引用对应模块和需求的原文。可修复项沿用返工预算，冲突转人工。复核结果绑定设计指纹，重新编辑后必须复核新版本。
+- 编辑时使用工件接口返回的 `editable`。可以修改内容，不能增删字段、章节或结构化条目，不能直接改来源、模块键和需求绑定。结构性调整可通过现有退回操作处理。
+
+### 下载与下游
+
+运行详情中的 `state.schema_version` 表示规格格式，与 HTTP 路由的版本独立。沿用 `spec.json`、`spec.md`、工件版本接口和 `artifacts.zip`。v2 压缩包新增按设计指纹索引的 `DesignReviews.json`。审批完成后，`handoff.json` 保留原有 `design_content`、`design_modules`、`traceability`、`acceptance_criteria`，补充以下数据。
+
+| 字段 | 用途 |
+| --- | --- |
+| `schema_version`、`design_contracts` | 版本和完整结构化设计 |
+| `requirement_acceptance`、`verification_plan`、`evidence_refs` | 需求到验收及验证计划的映射、来源证据 |
+| `project_impact`、`risks_and_open_items` | 项目基线、风险、假设与未决事项 |
+| `requirements_approval_id`、`requirements_digest`、`design_approval_id`、`design_digest` | 双版本审批和内容指纹 |
+
+任务分解页面的上下文接口继续返回模块摘要。实际生成任务时，Studio 通过原有 `design_bundle` 读取审批后的完整交接包。下游独立判定执行及发布条件，场景描述本身不构成可执行测试证据。
+
 ## 历史轻量流程参考
 
 Idea2Req 将一段项目想法转化为可验收、可追溯的软件需求规格（SRS）。每次运行保留澄清记录、议题决策、方案版本、评审和验收用例。操作者批准当前规格后，程序冻结该版本。
