@@ -410,7 +410,7 @@ def catalog():
         endpoints.append(
             {
                 "path": rule.rule,
-                "methods": sorted(rule.methods - {"HEAD", "OPTIONS"}),
+                "methods": sorted((rule.methods or set()) - {"HEAD", "OPTIONS"}),
                 "endpoint": rule.endpoint,
             }
         )
@@ -467,7 +467,7 @@ def openapi():
             continue
         path = rule.rule[len(API_PREFIX) :] or "/"
         path = re.sub(r"<(?:[^:>]+:)?([^>]+)>", r"{\1}", path)
-        for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
+        for method in sorted((rule.methods or set()) - {"HEAD", "OPTIONS"}):
             paths.setdefault(path, {})[method.lower()] = {
                 "summary": f"{method} {path}",
                 "operationId": f"{method.lower()}_{rule.endpoint.replace('.', '_').replace('<', '').replace('>', '')}",
@@ -818,7 +818,8 @@ def task_plan_document_md(plan_id: str):
     if doc not in {"tasks", "orchestration"}:
         return _error(400, "invalid_document", "doc 只支持 tasks 或 orchestration。")
     key = "orchestration_md" if doc == "orchestration" else "tasks_md"
-    documents = plan.get("documents") if isinstance(plan.get("documents"), dict) else {}
+    raw_documents = plan.get("documents")
+    documents = raw_documents if isinstance(raw_documents, dict) else {}
     content = str(documents.get(key) or "")
     if not content:
         return _error(404, "document_not_found", f"计划没有 {key} 文档。")
@@ -1040,7 +1041,7 @@ def create_app(
     concurrency_limit: int | None = None,
 ) -> Flask:
     app = Flask(__name__)
-    app.json.ensure_ascii = False
+    app.json.ensure_ascii = False  # type: ignore[attr-defined]
     app.config["MAX_CONTENT_LENGTH"] = BODY_LIMIT
     app.config["JSON_SORT_KEYS"] = False
     app.config["TESTING"] = testing
@@ -1059,11 +1060,11 @@ def create_app(
     if limit is None:
         limit = int(os.environ.get("TASKPLAN_MAX_CONCURRENT", "2") or 2)
     limit = max(1, min(int(limit), 16))
-    settings = ModelSettingsStore(settings_dir)
+    settings = ModelSettingsStore(Path(settings_dir) if settings_dir is not None else None)
     app.extensions["taskplan_api"] = {
         "settings": settings,
         "routing": ModelRoutingStore(settings),
-        "store": TaskPlanStore(data_dir),
+        "store": TaskPlanStore(Path(data_dir) if data_dir is not None else None),
         "generation_slots": threading.BoundedSemaphore(limit),
         "concurrency_limit": limit,
     }

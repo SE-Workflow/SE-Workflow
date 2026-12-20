@@ -125,13 +125,16 @@ def _task_brief(task: dict[str, Any]) -> dict[str, Any]:
 
 
 def _requirements(task_plan: dict[str, Any]) -> list[dict[str, Any]]:
-    source = task_plan.get("source") if isinstance(task_plan.get("source"), dict) else {}
-    rows = source.get("requirements") if isinstance(source.get("requirements"), list) else []
+    raw_source = task_plan.get("source")
+    source = raw_source if isinstance(raw_source, dict) else {}
+    raw_rows = source.get("requirements")
+    rows = raw_rows if isinstance(raw_rows, list) else []
     result: list[dict[str, Any]] = []
     for row in rows[:160]:
         if not isinstance(row, dict):
             continue
-        acceptance = row.get("acceptance") if isinstance(row.get("acceptance"), list) else []
+        raw_acceptance = row.get("acceptance")
+        acceptance = raw_acceptance if isinstance(raw_acceptance, list) else []
         result.append(
             {
                 "requirement_id": str(row.get("requirement_id") or row.get("id") or ""),
@@ -346,8 +349,10 @@ def _plan_prompt(spec: str, task_plan: dict[str, Any]) -> list[dict[str, str]]:
     tasks = list(task_plan.get("tasks") or [])
     briefs = [_task_brief(task) for task in tasks[:MAX_TASKS] if isinstance(task, dict)]
     requirements = _requirements(task_plan)
-    validation = task_plan.get("validation_result") if isinstance(task_plan.get("validation_result"), dict) else {}
-    orchestration = task_plan.get("orchestration") if isinstance(task_plan.get("orchestration"), dict) else {}
+    raw_validation = task_plan.get("validation_result")
+    validation = raw_validation if isinstance(raw_validation, dict) else {}
+    raw_orchestration = task_plan.get("orchestration")
+    orchestration = raw_orchestration if isinstance(raw_orchestration, dict) else {}
     payload = {
         "plan_id": task_plan.get("plan_id"),
         "project": (task_plan.get("source") or {}).get("context", {}).get("project_name")

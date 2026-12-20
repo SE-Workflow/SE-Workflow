@@ -907,17 +907,6 @@ def _requirement_kind(workstream: str) -> str:
     return "requirement"
 
 
-def _quality_gate_for(kind: str) -> str:
-    return {
-        "design": "设计评审通过，接口/类型冻结后才可进入实现。",
-        "requirement": "代码评审通过，对应单元测试与静态检查通过。",
-        "test": "测试用例评审通过，测试报告归档且无未解释的失败项。",
-        "docs": "文档评审通过，指标/事件/命令可从实现中复核。",
-        "release": "发布评审（PRR/Release Signoff）通过，回滚路径演练完成。",
-        "observability": "指标/事件/condition 实现通过代码评审，并可在测试环境实际观测。",
-    }.get(kind, "指标/事件/condition 实现通过代码评审，并可在测试环境实际观测。")
-
-
 def _risk_for(kind: str, text: str, title: str) -> str:
     low = f"{text} {title}".lower()
     if re.search(r"\btbd\b|\btodo\b|待补充|待定|placeholder", low):

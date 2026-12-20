@@ -7,7 +7,7 @@ import logging
 import re
 import time
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from .contracts import HandoffContext, RequirementFact, TaskPlanBundle
@@ -37,6 +37,13 @@ except ImportError as exc:  # pragma: no cover - 安装损坏时的兜底
     extract_verification_probes = None  # type: ignore[assignment]
 else:
     _IMPORT_ERROR = None
+
+GenerationOptions: Any = cast(Any, GenerationOptions)
+generate_plan: Any = cast(Any, generate_plan)
+validate_verification_plan: Any = cast(Any, validate_verification_plan)
+render_outputs: Any = cast(Any, render_outputs)
+extract_verification_commands: Any = cast(Any, extract_verification_commands)
+extract_verification_probes: Any = cast(Any, extract_verification_probes)
 
 
 def available() -> bool:
@@ -1388,7 +1395,7 @@ def _apply_acceptance_contract(
         if not isinstance(row, dict):
             continue
         req_id = str(row.get("id") or "").strip()
-        texts = texts_by_req.get(req_id)
+        texts = texts_by_req.get(req_id) or []
         if not texts:
             continue
         existing = list(row.get("acceptance") or [])
@@ -1407,7 +1414,7 @@ def _apply_acceptance_contract(
     if analysis is not None:
         for requirement in list(getattr(analysis, "requirements", []) or []):
             req_id = str(getattr(requirement, "id", "") or "").strip()
-            texts = texts_by_req.get(req_id)
+            texts = texts_by_req.get(req_id) or []
             if not texts:
                 continue
             existing = list(getattr(requirement, "acceptance", []) or [])

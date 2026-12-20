@@ -15,7 +15,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .analysis import SpecAnalysis, analyze_spec
 from .decompose import decompose
@@ -128,7 +128,7 @@ def load_actuals(path: Path) -> dict[str, float]:
         if key in actuals:
             raise ValueError(f"实际工时重复：{key}。")
         try:
-            value = float(row.get("actual_effort", row.get("actual_days")))
+            value = float(cast(Any, row.get("actual_effort", row.get("actual_days"))))
         except (TypeError, ValueError):
             raise ValueError(f"第 {index} 条实际工时必须是正数。") from None
         if value <= 0 or not math.isfinite(value):
@@ -717,7 +717,7 @@ def generate_plan(
         project=project,
         spec_title=doc.title,
         tasks=tasks,
-        agents=agents,
+        agents=cast(list[Agent], agents),
         context=context,
         input_digest=digest,
         readiness=analysis.readiness,

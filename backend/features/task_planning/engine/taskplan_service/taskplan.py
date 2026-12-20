@@ -597,8 +597,11 @@ def build_task_plan(
                 or "unknown"
             ),
             "source_metadata": (
-                dict(pipeline_context.get("source_metadata"))
-                if isinstance(pipeline_context.get("source_metadata"), dict)
+                dict(pipeline_source_metadata)
+                if isinstance(
+                    (pipeline_source_metadata := pipeline_context.get("source_metadata")),
+                    dict,
+                )
                 else dict(context.source_metadata)
             ),
             "document_control": document_control,
@@ -949,7 +952,8 @@ def recompute_validation(
     )
     audit_context["source_sha256"] = context.source_sha256
     audit_context["source_file"] = context.source_file
-    meta = task_plan.get("meta") if isinstance(task_plan.get("meta"), dict) else {}
+    raw_meta = task_plan.get("meta")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
     readiness = dict(meta.get("readiness") or {}) or dict(context_payload.get("readiness") or {})
     result = orchestrate(
         project=str(context.project_name or task_plan.get("source_project_id") or "项目"),
@@ -1126,11 +1130,8 @@ def audit_imported_taskplan(task_plan: dict[str, Any]) -> dict[str, Any]:
 
 def approval_history(task_plan: dict[str, Any]) -> list[dict[str, Any]]:
     """人工放行/失效的审计 trail：只取 lifecycle 中 kind=approval 的记录。"""
-    lifecycle = (
-        task_plan.get("lifecycle")
-        if isinstance(task_plan.get("lifecycle"), dict)
-        else {}
-    )
+    raw_lifecycle = task_plan.get("lifecycle")
+    lifecycle = raw_lifecycle if isinstance(raw_lifecycle, dict) else {}
     return [
         dict(item)
         for item in lifecycle.get("transitions") or []

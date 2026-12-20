@@ -389,7 +389,11 @@ def orchestrate(
         risks.append(entry)
     for entry in risks:
         entry["task"] = "、".join(entry.pop("tasks"))
-    bottleneck = max(utilization, key=utilization.get) if utilization else ""
+    bottleneck = (
+        max(utilization, key=lambda name: utilization[name])
+        if utilization
+        else ""
+    )
     if bottleneck and utilization.get(bottleneck, 0) >= 0.95:
         risks.append(
             {

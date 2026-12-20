@@ -138,7 +138,8 @@ def chat_completion(
         )
     if not isinstance(content, str) or not content.strip():
         raise LLMError("invalid_model_response", "模型响应正文为空。")
-    usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
+    raw_usage = envelope.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
     prompt_tokens = usage.get("prompt_tokens")
     completion_tokens = usage.get("completion_tokens")
     return {

@@ -123,6 +123,7 @@ class HardeningApiTests(unittest.TestCase):
         plan_id = generated["plan_id"]
         store = TaskPlanStore(self.base / "data")
         record = store.get_record(plan_id)
+        assert record is not None
         record["task_plan"]["validation_result"]["execution_ready"] = True
         store.update(record)
         frozen = self.client.post(
@@ -138,6 +139,7 @@ class HardeningApiTests(unittest.TestCase):
         plan_id = generated["plan_id"]
         store = TaskPlanStore(self.base / "data")
         record = store.get_record(plan_id)
+        assert record is not None
         revision = record["record_revision"]
 
         def attempt(index: int):
