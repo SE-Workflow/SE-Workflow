@@ -1,7 +1,7 @@
 import json
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -139,7 +139,7 @@ def _split_decision(check: dict) -> list[list[dict]]:
 def _mapping_batch_subset(payload: dict, checks: list[dict]) -> dict:
     subset = payload | {"checks": checks}
     context = subset.pop("source_context", None)
-    if context is None:
+    if not isinstance(context, dict):
         return subset
     sources = [check for check in checks if check["kind"] == "source" and "source_id" in check]
     if sources:
@@ -296,7 +296,7 @@ def mapping_validation_requests(proposal: SolutionProposal, meeting: MeetingReco
     for claim_id, section_id, implementation in claims:
         section = sections[section_id]
         parts = original_quote_items(implementation, originals[section_id])
-        record = {"section_id": section_id}
+        record: dict[str, Any] = {"section_id": section_id}
         if parts:
             record["source_quotes"] = parts
         if not record.get("source_quotes") or source_facts is not None:
@@ -387,7 +387,7 @@ def compact_mapping_request(payload: dict, indexed: dict, evidence_ids: dict[tup
     return request
 
 
-def mapping_repair_links(links: list[DecisionLink] | list[SourceLink],
+def mapping_repair_links(links: Iterable[DecisionLink | SourceLink],
                          sections: dict[str, dict[str, str]]) -> list[dict]:
     by_quote = {key: {quote: identifier for identifier, quote in section.items()} for key, section in sections.items()}
     rows = []
@@ -404,7 +404,9 @@ def mapping_repair_links(links: list[DecisionLink] | list[SourceLink],
 
 def _mapping_quotes(proposal: SolutionProposal) -> dict[tuple[str, str], frozenset[str]]:
     quotes = section_quote_sets(proposal.sections())
-    links = [(link.decision_id, link) for link in proposal.decision_links]
+    links: list[tuple[str, DecisionLink | SourceLink]] = [
+        (link.decision_id, link) for link in proposal.decision_links
+    ]
     links.extend((link.source_id, link) for link in proposal.source_links)
     return {(key, link.section_id): frozenset(
         original_quote_items(link.implementation, quotes.get(link.section_id, set())) or [link.implementation]

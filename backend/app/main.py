@@ -48,6 +48,14 @@ from flask import (
     url_for,
 )
 
+from backend.features.task_execution.engine.agent_execution import (
+    AGENT_EXECUTION_MANAGER,
+    configure_agent_execution,
+)
+from backend.features.task_execution.engine.execution_runtime import (
+    EXECUTION_MANAGER,
+    configure_execution_manager,
+)
 from backend.shared.config import (
     AGENTS,
     EXAMPLES,
@@ -68,27 +76,23 @@ from backend.shared.engine import (
     generate,
     validate_saved_plan,
 )
+from backend.shared.engine.agent_document import (
+    generate_agent_document,
+    needs_agent_document,
+)
 from backend.shared.engine.llm_client import LLMClient, LLMError
-from backend.shared.engine.schema import COURSE_DEMO_LABEL
-from backend.shared.engine.store import StoreConflictError
-from backend.shared.engine.taskplan_bridge import plan_from_taskplan
-from backend.shared.engine.agent_document import generate_agent_document, needs_agent_document
-from backend.features.task_execution.engine.execution_runtime import (
-    EXECUTION_MANAGER,
-    configure_execution_manager,
-)
-from backend.features.task_execution.engine.agent_execution import (
-    AGENT_EXECUTION_MANAGER,
-    configure_agent_execution,
-)
 from backend.shared.engine.orchestrator_bridge import (
     ExternalOrchestrationError,
+    ExternalOrchestrationResult,
     ensure_schedule_snapshot,
     external_snapshot,
     orchestrate_from_plan,
-    report_payload,
     render_report,
+    report_payload,
 )
+from backend.shared.engine.schema import COURSE_DEMO_LABEL
+from backend.shared.engine.store import StoreConflictError
+from backend.shared.engine.taskplan_bridge import plan_from_taskplan
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -102,7 +106,7 @@ app = Flask(
     static_folder=str(ROOT / "frontend" / "static"),
     static_url_path="/static",
 )
-app.json.ensure_ascii = False
+app.json.ensure_ascii = False  # type: ignore[attr-defined]
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 app.config["JSON_SORT_KEYS"] = False
 
@@ -167,10 +171,6 @@ def _public_demo_cases() -> list[dict]:
         )
     return cases
 
-from backend.features.design_spec.api import bp as requirements_blueprint, install_demo_requirements_state
-from backend.features.task_execution.api import (
-    create_blueprint as create_task_execution_blueprint,
-)
 from backend.app.demo_cases import (
     case_for_plan,
     demo_case_for_plan,
@@ -178,12 +178,21 @@ from backend.app.demo_cases import (
     is_demo_plan,
     list_demo_cases,
 )
+from backend.features.design_spec.api import bp as requirements_blueprint
+from backend.features.design_spec.api import install_demo_requirements_state
+from backend.features.task_execution.api import (
+    create_blueprint as create_task_execution_blueprint,
+)
 from backend.integrations.se_workflow_studio import (
     DEMO_ID as TASK_DECOMPOSITION_DEMO_ID,
+)
+from backend.integrations.se_workflow_studio import (
     TaskServiceError,
-    install as install_task_decomposition,
     load_demo_plan,
     panel_context_for_plan,
+)
+from backend.integrations.se_workflow_studio import (
+    install as install_task_decomposition,
 )
 
 app.register_blueprint(requirements_blueprint)
@@ -236,7 +245,7 @@ def _ensure_demo_plan(plan_id: str) -> dict | None:
         return None
     try:
         install_demo_case(case["id"])
-    except Exception:  # noqa: BLE001 - 展示页应回退到正常错误页
+    except Exception:  # 展示页应回退到正常错误页
         LOGGER.exception("按需装入演示案例失败：%s", case["id"])
         return None
     return store.get(plan_id)
@@ -267,7 +276,7 @@ def _prepare_result_plan(plan_id: str) -> tuple[dict | None, dict | None]:
         try:
             install_demo_case(demo_case["id"])
             plan = store.get(plan_id) or plan
-        except Exception:  # noqa: BLE001 - 页面仍可展示计划
+        except Exception:  # 页面仍可展示计划
             LOGGER.exception("演示案例执行记录装入失败：%s", plan_id)
     snapshot = plan.get("orchestration")
     needs_snapshot = (
@@ -417,7 +426,7 @@ def demo_case_entry(case_id: str):
             ),
             404,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         LOGGER.exception("装入演示案例失败：%s", case_id)
         return (
             render_template(
@@ -519,6 +528,7 @@ def planner_generate():
     form, plan_id, error, status = _planner_generation_attempt()
     if error:
         return _planner_home(form=form, error=error), status
+    assert plan_id is not None
     response = redirect(url_for("result", plan_id=plan_id, _anchor="decompose"))
     response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
     return response
@@ -534,6 +544,7 @@ def api_planner_generate():
     _, plan_id, error, status = _planner_generation_attempt()
     if error:
         return jsonify(error=error), status
+    assert plan_id is not None
     response = jsonify(
         plan_id=plan_id,
         redirect=url_for("result", plan_id=plan_id, _anchor="decompose"),
@@ -569,12 +580,12 @@ def planner_from_spec():
             400,
         )
     try:
-        import backend.features.task_planning.adapter  # noqa: F401
-
         import json
 
         from spec2plan.pipeline import GenerationOptions
         from taskplan_service import service
+
+        import backend.features.task_planning.adapter  # noqa: F401
 
         acceptance_raw = (request.form.get("acceptance_contract") or "").strip()
         acceptance_contract = json.loads(acceptance_raw) if acceptance_raw else None
@@ -652,7 +663,9 @@ def result(plan_id: str):
     return response
 
 
-def _orchestration_report_result(plan_id: str):
+def _orchestration_report_result(
+    plan_id: str,
+) -> tuple[ExternalOrchestrationResult | None, str, Exception | None]:
     """加载 plan 并计算报告结果，返回 (result, kind, exception)。"""
     plan = store.get(plan_id)
     if plan is None:
@@ -667,7 +680,7 @@ def _orchestration_report_result(plan_id: str):
     except ExternalOrchestrationError as exc:
         LOGGER.warning("生成 Agent 编排报告失败：%s", exc.message)
         return None, "external", exc
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         LOGGER.exception("生成 Agent 编排报告失败")
         return None, "internal", exc
 
@@ -696,9 +709,11 @@ def api_plan_orchestration_report(plan_id: str):
     if kind == "missing":
         return jsonify({"error": "方案不存在或已过期"}), 404
     if kind == "external":
+        assert isinstance(exc, ExternalOrchestrationError)
         return jsonify({**exc.as_dict(), "error": exc.message}), 502
     if kind == "internal":
         return jsonify({"error": "生成 Agent 编排报告失败", "detail": str(exc)[:400]}), 500
+    assert result is not None
     report = jsonify(report_payload(result))
     report.headers["Cache-Control"] = "no-store"
     return report
@@ -715,6 +730,7 @@ def orchestration_report(plan_id: str):
             mimetype="text/html; charset=utf-8",
         )
     if kind == "external":
+        assert isinstance(exc, ExternalOrchestrationError)
         return Response(
             "<h1>Agent 编排报告生成失败</h1><p>"
             + html_escape(exc.message + (f"；{exc.hint}" if exc.hint else ""))
@@ -730,6 +746,7 @@ def orchestration_report(plan_id: str):
             status=500,
             mimetype="text/html; charset=utf-8",
         )
+    assert result is not None
     html = render_report(result)
     return Response(
         html,
@@ -974,9 +991,9 @@ def api_save_plan(plan_id: str):
         )
     if isinstance(plan.get("task_decomposition"), dict):
         try:
-            import backend.features.task_planning.adapter  # noqa: F401
-
             from taskplan_service.taskplan_schema import validate_taskplan
+
+            import backend.features.task_planning.adapter  # noqa: F401
 
             validate_taskplan(plan["task_decomposition"])
         except ValueError as exc:
@@ -1181,7 +1198,7 @@ def api_llm_test():
         result = LLMClient(settings).test_connection()
     except LLMError as exc:
         return jsonify({**exc.as_dict(), "mode": settings.mode}), exc.status or 502
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         LOGGER.exception("LLM 连通性测试失败")
         return jsonify({"error": "连接测试失败", "detail": str(exc)[:400]}), 502
     return jsonify({"ok": True, "model": settings.model, "base_url": settings.base_url, **result})
@@ -1260,7 +1277,7 @@ def server_error(_error):
     )
 
 
-from backend.app.api_gateway import install_api_v1  # noqa: E402
+from backend.app.api_gateway import install_api_v1
 
 install_api_v1(app, _remember)
 

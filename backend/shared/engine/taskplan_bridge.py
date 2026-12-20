@@ -14,6 +14,7 @@ plan.nodes / plan.edges / plan.stages 结构，因此这里做一次可靠转换
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any, cast
 
 from backend.shared.config import AGENTS
 from . import spec2plan_runtime
@@ -68,7 +69,7 @@ def agent_for_role(role: str) -> str:
 def _effort_days(hours: object) -> float:
     """人时 → 人日，只做换算，不再把 0.5h 抬到 0.5 人日或把 200h 压到 15 人日。"""
     try:
-        value = float(hours) / 8.0
+        value = float(cast(Any, hours)) / 8.0
     except (TypeError, ValueError):
         value = 2.0
     return round(max(0.001, value), 4)
@@ -253,7 +254,8 @@ def plan_from_taskplan(task_plan: dict, *, orchestrate: bool = True) -> dict:
     }
     task_plan_id = str(task_plan.get("plan_id") or "")
     engine = "spec2plan" if spec2plan_runtime.is_spec2plan_plan(task_plan) else "task-decomposition"
-    validation = task_plan.get("validation_result") if isinstance(task_plan.get("validation_result"), dict) else {}
+    raw_validation = task_plan.get("validation_result")
+    validation = raw_validation if isinstance(raw_validation, dict) else {}
     execution_ready = validation.get("execution_ready")
     if execution_ready is True:
         execution_gate = "ready"

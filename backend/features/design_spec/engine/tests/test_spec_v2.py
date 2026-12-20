@@ -10,7 +10,7 @@ from idea2req.config import Settings
 from idea2req.core_human import actions, editable
 from idea2req.design import design_errors
 from idea2req.reports import artifact_document, design_markdown, export, srs_markdown
-from idea2req.schemas import DesignSpecV2, FlowState, RequirementsSpecV2, Stage
+from idea2req.schemas import DesignHandoffV2, DesignSpecV2, FlowState, RequirementsSpecV2, Stage
 from idea2req.store import StateStore
 from idea2req.workflow import create_run, retry_failed
 from test_core_workflow import SIMPLE, EditedMock, advance, decide, reach
@@ -51,11 +51,15 @@ def test_v2_snapshot_render_and_handoff(run, tmp_path):
     srs = srs_markdown(spec, restored.specs)
     assert "所需证据" in srs and spec.requirements[0].probe in srs
     handoff = handoff_data(restored)
+    assert isinstance(handoff, DesignHandoffV2)
     assert handoff.schema_version == 2 and handoff.design_content == doc
     assert handoff.design_contracts == design and handoff.design_modules and handoff.acceptance_criteria
     assert handoff.requirements_approval_id == spec.approval_id
-    assert handoff.requirements_digest == latest(state, "requirements").digest
-    assert handoff.design_digest == latest(state, "design").digest
+    requirements_record = latest(state, "requirements")
+    design_record = latest(state, "design")
+    assert requirements_record is not None and design_record is not None
+    assert handoff.requirements_digest == requirements_record.digest
+    assert handoff.design_digest == design_record.digest
     assert handoff.traceability == design.traceability and handoff.verification_plan == design.verification_plan
     assert set(handoff.requirement_acceptance) == set(handoff.evidence_refs) == set(handoff.requirement_ids)
     export(restored, tmp_path, store)
@@ -100,11 +104,13 @@ def test_v2_edits_rebuild_contracts_and_recheck(run):
     store, start = run
     state = reach(store, start, Stage.HUMAN_APPROVAL)
     raw = editable("requirements", artifact_document(store, state, latest(state, "requirements"))[0])
+    assert raw is not None
     raw["requirements"].pop()
     with pytest.raises(ValueError, match="结构化条目"):
         decide(store, state, "edit-artifact", content=raw)
     state = reach(store, state, Stage.DESIGN_APPROVAL)
     raw = editable("design", artifact_document(store, state, latest(state, "design"))[0])
+    assert raw is not None
     raw["sections"]["custom"] = ["非法章节"]
     with pytest.raises(ValueError, match="字段和章节"):
         decide(store, state, "edit-artifact", content=raw)
@@ -162,6 +168,7 @@ def test_v2_contract_checkpoint_and_strict_plan(run):
     decide(store, state, "approve")
     state = advance(store, state, EditedMock(interrupt))
     assert state.stage == Stage.FAILED and state.metrics.invalid_outputs == 1
+    assert state.design_work is not None
     assert list(state.design_work.contracts) == [seen[0]]
     retry_failed(store, state)
 

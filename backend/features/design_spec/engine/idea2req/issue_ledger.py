@@ -48,6 +48,7 @@ def close(state, row, version, evidence, resolution):
 
 def record_review(state, limits, card):
     item = latest(state, "proposal")
+    assert item is not None
     current = proposal_sections(state.proposals[-1])
     for issue, reviewers, ids in issue_groups(card.reviews):
         if issue.status == "open":
@@ -126,7 +127,9 @@ def accept_feedback(state, stage, record):
     for row in outstanding(state, stage):
         if row.severity not in BLOCKING_SEVERITIES:
             proof = f"{record.decision_id}:{record.spec_digest}:{row.issue_id}"
-            if close(state, row, latest(state, stage).version, proof, record.note):
+            target = latest(state, stage)
+            assert target is not None
+            if close(state, row, target.version, proof, record.note):
                 row.human_override = record.decision_id
                 accepted.append(row.issue_id)
     return accepted

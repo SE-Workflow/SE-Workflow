@@ -5,4 +5,6 @@
 - ``todo.service`` 领域/服务层：业务规则、状态机、事务边界
 """
 
+from . import db, service
+
 __all__ = ["db", "service"]

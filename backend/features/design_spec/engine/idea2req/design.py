@@ -69,17 +69,20 @@ async def _draft_design_plan(flow, work: DesignWork, spec: RequirementsSpec,
                              context: dict, requirements: dict, prior: dict | None) -> tuple[DesignPlan, dict[str, str]]:
     eligible = eligible_design_exemptions(spec)
     while True:
-        if work.plan is None:
+        plan = work.plan
+        if plan is None:
             required = {key for key, decision in work.exemption_decisions.items() if decision.reason is None}
             candidates = eligible - required
             v2 = flow.state.schema_version == 2
             plan = await flow._ask("design_architect", "core_design_fixed_plan" if v2 else "core_design_plan", context | {
                 "previous": prior, "exemption_candidates": sorted(candidates),
             }, FixedDesignPlan if v2 else DesignPlan, check=lambda plan: check_design_plan(plan, spec, candidates))
-            work.plan = DesignPlan(**plan.model_dump()) if v2 else plan
-            flow._save("design_plan_saved", {"version": work.version, "modules": len(work.plan.modules)})
+            if v2:
+                plan = DesignPlan(**plan.model_dump())
+            work.plan = plan
+            flow._save("design_plan_saved", {"version": work.version, "modules": len(plan.modules)})
 
-        pending = check_design_plan(work.plan, spec, eligible)
+        pending = check_design_plan(plan, spec, eligible)
         for key in sorted(pending - work.exemption_decisions.keys()):
             decision = await flow._ask("design_architect", "core_design_exemption", {
                 "requirement": requirements[key], "scope": context["scope"], "constraints": context["constraints"],
@@ -93,7 +96,7 @@ async def _draft_design_plan(flow, work: DesignWork, spec: RequirementsSpec,
                       if key in pending and decision.reason is not None}
         rejected = sorted(pending - exemptions.keys())
         if not rejected:
-            return work.plan, exemptions
+            return plan, exemptions
         work.plan = None
         flow._save("design_plan_needs_coverage", {"version": work.version, "requirement_ids": rejected})
 
@@ -176,11 +179,17 @@ async def draft_design(flow, requirements_digest: str) -> DesignDraft:
         work.sections[section] = body.items
         flow._save("design_section_saved", {"version": version, "section": section})
 
-    cls = DesignDraftV2 if v2 else DesignDraft
-    return cls(**overview, **({"contracts": work.contracts} if v2 else {}),
-               sections=work.sections, exemptions=exemptions, change_requests=plan.change_requests,
-               modules=[DesignModuleDraft(**module.model_dump(), **work.modules[module.key].model_dump())
-                        for module in plan.modules])
+    draft_modules = [DesignModuleDraft(**module.model_dump(), **work.modules[module.key].model_dump())
+                     for module in plan.modules]
+    if v2:
+        return DesignDraftV2(
+            **overview, contracts=work.contracts, sections=work.sections, exemptions=exemptions,
+            change_requests=plan.change_requests, modules=draft_modules,
+        )
+    return DesignDraft(
+        **overview, sections=work.sections, exemptions=exemptions, change_requests=plan.change_requests,
+        modules=draft_modules,
+    )
 
 
 def build_design(state: FlowState, draft: DesignDraft) -> DesignSpec:

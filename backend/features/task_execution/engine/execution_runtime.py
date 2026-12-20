@@ -56,7 +56,8 @@ def execution_gate_reason(plan: dict, *, simulated: bool = False) -> str | None:
     if not isinstance(decomposition, dict) or not decomposition:
         return None
     validation = decomposition.get("validation_result")
-    meta = plan.get("meta") if isinstance(plan.get("meta"), dict) else {}
+    raw_meta = plan.get("meta")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
     if not isinstance(validation, dict):
         if meta.get("mock_demo"):
             return None

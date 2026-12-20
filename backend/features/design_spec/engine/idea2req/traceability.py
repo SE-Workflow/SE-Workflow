@@ -1,4 +1,5 @@
 from collections import Counter, defaultdict
+from typing import Any, cast
 
 from .evaluation import recommended_sections
 from .idea import effective_facts
@@ -23,7 +24,7 @@ def build_spec(state: FlowState, draft: RequirementsDraft | CoreRequirementsDraf
                 kind = entry.details.kind
                 counts[kind] = max(counts[kind], int(entry.requirement_id.split("-")[1]))
                 prior_ids[kind, entry.details.name.casefold()] = entry.requirement_id
-    requirements = []
+    requirements: list[Requirement] = []
     for details in draft.requirements:
         identifier = prior_ids.get((details.kind, details.name.casefold()))
         if identifier is None:
@@ -41,15 +42,18 @@ def build_spec(state: FlowState, draft: RequirementsDraft | CoreRequirementsDraf
         for card in state.scorecards for item in card.dissent
     ]
     chosen = next(option for option in proposal.options if option.option_id == proposal.recommended_option_id)
-    cls, extra = RequirementsSpec, {}
+    cls: type[RequirementsSpec] = RequirementsSpec
+    extra: dict[str, Any] = {}
     if state.schema_version == 2:
         from .spec_v2 import requirement_v2
 
-        requirements = [requirement_v2(entry, row, version, "pending_validation")
-                        for entry, row in zip(requirements, matrix.rows, strict=True)]
+        requirements = cast(list[Requirement], [
+            requirement_v2(entry, row, version, "pending_validation")
+            for entry, row in zip(requirements, matrix.rows, strict=True)
+        ])
         cls, extra = RequirementsSpecV2, {"schema_version": 2}
     sources = {key: fact for key, (_, fact) in effective_facts(state).items()} if proposal.source_links else {}
-    return cls(
+    return cast(Any, cls)(
         **extra,
         version=version, proposal_version=scorecard.proposal_version, run_mode=state.mode, run_id=state.run_id,
         requirements=requirements,
@@ -129,8 +133,12 @@ def build_matrix(state: FlowState, requirements: list[Requirement], spec_version
         linked_decisions = explicit_decisions | {
             key for key, item in decisions.items() if item.human_decision_id in human_ids
         }
-        human_ids.update(decisions[key].human_decision_id for key in linked_decisions
-                         if decisions[key].human_decision_id in human)
+        human_ids.update(
+            decision_id
+            for key in linked_decisions
+            if (decision_id := decisions[key].human_decision_id) is not None
+            and decision_id in human
+        )
         reviews = req_sources & review_sections.keys()
         row_errors = []
         if not (explicit_decisions or human_ids or direct_ids):

@@ -66,6 +66,7 @@ python app.py
 - M6 通用契约与集成测试位于 `tests/quality_gate/`，直接覆盖产品实现 `backend/shared/engine/agent_document.py`、`agent_orchestrator` 和 `backend/features/task_execution/engine/execution_runtime.py`。
 - 已纳入 M2/M3/M4 参考实现：`reference/m2_m4/taskdoc/`、`reference/m2_m4/assign/`、`reference/m2_m4/executor/`，供 M6 契约测试使用，后续可替换为真实实现。
 - 平台测试：`python -m pytest tests/platform tests/vendor -q`；M1/M5 测试在各自 `backend/features/.../engine/tests/`；完整门禁：`python tests/quality_gate/run_all.py`。最近验证结果见 [测试说明](tests/quality_gate/README.md)。
+- 类型检查：`npx pyright` 检查项目代码；检查范围、纳入/排除目录与第三方例外见 [Pyright/Pylance 类型检查范围](docs/architecture/pyright.md)。
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。

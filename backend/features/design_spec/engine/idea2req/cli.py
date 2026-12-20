@@ -176,18 +176,21 @@ def describe_wait(state: FlowState, directory: Path) -> None:
     if is_core(state):
         from .core_human import gate
 
-        if view := gate(state):
+        view = gate(state)
+        if view:
             print(f"当前工件 {view['artifact_id']} · 版本 {view['version']} · 运行修订 {view['revision']}")
             for finding in view["validation_result"]:
                 print(f"  - {finding}")
-        if state.stage in {Stage.PROPOSAL_APPROVAL, Stage.REVIEW_APPROVAL, Stage.DESIGN_APPROVAL}:
+        if view and state.stage in {Stage.PROPOSAL_APPROVAL, Stage.REVIEW_APPROVAL, Stage.DESIGN_APPROVAL}:
             print(f"审阅 {directory / (view['kind'] + '.md')}")
-    if state.stage == Stage.WAITING_FOR_USER:
+    if state.stage == Stage.WAITING_FOR_USER and state.brief is not None:
         print(f"想法完备度 {state.brief.completeness:.0%}，请补充以下信息。")
         for question in state.brief.questions.values():
             print(f"  - {question}")
     elif state.stage == Stage.HUMAN_ESCALATION and state.escalation == "discussion":
         item = state.agenda_item
+        if item is None:
+            return
         print(f"{item.agenda_id} {item.title} 需要人工裁决 · {item.stop_reason}")
         for note in state.round_notes:
             print(f"  - {note}")
@@ -361,8 +364,10 @@ def _run(args) -> int:
 
 def main(argv=None) -> int:
     if sys.platform == "win32":
-        sys.stdout.reconfigure(encoding="utf-8")
-        sys.stderr.reconfigure(encoding="utf-8")
+        for stream in (sys.stdout, sys.stderr):
+            reconfigure = getattr(stream, "reconfigure", None)
+            if reconfigure is not None:
+                reconfigure(encoding="utf-8")
     args = parser().parse_args(argv)
     try:
         return _run(args)

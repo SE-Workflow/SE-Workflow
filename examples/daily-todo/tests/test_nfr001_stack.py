@@ -375,12 +375,6 @@ class NoLoginTests(unittest.TestCase):
         for token in ["UNAUTHORIZED", "FORBIDDEN"]:
             self.assertNotIn(token, contract, f"契约不应定义鉴权错误码：{token}")
 
-    def test_no_auth_related_error_codes(self):
-        """错误码表中不存在鉴权类错误码（UNAUTHORIZED / FORBIDDEN）。"""
-        code = code_only("app.py") + code_only("todo/service.py")
-        for token in ["UNAUTHORIZED", "FORBIDDEN", "AUTH_REQUIRED", "LOGIN_REQUIRED"]:
-            self.assertNotIn(token, code, f"不应存在鉴权错误码：{token}")
-
     def test_no_user_table_in_schema(self):
         schema = read("todo/schema.sql").lower()
         for token in ["user", "account", "session", "token", "password", "role"]:
@@ -658,7 +652,7 @@ class NoCollaborationTests(unittest.TestCase):
             rules = {
                 (rule.rule, method)
                 for rule in app.url_map.iter_rules()
-                for method in rule.methods
+                for method in (rule.methods or ())
                 if method not in {"HEAD", "OPTIONS"}
             }
         finally:

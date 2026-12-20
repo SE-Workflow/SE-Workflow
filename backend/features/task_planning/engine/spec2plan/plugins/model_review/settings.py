@@ -172,7 +172,11 @@ def normalize_base_url(value: Any) -> str:
     return raw.rstrip("/")
 
 
-def _fields(value: Any, allowed: set[str], required: set[str] = frozenset()) -> dict[str, Any]:
+def _fields(
+    value: Any,
+    allowed: set[str],
+    required: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ModelSettingsError(400, "invalid_object", "请求必须是普通 JSON 对象。")
     unknown = set(value) - allowed
@@ -423,7 +427,7 @@ class ModelSettingsStore:
                 "key_storage": "AES-256-GCM",
             }
 
-    def resolve(self, provider_id: str | None = None) -> dict[str, Any]:
+    def resolve(self, provider_id: str | None = None) -> dict[str, Any] | None:
         with self._lock:
             state = self._load()
             target = provider_id if provider_id is not None else state["active_provider"]
@@ -582,6 +586,12 @@ class ModelSettingsStore:
                 }
                 if not provider["api_key"] and not _is_local(provider["base_url"]):
                     raise ModelSettingsError(400, "missing_api_key", "远程模型服务必须填写 API Key。")
+            if provider is None:
+                raise ModelSettingsError(
+                    409,
+                    "model_not_configured",
+                    "未选择可用的模型服务；请先在 /api/v1/model-providers 配置模型服务。",
+                )
             try:
                 response = chat_completion(
                     provider,

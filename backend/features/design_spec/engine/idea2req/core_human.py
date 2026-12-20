@@ -65,6 +65,7 @@ def _gate_actions(state) -> tuple[str, ...]:
         return (*approve, "edit-artifact", "reject-spec", "reject-solution", "cancel")
     if state.stage == Stage.DESIGN_APPROVAL:
         item = latest(state, "design")
+        assert item is not None
         review = state.design_reviews.get(item.digest)
         checked = state.schema_version == 1 or (review is not None and not review.findings)
         approve = ("approve-design",) if checked and not item.validation_result else ()
@@ -181,16 +182,20 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         target = Stage.DISCUSSION
     elif action in {"decide", "defer"}:
         agenda = state.agenda_item
+        assert agenda is not None
+        assert item is not None
         basis = [entry.utterance_id for entry in discussion_transcript(state, agenda) if entry.round == agenda.rounds]
         finish_agenda(state, agenda, "human" if action == "decide" else "deferred",
                       note if action == "decide" else None, basis, record)
         item.approval_info = record
         target = Stage.DISCUSSION
     elif action == "approve-proposal":
+        assert item is not None
         item.status, item.approval_info = "approved", record
         state.proposal_feedback.clear()
         target = Stage.INDEPENDENT_REVIEW
     elif action == "approve-review":
+        assert item is not None
         if not passed_current_review(state) or any(issue.severity in BLOCKING_SEVERITIES
                                                   for issue in state.scorecards[-1].open_review_issues):
             raise ValueError("未解决的阻断或重大问题禁止进入需求规格")
@@ -199,6 +204,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         state.accepted_feedback.append(record)
         target = Stage.REQUIREMENTS_GENERATION
     elif action == "approve":
+        assert item is not None
         spec = state.specs[-1]
         check = require_current(state, "requirements_review", approved=False)
         if (check.validation_result or check.input_artifacts[0].artifact_id != item.artifact_id
@@ -214,6 +220,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         state.design_feedback.clear()
         target = Stage.DESIGN_GENERATION
     elif action == "approve-design":
+        assert item is not None
         if design_errors(state.designs[-1], state.specs[-1]):
             raise ValueError("当前设计规格仍有错误或需求变更待处理")
         item.status, item.approval_info = "approved", record
@@ -221,6 +228,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         publish(state, "handoff", status="approved", approval=record)
         target = Stage.COMPLETED
     elif action == "edit-artifact":
+        assert item is not None
         if not isinstance(content, dict):
             raise ValueError("请提交可编辑的结构化内容对象")
         if state.schema_version == 2 and item.kind in {"requirements", "design"}:
@@ -257,6 +265,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         state.proposal_feedback = [note]
         target = Stage.IDEA_CLARIFICATION
     elif action in {"reject-proposal", "reject-review", "reject-solution"}:
+        assert item is not None
         invalidate(state, item, "rejected")
         if action == "reject-solution":
             invalidate(state, require_current(state, "proposal"), "rejected")
@@ -265,26 +274,32 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         target = Stage.SOLUTION_REVISION
     elif action in {"reject-spec", "revise-spec"}:
         requirements = latest(state, "requirements")
+        assert requirements is not None
         invalidate(state, requirements, "rejected" if action == "reject-spec" else "stale")
         if action == "reject-spec":
             set_status(state.specs[-1], "rejected")
         state.spec_feedback = [note]
         target = Stage.REQUIREMENTS_GENERATION
     elif action in {"reject-design", "revise-design"}:
+        assert item is not None
         invalidate(state, item, "rejected" if action == "reject-design" else "stale")
         state.design_feedback = [note]
         target = Stage.DESIGN_GENERATION
     else:
         target = Stage.CANCELLED
+    if action != "cancel":
+        assert item is not None
     if action != "approve-design":
         state.human_decisions.append(record)
     event = record.model_dump(mode="json") | {"from": previous}
     if action in REOPEN:
         event["reopen"] = reopen(state, limits, REOPEN[action], item, original)
     if action == "edit-artifact":
+        assert item is not None
         observe(state, limits, item.kind, item, "human", record.decision_id, note,
                 [record.decision_id], "non_blocking")
     if action in {"approve-proposal", "approve-review", "approve", "approve-design", "accept-idea", "decide"}:
+        assert item is not None
         event["accepted_issue_ids"] = accept_feedback(state, item.kind, record)
     if action == "approve-proposal":
         # A return to the idea or discussion can complete without another manual gate there.

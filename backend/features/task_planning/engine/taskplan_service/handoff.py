@@ -111,7 +111,8 @@ def _requirement_facts(spec: dict[str, Any] | None) -> list[RequirementFact]:
         requirement_id = _clean(raw.get("requirement_id") or raw.get("id"))
         if not requirement_id:
             continue
-        details = raw.get("details") if isinstance(raw.get("details"), dict) else {}
+        raw_details = raw.get("details")
+        details = raw_details if isinstance(raw_details, dict) else {}
         acceptance: list[dict[str, Any]] = []
         for item in raw.get("tests") or []:
             if not isinstance(item, dict):
@@ -167,7 +168,8 @@ def build_context(
     """
     handoff = handoff if isinstance(handoff, dict) else {}
     spec = spec if isinstance(spec, dict) else {}
-    overview = spec.get("overview") if isinstance(spec.get("overview"), dict) else {}
+    raw_overview = spec.get("overview")
+    overview = raw_overview if isinstance(raw_overview, dict) else {}
 
     modules: list[DesignModule] = []
     design_derived = False
@@ -396,7 +398,8 @@ def context_to_payload(context: HandoffContext) -> dict[str, Any]:
 def context_from_payload(payload: dict[str, Any] | None) -> HandoffContext:
     """从已保存的 TaskPlan.source.context 完整还原上下文（编辑后重排）。"""
     payload = payload if isinstance(payload, dict) else {}
-    handoff = payload.get("design_handoff") if isinstance(payload.get("design_handoff"), dict) else {}
+    raw_handoff = payload.get("design_handoff")
+    handoff = raw_handoff if isinstance(raw_handoff, dict) else {}
     raw_requirements = payload.get("requirements_context") or payload.get("requirements") or []
     requirements = []
     for raw in raw_requirements:
@@ -454,8 +457,8 @@ def context_from_payload(payload: dict[str, Any] | None) -> HandoffContext:
         source_encoding=_clean(payload.get("source_encoding") or "utf-8"),
         source_spec_version=_clean(payload.get("source_spec_version") or "unversioned"),
         source_metadata=(
-            dict(payload.get("source_metadata"))
-            if isinstance(payload.get("source_metadata"), dict)
+            dict(raw_source_metadata)
+            if isinstance((raw_source_metadata := payload.get("source_metadata")), dict)
             else {}
         ),
     )

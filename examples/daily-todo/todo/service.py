@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from datetime import datetime
+from typing import cast
 
 from . import db
 
@@ -197,7 +198,7 @@ def create_task(payload: dict, db_path=None) -> dict:
                 (title, note, remind_at, 1 if completed else 0, ts, ts),
             )
             new_id = cur.lastrowid
-        return row_to_task(_require(conn, new_id))
+        return row_to_task(_require(conn, cast(int, new_id)))
     except sqlite3.Error as exc:  # pragma: no cover
         raise StorageError() from exc
     finally:

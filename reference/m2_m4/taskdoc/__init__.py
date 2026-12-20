@@ -22,8 +22,6 @@ def _requirement_coverage(docs, requirement_ids):
 
 
 def _build_task_plan_docs(task_plan):
-    from backend.app.documents.markdown import render
-
     modules = {module["module_id"]: module["title"] for module in task_plan["modules"]}
     tasks = task_plan["tasks"]
     task_ids = {task["task_id"] for task in tasks}
@@ -47,11 +45,12 @@ def _build_task_plan_docs(task_plan):
         })
     # 序图计划的需求归属取自生成时绑定的审批规格。
     requirement_ids = [requirement["id"] for requirement in task_plan["source"]["requirements"]]
-    return {
+    result = {
         "docs": docs,
         "coverage": _requirement_coverage(docs, requirement_ids),
-        "markdown": render(task_plan),
     }
+    result["markdown"] = render_markdown(result)
+    return result
 
 
 def build_task_docs(plan, spec=None):

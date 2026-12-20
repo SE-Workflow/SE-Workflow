@@ -12,8 +12,10 @@ NFR-001 约束：只依赖 Flask 与标准库（SQLite 走 ``sqlite3``），不�
 from __future__ import annotations
 
 import os
+from typing import cast
 
 from flask import Flask, jsonify, render_template, request
+from flask.json.provider import DefaultJSONProvider
 
 from todo import db, service
 from todo.service import TodoError
@@ -52,7 +54,7 @@ def create_app(config: dict | None = None) -> Flask:
     """应用工厂：``config`` 可注入 ``db_path``（测试用临时文件）。"""
     app = Flask(__name__)
     app.config["JSON_AS_ASCII"] = False
-    app.json.ensure_ascii = False
+    cast(DefaultJSONProvider, app.json).ensure_ascii = False
     app.config["DB_PATH"] = db.resolve_db_path((config or {}).get("db_path"))
     app.config["HOST"] = DEFAULT_HOST
     app.config["PORT"] = DEFAULT_PORT
