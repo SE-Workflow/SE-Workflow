@@ -4,7 +4,15 @@ import json
 from hashlib import sha256
 
 from .approval import approval_record, frozen_spec_errors, spec_digest
-from .schemas import ArtifactKind, ArtifactRecord, ArtifactRef, DesignHandoff, FlowState, HumanDecision
+from .schemas import (
+    ArtifactKind,
+    ArtifactRecord,
+    ArtifactRef,
+    ArtifactStatus,
+    DesignHandoff,
+    FlowState,
+    HumanDecision,
+)
 
 PREFIXES = {
     "idea": "IDEA", "discussion": "DISC", "proposal": "SP", "review": "SC",
@@ -72,10 +80,11 @@ def handoff_data(state: FlowState) -> DesignHandoff:
     )
 
 
-def structured_data(state: FlowState, item: ArtifactRef) -> dict:
+def structured_data(state: FlowState, item: ArtifactRecord) -> dict:
     kind, index = item.kind, item.version - 1
     if kind == "idea":
-        return {"raw_idea": state.raw_idea, "brief": state.brief.model_dump(mode="json"),
+        return {"raw_idea": state.raw_idea,
+                "brief": state.brief.model_dump(mode="json") if state.brief is not None else None,
                 "supplements": [d.note for d in state.human_decisions if d.action == "clarify"],
                 "ruling": state.idea_ruling.model_dump(mode="json") if state.idea_ruling else None}
     if kind == "discussion":
@@ -105,7 +114,7 @@ def content_digest(state: FlowState, artifact: ArtifactRecord) -> str:
     return fingerprint(data)
 
 
-def invalidate(state: FlowState, item: ArtifactRecord, status: str = "stale") -> None:
+def invalidate(state: FlowState, item: ArtifactRecord, status: ArtifactStatus = "stale") -> None:
     """Invalidate by exact version references. Keep approval receipts on historical versions."""
     item.status = status
     affected = {item.artifact_id}
@@ -116,7 +125,7 @@ def invalidate(state: FlowState, item: ArtifactRecord, status: str = "stale") ->
                 other.status = "stale"
 
 
-def publish(state: FlowState, kind: ArtifactKind, *, status: str = "draft",
+def publish(state: FlowState, kind: ArtifactKind, *, status: ArtifactStatus = "draft",
             errors: list[str] | None = None, approval: HumanDecision | None = None) -> ArtifactRecord:
     prior = latest(state, kind)
     number = prior.version + 1 if prior else 1

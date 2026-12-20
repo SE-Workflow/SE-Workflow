@@ -141,13 +141,13 @@ class Speech(Model):
 
 
 class ProposalSpeech(Speech):
-    stance: ProposalStance
-    position: Literal["accept"]
+    stance: ProposalStance  # pyright: ignore[reportIncompatibleVariableOverride]
+    position: Literal["accept"]  # pyright: ignore[reportGeneralTypeIssues, reportIncompatibleVariableOverride]
 
 
 class ChallengeSpeech(Speech):
-    stance: ChallengeStance
-    position: Position
+    stance: ChallengeStance  # pyright: ignore[reportIncompatibleVariableOverride]
+    position: Position  # pyright: ignore[reportGeneralTypeIssues, reportIncompatibleVariableOverride]
 
 
 class Utterance(Speech):
@@ -899,7 +899,7 @@ class MappingAssessment(Model):
 
 
 class MappingEvidenceFinding(MappingFinding):
-    kind: Literal["missing_link", "missing_coverage", "conflict", "unsupported_commitment", "irrelevant_evidence"]
+    kind: Literal["missing_link", "missing_coverage", "conflict", "unsupported_commitment", "irrelevant_evidence"]  # pyright: ignore[reportIncompatibleVariableOverride]
     evidence_ids: list[Text] = Field(default_factory=list, description="可直接补引的正文证据，或问题涉及的现有引用")
 
 
@@ -994,8 +994,8 @@ class RequirementsSpec(SpecSections):
     run_id: Text | None = None
     validation_digest: str | None = None
     # Historical SRSs include both fields. New SRSs put implementation details in DesignSpec.
-    interaction: Interaction | None = None
-    technical: TechnicalDesign | None = None
+    interaction: Interaction | None = None  # pyright: ignore[reportIncompatibleVariableOverride]
+    technical: TechnicalDesign | None = None  # pyright: ignore[reportIncompatibleVariableOverride]
     business_rules: list[Text] = Field(default_factory=list)
     data_requirements: list[Text] = Field(default_factory=list)
     external_interfaces: list[Text] = Field(default_factory=list)

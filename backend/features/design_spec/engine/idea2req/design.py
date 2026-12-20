@@ -67,15 +67,17 @@ async def _draft_design_plan(flow, work: DesignWork, spec: RequirementsSpec,
                              context: dict, requirements: dict, prior: dict | None) -> tuple[DesignPlan, dict[str, str]]:
     eligible = eligible_design_exemptions(spec)
     while True:
-        if work.plan is None:
+        plan = work.plan
+        if plan is None:
             required = {key for key, decision in work.exemption_decisions.items() if decision.reason is None}
             candidates = eligible - required
-            work.plan = await flow._ask("design_architect", "core_design_plan", context | {
+            plan = await flow._ask("design_architect", "core_design_plan", context | {
                 "previous": prior, "exemption_candidates": sorted(candidates),
             }, DesignPlan, check=lambda plan: check_design_plan(plan, spec, candidates))
-            flow._save("design_plan_saved", {"version": work.version, "modules": len(work.plan.modules)})
+            work.plan = plan
+            flow._save("design_plan_saved", {"version": work.version, "modules": len(plan.modules)})
 
-        pending = check_design_plan(work.plan, spec, eligible)
+        pending = check_design_plan(plan, spec, eligible)
         for key in sorted(pending - work.exemption_decisions.keys()):
             decision = await flow._ask("design_architect", "core_design_exemption", {
                 "requirement": requirements[key], "scope": context["scope"], "constraints": context["constraints"],
@@ -89,7 +91,7 @@ async def _draft_design_plan(flow, work: DesignWork, spec: RequirementsSpec,
                       if key in pending and decision.reason is not None}
         rejected = sorted(pending - exemptions.keys())
         if not rejected:
-            return work.plan, exemptions
+            return plan, exemptions
         work.plan = None
         flow._save("design_plan_needs_coverage", {"version": work.version, "requirement_ids": rejected})
 

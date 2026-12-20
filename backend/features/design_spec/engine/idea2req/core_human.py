@@ -46,7 +46,9 @@ def actions(state) -> tuple[str, ...]:
         approve = ("approve",) if check and not check.validation_result else ()
         return (*approve, "edit-artifact", "reject-spec", "reject-solution", "cancel")
     if state.stage == Stage.DESIGN_APPROVAL:
-        approve = () if latest(state, "design").validation_result else ("approve-design",)
+        design = latest(state, "design")
+        assert design is not None
+        approve = () if design.validation_result else ("approve-design",)
         return (*approve, "edit-artifact", "reject-design", "revise-spec", "cancel")
     if state.stage == Stage.COMPLETED:
         return ("revise-design", "revise-spec")
@@ -132,16 +134,20 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         target = Stage.DISCUSSION
     elif action in {"decide", "defer"}:
         agenda = state.agenda_item
+        assert agenda is not None
+        assert item is not None
         basis = [entry.utterance_id for entry in discussion_transcript(state, agenda) if entry.round == agenda.rounds]
         finish_agenda(state, agenda, "human" if action == "decide" else "deferred",
                       note if action == "decide" else None, basis, record)
         item.approval_info = record
         target = Stage.DISCUSSION
     elif action == "approve-proposal":
+        assert item is not None
         item.status, item.approval_info = "approved", record
         state.proposal_feedback.clear()
         target = Stage.INDEPENDENT_REVIEW
     elif action == "approve-review":
+        assert item is not None
         if not passed_current_review(state) or any(issue.severity in BLOCKING_SEVERITIES
                                                   for issue in state.scorecards[-1].open_review_issues):
             raise ValueError("未解决的阻断或重大问题禁止进入需求规格")
@@ -150,6 +156,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         state.accepted_feedback.append(record)
         target = Stage.REQUIREMENTS_GENERATION
     elif action == "approve":
+        assert item is not None
         spec = state.specs[-1]
         check = require_current(state, "requirements_review", approved=False)
         if (check.validation_result or check.input_artifacts[0].artifact_id != item.artifact_id
@@ -164,6 +171,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         state.design_feedback.clear()
         target = Stage.DESIGN_GENERATION
     elif action == "approve-design":
+        assert item is not None
         if design_errors(state.designs[-1], state.specs[-1]):
             raise ValueError("当前设计规格仍有错误或需求变更待处理")
         item.status, item.approval_info = "approved", record
@@ -171,6 +179,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         publish(state, "handoff", status="approved", approval=record)
         target = Stage.COMPLETED
     elif action == "edit-artifact":
+        assert item is not None
         if not isinstance(content, dict):
             raise ValueError("请提交可编辑的结构化内容对象")
         if item.kind == "proposal":
@@ -204,6 +213,7 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         state.review_revisions = 0
         target = Stage.IDEA_CLARIFICATION
     elif action in {"reject-proposal", "reject-review", "reject-solution"}:
+        assert item is not None
         invalidate(state, item, "rejected")
         if action == "reject-solution":
             invalidate(state, require_current(state, "proposal"), "rejected")
@@ -213,12 +223,14 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         target = Stage.SOLUTION_REVISION
     elif action in {"reject-spec", "revise-spec"}:
         requirements = latest(state, "requirements")
+        assert requirements is not None
         invalidate(state, requirements, "rejected" if action == "reject-spec" else "stale")
         if action == "reject-spec":
             state.specs[-1].status = "rejected"
         state.spec_feedback, state.spec_revisions = [note], 0
         target = Stage.REQUIREMENTS_GENERATION
     elif action in {"reject-design", "revise-design"}:
+        assert item is not None
         invalidate(state, item, "rejected" if action == "reject-design" else "stale")
         state.design_feedback = [note]
         target = Stage.DESIGN_GENERATION

@@ -1,6 +1,7 @@
 """Stage handlers for the six-stage workflow, dispatched by Workflow.run."""
 
 from functools import partial
+from typing import Any, cast
 
 from . import core_meetings
 from .approval import spec_digest, spec_integrity_errors
@@ -20,8 +21,9 @@ from .schemas import (
     CoreNonfunctionalRequirement, CoreNonfunctionalRequirementContent, CoreProposalDraft, CoreProposalLinks,
     CoreRequirementPlanBatch, CoreRequirementsDraft, FunctionalRequirement, FunctionalRequirementBatch,
     FunctionalRequirementContent, GateAssessment, IdeaDraft, IssueReviewResult, NonfunctionalRequirementBatch,
-    RequirementPlan, RequirementsBody, RequirementsWork, SolutionDraft, SolutionEvidenceLinks, SolutionOutline,
-    SolutionPatch, SolutionProposal, Stage,
+    RequirementPlan, RequirementDraft, RequirementsBody, RequirementsWork, SolutionDraft,
+    SolutionEvidenceLinks, SolutionOutline, SolutionPatch, SolutionProposal, Stage, DecisionLink,
+    IssuePlan, SourceLink,
 )
 from .specification import RequirementLink, index_requirement_links, resolve_requirement_links
 from .traceability import build_spec, trace_sections
@@ -102,9 +104,13 @@ async def proposal(flow) -> None:
         nonlocal candidate
         linked = SolutionDraft(
             **body,
-            decision_links=mapping_rows_from_evidence(reply.decision_evidence or {}, evidence, "decision_id", decision_ids),
-            source_links=mapping_rows_from_evidence(reply.source_evidence or {}, evidence, "source_id", set(facts)),
-            issue_plans=reply.issue_plans,
+            decision_links=cast(list[DecisionLink], mapping_rows_from_evidence(
+                reply.decision_evidence or {}, evidence, "decision_id", decision_ids
+            )),
+            source_links=cast(list[SourceLink], mapping_rows_from_evidence(
+                reply.source_evidence or {}, evidence, "source_id", set(facts)
+            )),
+            issue_plans=cast(list[IssuePlan], reply.issue_plans),
             review_responses=[row for row in reply.review_responses if row.review_id in review_ids],
         )
         candidate = proposal_candidate(state, linked)
@@ -186,6 +192,7 @@ async def revise_proposal(flow) -> None:
         await proposal(flow)
         return
 
+    assert review is not None
     allowed = set().union(*remediation.values())
     original = proposal_sections(previous)
     indexed, evidence = index_section_evidence(original)
@@ -238,6 +245,7 @@ async def revise_proposal(flow) -> None:
             flow._move(Stage.REVIEW_APPROVAL, reason=str(exc))
             return
         raise
+    assert candidate is not None
     save_proposal(state, candidate)
     flow._move(Stage.SOLUTION_VALIDATION, version=candidate.version, sections=candidate.revised_sections)
 
@@ -287,7 +295,12 @@ def save_requirements(state, draft: CoreRequirementsDraft) -> None:
     publish(state, "requirements")
 
 
-async def _draft_requirements_batch(flow, work: RequirementsWork, data: dict, links: dict[str, RequirementLink]):
+async def _draft_requirements_batch(
+    flow,
+    work: RequirementsWork,
+    data: dict,
+    links: dict[str, RequirementLink],
+) -> list[RequirementDraft]:
     state, kind = flow.state, data["kind"]
     if kind == "FR":
         batch_schema, item_schema = FunctionalRequirementBatch, FunctionalRequirement
@@ -316,7 +329,7 @@ async def _draft_requirements_batch(flow, work: RequirementsWork, data: dict, li
             work.core_plans[kind] = bind(planned.items, RequirementPlan)
             flow._save("requirements_plan_saved", {"version": work.version, "kind": kind, "total": len(planned.items)})
         else:
-            return bind(batch.requirements, item_schema)
+            return cast(list[RequirementDraft], bind(batch.requirements, item_schema))
 
     plan = work.core_plans[kind]
     completed = work.core_batches.setdefault(kind, [])
@@ -334,7 +347,7 @@ async def _draft_requirements_batch(flow, work: RequirementsWork, data: dict, li
         })
 
         content = await flow._ask("requirements_engineer", "core_srs_item", payload, content_schema, retry_as_fields=True)
-        draft = item_schema(**content.model_dump(), kind=kind, name=item.name,
+        draft = cast(Any, item_schema)(**content.model_dump(), kind=kind, name=item.name,
                             source_ids=item.source_ids, solution_sections=item.solution_sections)
         check_requirements(state, [draft])
         completed.append(draft)

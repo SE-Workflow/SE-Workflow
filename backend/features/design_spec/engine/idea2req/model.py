@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from functools import lru_cache
 from time import monotonic
-from typing import TypeVar
+from typing import Any, TypeVar, cast
 from urllib.parse import urlsplit
 
 from autogen_agentchat.agents import AssistantAgent
@@ -275,6 +275,8 @@ class ModelGateway:
         correction = ""
         field_mode = fields_first
         properties = schema_json["properties"] if fields_first or retry_as_fields else {}
+        parsed: Any | None = None
+        failure: type[ModelFailure] = ModelFailure
         for attempt in range(1, self.settings.retries + 2):
             timeout = self.settings.timeout_seconds
             constrained = remaining() if remaining else None
@@ -367,7 +369,8 @@ class ModelGateway:
                 event["error"] = error
             on_call(event)
             if event["outcome"] == "ok":
-                return parsed
+                assert parsed is not None
+                return cast(Output, parsed)
             if remaining:
                 remaining()
             if failure is ModelTimeout and not retry_timeouts:

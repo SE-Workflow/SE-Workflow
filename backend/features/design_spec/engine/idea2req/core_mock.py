@@ -3,6 +3,7 @@
 import re
 
 from .mock import FACTS, TOPICS, idea, option, requirement_examples, requirements_sections
+from .schemas import Topic
 
 LABELS = {
     "项目": "title", "名称": "title", "背景": "background", "目标": "goals", "用户": "target_users",
@@ -40,9 +41,13 @@ def course(data):
 
 
 def agenda(data):
-    topics = ["user_needs", "feasibility", "risks"] if course(data) else ["scope", "acceptance", "feasibility"]
+    topics: list[Topic] = (
+        [Topic.USER_NEEDS, Topic.FEASIBILITY, Topic.RISKS]
+        if course(data)
+        else [Topic.SCOPE, Topic.ACCEPTANCE, Topic.FEASIBILITY]
+    )
     if not course(data) and values(data, "constraints"):
-        topics += ["constraints"]
+        topics += [Topic.CONSTRAINTS]
     lower, upper = data["topic_range"]
     topics += [topic for topic in TOPICS if topic not in topics][:max(0, lower - len(topics))]
     rows = []
@@ -50,10 +55,11 @@ def agenda(data):
               "constraints": "constraints", "risks": "constraints"}
     for topic in topics[:upper]:
         title, question, _, _ = TOPICS[topic]
-        refs = [key for key, fact in data["facts"].items() if fact["field"] == fields.get(topic, "goals")]
+        refs = [key for key, fact in data["facts"].items()
+                if fact["field"] == fields.get(topic.value, "goals")]
         if not course(data):
             question = f"怎样在首版处理{title}？"
-        rows.append({"topic": topic, "title": title, "question": question, "source_ids": refs})
+        rows.append({"topic": topic.value, "title": title, "question": question, "source_ids": refs})
     return {"items": rows}
 
 

@@ -1,4 +1,5 @@
 from datetime import timedelta, timezone
+from typing import Any, Literal, cast
 
 from .approval import spec_digest, spec_integrity_errors
 from .config import Settings
@@ -19,7 +20,11 @@ def discussion_transcript(state: FlowState, item: AgendaItem) -> list[Utterance]
     return [turn for turn in state.meeting.transcript if turn.agenda_item == item.agenda_id]
 
 
-def finish_agenda(state: FlowState, item: AgendaItem, mode: str, decision: str | None,
+def finish_agenda(
+    state: FlowState,
+    item: AgendaItem,
+    mode: Literal["consensus", "vote", "chair", "human", "deferred"],
+    decision: str | None,
                   basis: list[str], response: HumanDecision | None = None, *,
                   assessment: ConsensusAssessment | None = None) -> None:
     transcript = discussion_transcript(state, item)
@@ -61,6 +66,7 @@ def finish_agenda(state: FlowState, item: AgendaItem, mode: str, decision: str |
         add_issue(response.note if response else item.question, [], False)
 
     if decision is not None:
+        assert mode != "deferred"
         state.meeting.consensus.append(ConsensusRecord(
             decision_id=f"DEC-{item.agenda_id[3:]}", agenda_id=item.agenda_id, decision=decision,
             proposal_version=item.rounds, basis=basis, dissent_ids=dissent_ids,
@@ -98,9 +104,11 @@ def actions(state: FlowState) -> tuple[str, ...]:
         return ("clarify", "cancel")
     if state.stage == Stage.HUMAN_ESCALATION and state.escalation == "discussion":
         if Settings.for_run(state.configuration).workflow.mode == "lightweight":
+            agenda = state.agenda_item
+            assert agenda is not None
             critical = (state.round_constraints or any(question.critical for question in state.round_open_questions)
                         or any(is_objection(turn) and turn.utterance_id not in state.resolved_objections
-                               for turn in discussion_transcript(state, state.agenda_item)))
+                               for turn in discussion_transcript(state, agenda)))
             if critical:
                 return ("decide", "cancel")
         return ("decide", "defer", "cancel")
@@ -133,6 +141,7 @@ def review_change_requests(state: FlowState) -> list[dict]:
 
 
 def confirm_review_change(state: FlowState, response: HumanDecision, issue: ReviewIssue) -> None:
+    assert issue.change_request is not None
     source_ids = list(dict.fromkeys(issue.change_request.source_ids))
     agenda_id = f"AG-{len(state.meeting.agenda) + 1:03}"
     state.meeting.agenda.append(AgendaItem(
@@ -166,10 +175,13 @@ def respond(store: StateStore, state: FlowState, action: str, actor: str,
     previous = state.stage
     target = previous.value
     digest = None
+    spec: RequirementsSpec | None = None
     if action == "clarify":
         target = state.meeting.idea_id
     elif action in {"decide", "defer"}:
-        target = state.agenda_item.agenda_id
+        agenda = state.agenda_item
+        assert agenda is not None
+        target = agenda.agenda_id
     elif action == "revise-review":
         target = state.proposals[-1].proposal_id
     elif action == "decide-review":
@@ -184,7 +196,7 @@ def respond(store: StateStore, state: FlowState, action: str, actor: str,
         if action == "approve":
             digest = approved_draft_digest(store, state, spec)
     decision = HumanDecision(
-        decision_id=f"HD-{len(state.human_decisions) + 1:03}", action=action,
+        decision_id=f"HD-{len(state.human_decisions) + 1:03}", action=cast(Any, action),
         actor=actor, note=note, target=target, spec_digest=digest,
     )
     state.human_decisions.append(decision)
@@ -192,6 +204,7 @@ def respond(store: StateStore, state: FlowState, action: str, actor: str,
         move(state, Stage.IDEA_CLARIFICATION)
     elif action in {"decide", "defer"}:
         item = state.agenda_item
+        assert item is not None
         basis = [turn.utterance_id for turn in discussion_transcript(state, item) if turn.round == item.rounds]
         if action == "decide":
             finish_agenda(state, item, "human", decision.note, basis, decision)
@@ -210,6 +223,7 @@ def respond(store: StateStore, state: FlowState, action: str, actor: str,
             state.solution_reason = f"落实人工确认的变更 {decision.decision_id}"
         move(state, Stage.SOLUTION_REVISION)
     elif action == "approve":
+        assert spec is not None
         spec.status = "frozen"
         spec.approval_id = decision.decision_id
         spec.run_id = state.run_id
@@ -221,6 +235,7 @@ def respond(store: StateStore, state: FlowState, action: str, actor: str,
         state.spec_revisions = 0
         move(state, Stage.REQUIREMENTS_GENERATION)
     elif action in {"reject-spec", "reject-solution"}:
+        assert spec is not None
         spec.status = "rejected"
         spec.human_decisions.append(decision)
         state.spec_feedback = [decision.note]

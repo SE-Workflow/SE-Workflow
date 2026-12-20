@@ -117,8 +117,12 @@ def build_matrix(state: FlowState, requirements: list[Requirement], spec_version
         linked_decisions = explicit_decisions | {
             key for key, item in decisions.items() if item.human_decision_id in human_ids
         }
-        human_ids.update(decisions[key].human_decision_id for key in linked_decisions
-                         if decisions[key].human_decision_id in human)
+        human_ids.update(
+            decision_id
+            for key in linked_decisions
+            if (decision_id := decisions[key].human_decision_id) is not None
+            and decision_id in human
+        )
         reviews = req_sources & review_sections.keys()
         row_errors = []
         if not (explicit_decisions or human_ids or direct_ids):
