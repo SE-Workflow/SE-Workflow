@@ -287,15 +287,19 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
         target = Stage.DESIGN_GENERATION
     else:
         target = Stage.CANCELLED
+    if action != "cancel":
+        assert item is not None
     if action != "approve-design":
         state.human_decisions.append(record)
     event = record.model_dump(mode="json") | {"from": previous}
     if action in REOPEN:
         event["reopen"] = reopen(state, limits, REOPEN[action], item, original)
     if action == "edit-artifact":
+        assert item is not None
         observe(state, limits, item.kind, item, "human", record.decision_id, note,
                 [record.decision_id], "non_blocking")
     if action in {"approve-proposal", "approve-review", "approve", "approve-design", "accept-idea", "decide"}:
+        assert item is not None
         event["accepted_issue_ids"] = accept_feedback(state, item.kind, record)
     if action == "approve-proposal":
         # A return to the idea or discussion can complete without another manual gate there.

@@ -179,11 +179,17 @@ async def draft_design(flow, requirements_digest: str) -> DesignDraft:
         work.sections[section] = body.items
         flow._save("design_section_saved", {"version": version, "section": section})
 
-    cls = DesignDraftV2 if v2 else DesignDraft
-    return cls(**overview, **({"contracts": work.contracts} if v2 else {}),
-               sections=work.sections, exemptions=exemptions, change_requests=plan.change_requests,
-               modules=[DesignModuleDraft(**module.model_dump(), **work.modules[module.key].model_dump())
-                        for module in plan.modules])
+    draft_modules = [DesignModuleDraft(**module.model_dump(), **work.modules[module.key].model_dump())
+                     for module in plan.modules]
+    if v2:
+        return DesignDraftV2(
+            **overview, contracts=work.contracts, sections=work.sections, exemptions=exemptions,
+            change_requests=plan.change_requests, modules=draft_modules,
+        )
+    return DesignDraft(
+        **overview, sections=work.sections, exemptions=exemptions, change_requests=plan.change_requests,
+        modules=draft_modules,
+    )
 
 
 def build_design(state: FlowState, draft: DesignDraft) -> DesignSpec:

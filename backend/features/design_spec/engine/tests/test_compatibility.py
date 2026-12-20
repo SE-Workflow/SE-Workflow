@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from idea2req.config import ROOT, Settings, load_settings
 from idea2req.core_human import actions, editable
 from idea2req.reports import artifact_document, export
-from idea2req.schemas import ArtifactRecord, FlowState
+from idea2req.schemas import ArtifactRecord, FlowState, Stage
 from idea2req.store import StateStore
 
 
@@ -49,7 +49,7 @@ def test_file_backed_v1_export_uses_only_verified_local_history(tmp_path):
     item = ArtifactRecord(artifact_id="SRS-001", version=1, kind="requirements", workflow_id="old",
                           status="approved", source_revision=1, digest="old", input_artifacts=[],
                           files={"spec.md": digest}, traceability={})
-    state = FlowState(run_id="old", mode="mock", stage="COMPLETED", raw_idea="想法", libraries={},
+    state = FlowState(run_id="old", mode="mock", stage=Stage.COMPLETED, raw_idea="想法", libraries={},
                       configuration={"workflow": {"mode": "core"}}, artifacts=[item],
                       change={"history": "untrusted"})
     directory = tmp_path / "workflows.openspec-history" / sha256(b"old").hexdigest()[:16]
@@ -63,6 +63,7 @@ def test_file_backed_v1_export_uses_only_verified_local_history(tmp_path):
     path.write_bytes(b"changed")
     with pytest.raises(ValueError, match="摘要不一致"):
         artifact_document(store, state, item)
+    assert item.files is not None
     item.files["spec.md"] = "../invalid"
     with pytest.raises(ValueError, match="摘要格式"):
         artifact_document(store, state, item)

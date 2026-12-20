@@ -1235,10 +1235,10 @@ class RequirementV2(Requirement):
 
 class RequirementsSpecV2(RequirementsSpec):
     schema_version: Literal[2]
-    requirements: Annotated[list[RequirementV2], Field(min_length=2)]
-    business_rules: list[Text]
-    data_requirements: list[Text]
-    external_interfaces: list[Text]
+    requirements: Annotated[list[RequirementV2], Field(min_length=2)]  # pyright: ignore[reportIncompatibleVariableOverride]
+    business_rules: list[Text]  # pyright: ignore[reportGeneralTypeIssues]
+    data_requirements: list[Text]  # pyright: ignore[reportGeneralTypeIssues]
+    external_interfaces: list[Text]  # pyright: ignore[reportGeneralTypeIssues]
 
 
 class FixedDesignPlan(DesignOverview):
@@ -1371,7 +1371,7 @@ class DesignSpecV2(DesignSpec):
     requirements_digest: Text
     scope_in: Items
     scope_out: Items
-    modules: Annotated[list[DesignModuleV2], Field(min_length=1)]
+    modules: Annotated[list[DesignModuleV2], Field(min_length=1)]  # pyright: ignore[reportIncompatibleVariableOverride]
     interfaces: list[InterfaceContract]
     data_models: list[DataContract]
     nonfunctional: Annotated[list[NfrContract], Field(min_length=1)]
@@ -1380,8 +1380,8 @@ class DesignSpecV2(DesignSpec):
     concerns: Annotated[list[DesignConcern], Field(min_length=1)]
     project_impact: ProjectImpact
     handoff_checklist: Items
-    exemptions: dict[Text, Text]
-    change_requests: list[DesignChange]
+    exemptions: dict[Text, Text]  # pyright: ignore[reportGeneralTypeIssues]
+    change_requests: list[DesignChange]  # pyright: ignore[reportGeneralTypeIssues]
 
     @model_validator(mode="after")
     def fixed_sections(self):

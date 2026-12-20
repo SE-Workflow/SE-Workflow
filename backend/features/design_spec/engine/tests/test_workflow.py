@@ -2,6 +2,7 @@ import asyncio
 import json
 from collections import Counter
 from collections.abc import Callable
+from typing import cast
 
 import pytest
 from pydantic import ValidationError
@@ -13,7 +14,9 @@ from idea2req.mock import MockModelClient, TOPICS
 from idea2req.model import ModelGateway
 from idea2req.planning import mapping_validation_requests, split_mapping_batch
 from idea2req.reports import export
-from idea2req.schemas import AgendaItem, IdeaDraft, IdeaField, IssuePlan, OpenIssue, Stage, Topic, Utterance
+from idea2req.schemas import (
+    AgendaItem, IdeaDraft, IdeaField, IssuePlan, OpenIssue, Requirement, Stage, Topic, Utterance,
+)
 from idea2req.store import ConcurrentUpdate, StateStore
 from idea2req.traceability import build_matrix, lookup
 from idea2req.workflow import Workflow, create_run, retry_failed
@@ -474,7 +477,7 @@ def test_tc010_trace_gaps_block_approval_and_are_repaired(store, settings):
         advance(store, state, on_event=stop)
     first = state.specs[-1]
     first.requirements[0].details.source_ids = []
-    first.traceability = build_matrix(state, first.requirements, first.version)
+    first.traceability = build_matrix(state, cast(list[Requirement], first.requirements), first.version)
     store.save(state, "test_draft_with_missing_source")
     advance(store, state)
     first, second = state.specs

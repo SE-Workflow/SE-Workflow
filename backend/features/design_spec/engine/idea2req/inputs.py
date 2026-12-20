@@ -5,6 +5,7 @@ import json
 import re
 import stat
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -62,8 +63,10 @@ def archive_entries(archive):
 
 
 def save_input(root, name, source, size, sha256, rows, **metadata):
-    header = dict(name=name, source=source, size=size, sha256=sha256, parsed_at=utc_now().isoformat(),
-                  count=len(rows), **metadata)
+    header: dict[str, Any] = dict(
+        name=name, source=source, size=size, sha256=sha256, parsed_at=utc_now().isoformat(),
+        count=len(rows), **metadata,
+    )
     content = json.dumps({"header": header, "rows": rows}, ensure_ascii=False).encode()
     key = digest(content)
     directory = root / "inputs"

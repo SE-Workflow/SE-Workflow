@@ -571,7 +571,7 @@ def test_automatic_rework_limit_keeps_blocker_open(test_store, settings):
 
     state = reach(test_store, create_run(test_store, COURSE, "mock", settings), Stage.REVIEW_APPROVAL, EditedMock(adapt))
     assert state.review_revisions == 2 and len(state.proposals) == 3
-    assert state.loop_usage.stalled == 2 and "无有效进展" in state.loop_usage.stop_reason
+    assert state.loop_usage.stalled == 2 and "无有效进展" in (state.loop_usage.stop_reason or "")
     assert state.issue_ledger[0].attempts == 2 and state.issue_ledger[0].status == "blocked"
     decide(test_store, state, "reject-review", "人工要求重新评审")
     restored = test_store.load(state.run_id)
@@ -1072,7 +1072,7 @@ def test_rework_context_budget_and_resume(test_store, settings):
     test_store.save(state, "test_low_budget")
     calls = state.metrics.model_calls
     state = advance(test_store, state)
-    assert state.stage == Stage.FAILED and state.recoverable and "返工上下文" in state.error
+    assert state.stage == Stage.FAILED and state.recoverable and "返工上下文" in (state.error or "")
     assert state.metrics.model_calls == calls and state.review_revisions == 1
     retry_failed(test_store, state, max_context_chars=500000)
     state = advance(test_store, state)
