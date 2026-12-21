@@ -1,5 +1,12 @@
+import re
+from collections.abc import Sequence
+
+from .clarification import normalize_pending, normalize_summary
 from .config import WorkflowSettings
-from .schemas import AgendaDraft, AgendaItem, FlowState, IdeaBrief, IdeaDraft, IdeaFact, IdeaField, PendingIdeaItem, Topic
+from .schemas import (
+    AgendaDraft, AgendaItem, ClarificationAnswer, FlowState, IdeaBrief, IdeaDraft, IdeaFact, IdeaField,
+    PendingIdeaItem, Topic,
+)
 
 QUESTIONS = {
     IdeaField.TITLE: "这个项目希望用什么名称？",
@@ -20,10 +27,32 @@ REQUIRED = {
 UNKNOWN_VALUES = {"待确认", "未知", "暂无信息"}
 
 
-def build_brief(draft: IdeaDraft, user_inputs: list[str], *, previous: IdeaBrief | None = None,
-                settings: WorkflowSettings | None = None, document_quotes: list[str] | None = None) -> IdeaBrief:
+def _unique_question_text(text: str) -> str:
+    pieces = [piece.strip() for piece in re.split(r"(?<=[?？])\s*|\n+", text) if piece.strip()]
+    seen: set[str] = set()
+    unique: list[str] = []
+    for piece in pieces:
+        key = normalize_summary(piece)
+        if key and key not in seen:
+            seen.add(key)
+            unique.append(piece)
+    return " ".join(unique) or text.strip()
+
+
+def build_brief(
+    draft: IdeaDraft,
+    user_inputs: list[str],
+    *,
+    previous: IdeaBrief | None = None,
+    settings: WorkflowSettings | None = None,
+    document_quotes: list[str] | None = None,
+    clarification_answers: Sequence[ClarificationAnswer] = (),
+    clarification_rounds: int = 0,
+) -> IdeaBrief:
     limits = settings or WorkflowSettings()
     lightweight = limits.mode != "legacy"
+    supplements = user_inputs[1:]
+    answered = {answer.field for answer in clarification_answers if answer.answer.strip()}
 
     def has_source(fact: IdeaFact) -> bool:
         return fact.value in fact.quote and (fact.quote in (document_quotes or [])
@@ -31,7 +60,7 @@ def build_brief(draft: IdeaDraft, user_inputs: list[str], *, previous: IdeaBrief
 
     fields: dict[IdeaField, list[IdeaFact]] = {}
     assumptions = list(draft.assumptions)
-    pending = list(draft.pending_items)
+    ungrounded_pending: list[PendingIdeaItem] = []
     for field, facts in draft.fields.items():
         for fact in facts:
             if fact.value in UNKNOWN_VALUES:
@@ -40,11 +69,11 @@ def build_brief(draft: IdeaDraft, user_inputs: list[str], *, previous: IdeaBrief
                 if fact not in fields.setdefault(field, []):
                     fields[field].append(fact)
             elif lightweight:
-                pending.append(PendingIdeaItem(field=field, summary=fact.value))
+                ungrounded_pending.append(PendingIdeaItem(field=field, summary=fact.value))
             else:
                 assumptions.append(f"{field.value} 待确认：{fact.value}")
+    corrections = set()
     if previous:
-        supplements = user_inputs[1:]
         corrections = {(item.field, item.prior_value) for item in draft.corrections
                        if any(item.quote in text for text in supplements)
                        and any(entry.value != item.prior_value and entry.value in item.quote
@@ -56,18 +85,28 @@ def build_brief(draft: IdeaDraft, user_inputs: list[str], *, previous: IdeaBrief
                             and (field, fact.value) not in corrections):
                         if all(fact.value != entry.value for entry in fields.setdefault(field, [])):
                             fields[field].append(fact)
-        if lightweight:
-            for item in previous.pending_items:
-                quote = draft.resolved_pending.get(item.summary)
-                if not (quote and any(quote in text for text in supplements)):
-                    pending.append(item)
+    corrected_fields = {field for field, _ in corrections}
+    new_pending = []
+    for item in [*draft.pending_items, *ungrounded_pending]:
+        if item.field in answered and item.field not in corrected_fields:
+            continue
+        quote = draft.resolved_pending.get(item.summary)
+        if quote and any(quote in text for text in supplements):
+            continue
+        new_pending.append(item)
+    previous_pending = []
+    if previous and lightweight:
+        for item in previous.pending_items:
+            if item.field in answered or not item.blocking_reason:
+                continue
+            quote = draft.resolved_pending.get(item.summary)
+            if quote and any(quote in text for text in supplements):
+                continue
+            previous_pending.append(item)
+    pending = normalize_pending([*previous_pending, *new_pending])
+    if lightweight and clarification_rounds >= limits.max_idea_clarification_rounds:
+        pending = [item.model_copy(update={"blocking_reason": None}) for item in pending]
     missing = [field for field in IdeaField if field not in fields]
-    gaps_by_topic = {}
-    for item in pending:
-        key = (item.field, item.summary)
-        if key not in gaps_by_topic or item.blocking_reason:
-            gaps_by_topic[key] = item
-    pending = list(gaps_by_topic.values())
     needed = set(missing)
     if lightweight:
         needed.intersection_update(limits.required_core_fields)
@@ -77,9 +116,10 @@ def build_brief(draft: IdeaDraft, user_inputs: list[str], *, previous: IdeaBrief
         if field not in needed:
             continue
         gaps = [item.summary for item in pending if item.field == field and item.blocking_reason]
-        question = draft.questions.get(field) or (
-            "请确认" + "、".join(gaps) if lightweight and gaps else QUESTIONS[field]
-        )
+        question = draft.questions.get(field)
+        if not question:
+            question = "请确认" + "、".join(gaps) if lightweight and gaps else QUESTIONS[field]
+        question = _unique_question_text(question)
         if question.rstrip("？?。") not in {entry.rstrip("？?。") for entry in questions.values()}:
             questions[field] = question
     return IdeaBrief(

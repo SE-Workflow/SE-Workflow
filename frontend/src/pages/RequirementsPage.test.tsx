@@ -259,6 +259,13 @@ describe('RequirementsPage', () => {
     expect(captured.respond?.actor).toBe('验收人')
     expect(captured.respond?.note).toContain('目标：')
     expect(captured.respond?.note).toContain('优先支持课程和成绩管理')
+    expect(captured.respond?.answers).toEqual([
+      {
+        field: 'goals',
+        question: '优先希望解决哪些问题、取得哪些成果？',
+        answer: '优先支持课程和成绩管理',
+      },
+    ])
     expect(captured.respond?.artifact_id).toBe('IDEA-001')
     expect(captured.respond?.revision).toBe(3)
     expect(captured.respond?.version).toBe(1)

@@ -386,7 +386,7 @@ export function RequirementWorkspace({
     const extra = note.trim()
     const entries = reply ? clarificationEntries(reply) : []
     const combinedNote = reply
-      ? clarificationNote(entries, extra, core)
+      ? clarificationNote(entries, extra)
       : extra
     if ([...combinedNote].length > 20_000) {
       setPageError('汇总补充超过 20,000 字，请先缩短内容再提交。')
@@ -430,6 +430,13 @@ export function RequirementWorkspace({
     }
     if (core) Object.assign(body, data.gate || {})
     else if (effectiveVersion) body.version = Number(effectiveVersion)
+    if (effectiveAction === 'clarify' && entries.length) {
+      body.answers = entries.map(({ field, question, answer }) => ({
+        field,
+        question,
+        answer,
+      }))
+    }
     if (effectiveAction === 'decide-review') body.issue_id = effectiveIssueValue
     if (effectiveAction === 'return-discussion') {
       body.decision_id = effectiveIssueValue || null

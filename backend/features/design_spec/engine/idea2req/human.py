@@ -2,6 +2,7 @@ from datetime import timedelta, timezone
 from typing import Any, Literal, cast
 
 from .approval import spec_digest, spec_integrity_errors
+from .clarification import record_clarification_answers
 from .config import Settings
 from .discussion import is_objection
 from .evaluation import passed_current_review
@@ -164,12 +165,12 @@ def confirm_review_change(state: FlowState, response: HumanDecision, issue: Revi
 def respond(store: StateStore, state: FlowState, action: str, actor: str,
             note: str, version: int | None = None, *, issue_id: str | None = None,
             artifact_id: str | None = None, revision: int | None = None, decision_id: str | None = None,
-            content: dict | None = None) -> HumanDecision:
+            content: dict | None = None, answers: list[dict] | None = None) -> HumanDecision:
     if is_core(state):
         from .core_human import respond as core_respond
 
         return core_respond(store, state, action, actor, note, version, artifact_id=artifact_id,
-                            revision=revision, decision_id=decision_id, content=content)
+                            revision=revision, decision_id=decision_id, content=content, answers=answers)
     if action not in actions(state):
         raise ValueError(f"{state.stage} 不接受 {action}")
     previous = state.stage
@@ -201,6 +202,7 @@ def respond(store: StateStore, state: FlowState, action: str, actor: str,
     )
     state.human_decisions.append(decision)
     if action == "clarify":
+        record_clarification_answers(state, decision, answers)
         move(state, Stage.IDEA_CLARIFICATION)
     elif action in {"decide", "defer"}:
         item = state.agenda_item

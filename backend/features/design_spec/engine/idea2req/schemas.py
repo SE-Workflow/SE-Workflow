@@ -96,6 +96,13 @@ class IdeaDraft(Model):
     alternative_request: Text | None = None
 
 
+class ClarificationAnswer(Model):
+    field: IdeaField
+    question: Text | None = None
+    answer: Text
+    decision_id: Text | None = None
+
+
 AnalysisProfile = Literal["quick", "standard", "rigorous"]
 
 
@@ -1499,6 +1506,7 @@ class FlowState(Model):
     requirements_work: RequirementsWork | None = None
     spec_validation_work: SpecValidationWork | None = None
     human_decisions: list[HumanDecision] = Field(default_factory=list)
+    clarification_answers: list[ClarificationAnswer] = Field(default_factory=list)
     escalation: Literal["discussion", "review"] | None = None
     review_revisions: int = 0
     mapping_revisions: int = 0

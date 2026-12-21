@@ -6,6 +6,7 @@ from typing import Any, cast
 from . import core_meetings
 from .approval import spec_digest, spec_integrity_errors
 from .artifacts import latest, publish, require_current
+from .clarification import clarification_answers, clarification_rounds, compact_supplement, unresolved_blockers
 from .design import build_design, design_errors, draft_design
 from .evaluation import (
     DOCUMENT_REVIEW_SECTIONS, FACT_MAPPING_FIELDS, allowed_review_ids, check_run_solution,
@@ -39,12 +40,16 @@ async def idea(flow) -> None:
     previous = state.brief
     if state.document_ids:
         await extract_documents(flow)
-    supplements = [entry.note for entry in state.human_decisions if entry.action == "clarify"]
+    supplements = [compact_supplement(entry.note) for entry in state.human_decisions if entry.action == "clarify"]
+    answers = clarification_answers(state)
+    answered = {answer.field for answer in answers}
+    rounds = clarification_rounds(state)
     draft = await flow._ask("idea_clarifier", "core_idea", {
         **({"analysis_profile": state.profile} if state.profile_history else {}),
         "raw_idea": state.raw_idea, "supplements": supplements, "required_core_fields": limits.required_core_fields,
         "previous_fields": previous.model_dump(mode="json")["fields"] if previous else {},
-        "previous_pending": [item.model_dump(mode="json") for item in previous.pending_items] if previous else [],
+        "previous_pending": [item.model_dump(mode="json") for item in unresolved_blockers(previous, answered)],
+        "clarification_answers": [answer.model_dump(mode="json") for answer in answers],
     }, RoutedIdeaDraft if state.profile_history else IdeaDraft)
     if previous is None:
         for citation in state.document_citations:
@@ -52,7 +57,8 @@ async def idea(flow) -> None:
                 draft.fields[citation.field].append(citation.fact)
     quotes = [entry.fact.quote for entry in state.document_citations]
     state.brief = build_brief(draft, [state.raw_idea, *supplements], previous=previous,
-                              settings=limits, document_quotes=quotes)
+                              settings=limits, document_quotes=quotes,
+                              clarification_answers=answers, clarification_rounds=rounds)
     refresh_impact(flow.store.path.parent, state, supplements)
     if state.profile_history:
         select_profile(state, limits, draft.suggested_profile)

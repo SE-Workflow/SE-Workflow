@@ -129,6 +129,13 @@ test.describe('requirements page', () => {
     expect(payload.action).toBe('clarify')
     expect(payload.actor).toBe('验收人')
     expect(payload.note).toContain('优先支持课程和成绩管理')
+    expect(payload.answers).toEqual([
+      {
+        field: 'goals',
+        question: '优先希望解决哪些问题、取得哪些成果？',
+        answer: '优先支持课程和成绩管理',
+      },
+    ])
     expect(payload.artifact_id).toBe('IDEA-001')
     expect(payload.revision).toBe(3)
     expect(payload.version).toBe(1)

@@ -11,6 +11,7 @@ from typing import Any, Literal, cast
 from uuid import uuid4
 
 from .approval import spec_digest, spec_integrity_errors
+from .clarification import clarification_answers, clarification_rounds, compact_supplement, unresolved_blockers
 from .config import Settings
 from .discussion import (
     AgendaBudget, check_consensus, ground_assessment, is_objection, resolution_candidates, run_round,
@@ -492,15 +493,20 @@ class Workflow:
     async def _idea(self) -> None:
         state = self.state
         limits = self.settings.workflow
-        supplements = [entry.note for entry in state.human_decisions if entry.action == "clarify"]
+        supplements = [compact_supplement(entry.note) for entry in state.human_decisions if entry.action == "clarify"]
         previous = state.brief
+        answers = clarification_answers(state)
+        answered = {answer.field for answer in answers}
+        rounds = clarification_rounds(state)
         draft = await self._ask("idea_clarifier", "idea", {
             "raw_idea": state.raw_idea, "supplements": supplements,
             "mode": limits.mode, "required_core_fields": limits.required_core_fields,
             "previous_fields": previous.model_dump(mode="json", include={"fields"})["fields"] if previous else {},
-            "previous_pending": [item.model_dump(mode="json") for item in previous.pending_items] if previous else [],
+            "previous_pending": [item.model_dump(mode="json") for item in unresolved_blockers(previous, answered)],
+            "clarification_answers": [answer.model_dump(mode="json") for answer in answers],
         }, IdeaDraft)
-        state.brief = build_brief(draft, [state.raw_idea, *supplements], previous=previous, settings=limits)
+        state.brief = build_brief(draft, [state.raw_idea, *supplements], previous=previous, settings=limits,
+                                  clarification_answers=answers, clarification_rounds=rounds)
         if not complete(state.brief, limits):
             self._move(Stage.WAITING_FOR_USER, completeness=state.brief.completeness,
                        questions=list(state.brief.questions.values()))

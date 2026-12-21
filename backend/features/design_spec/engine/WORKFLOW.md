@@ -24,6 +24,7 @@ flowchart LR
 | 配置 | 默认 | 行为 |
 | --- | --- | --- |
 | `required_core_fields` | `goals, target_users, scope, success_criteria` | 需要原文证据或人工明确裁决的澄清字段。 |
+| `max_idea_clarification_rounds` | `2` | 想法澄清中用户回答的累计轮次上限。达到上限后，未解决的阻塞项降级为非阻塞待确认事项，避免反复追问。已回答字段的问题会按结构化回答确定性关闭。 |
 | `target_min_topics` / `target_max_topics` | `3` / `5` | 议程目标范围。涉及关键取舍时由 `allow_topic_expansion` 允许增加。 |
 | `max_discussion_rounds` / `max_unchanged_rounds` | `3` / `2` | 单议题轮次与连续无新增信息的上限。独立角色意见存在分歧时才启动质疑。 |
 | `recent_discussion_turns` / `full_discussion_context` | `4` / `false` | 默认保留当前候选、未结异议和近期相关发言。完整记录在会议档案。 |
@@ -172,6 +173,7 @@ $projectPython = '.\.venv\Scripts\python.exe'
 workflow:
   mode: lightweight
   required_core_fields: [goals, target_users, scope, success_criteria]
+  max_idea_clarification_rounds: 2
   target_min_topics: 3
   target_max_topics: 5
   allow_topic_expansion: true
