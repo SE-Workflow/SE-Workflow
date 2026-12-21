@@ -190,6 +190,22 @@ def _task_acceptance(plan: dict, node: dict) -> tuple[str, list[str]]:
     return acceptance, split_acceptance(acceptance)
 
 
+def _task_acceptance_checks(
+    node: dict, items: list[str], planned_acceptance: dict[str, str]
+) -> list[dict]:
+    checks = [
+        {"id": identifier, "text": planned_acceptance.get(identifier, ""), "requires_command": True}
+        for identifier in dict.fromkeys(node.get("acceptance_ids") or [])
+    ]
+    mapped_texts = {check["text"] for check in checks}
+    checks.extend(
+        {"id": f"local:{node['id']}:{index:02d}", "text": item}
+        for index, item in enumerate(dict.fromkeys(items), 1)
+        if item not in mapped_texts
+    )
+    return checks
+
+
 def _derived_phase_acceptance(node: dict) -> list[str]:
     """M5 的设计/交付任务以评审门和质量门为准，可能没有需求级验收文本。
 
@@ -322,6 +338,13 @@ class AgentExecutionManager:
         for edge in edges:
             predecessors[edge["to"]].append(edge["from"])
 
+        source = (plan.get("task_decomposition") or {}).get("source") or {}
+        planned_acceptance = {
+            row["id"]: row["text"]
+            for requirement in source.get("requirements") or []
+            for row in requirement.get("acceptance") or []
+            if row.get("id") and row.get("text")
+        }
         tasks: dict[str, dict] = {}
         for node in nodes:
             node_id = str(node["id"])
@@ -343,6 +366,7 @@ class AgentExecutionManager:
                 "description": str(node.get("description") or ""),
                 "acceptance": acceptance,
                 "acceptance_items": acceptance_items,
+                "acceptance_checks": _task_acceptance_checks(node, acceptance_items, planned_acceptance),
                 "requirement_ids": list(node.get("requirement_ids") or []),
                 "design_ids": list(node.get("design_ids") or []),
                 "acceptance_ids": list(node.get("acceptance_ids") or []),
@@ -371,12 +395,15 @@ class AgentExecutionManager:
                 "finished_at": None,
                 "checkpoint": "",
             }
-        missing = [task["id"] for task in tasks.values() if not task["acceptance_items"]]
+        missing = [
+            task["id"] for task in tasks.values()
+            if not task["acceptance_checks"] or any(not row["text"] for row in task["acceptance_checks"])
+        ]
         if missing:
             raise AgentExecutionError(
-                "以下任务缺少验收标准，不能进入真实 Agent 执行："
+                "以下任务缺少验收标准或无法匹配验收 ID，不能进入真实 Agent 执行："
                 + "、".join(missing)
-                + "。请先补充每条任务的 acceptance。"
+                + "。请补充任务验收条件或重新生成上游任务计划。"
             )
 
         requirement = (
@@ -891,6 +918,7 @@ class AgentExecutionManager:
                     plan_id, run_id, task_id, attempt_no, "verifier", event
                 )
 
+            verifier = None
             try:
                 verifier = CodingAgent(
                     workspace,
@@ -918,9 +946,8 @@ class AgentExecutionManager:
                 self._accumulate_usage(plan_id, run_id, verification_usage)
                 verification = normalize_verification(
                     verify_result.final,
-                    task_copy.get("acceptance_items") or [],
-                    task_id=task_id,
-                    attempt=attempt_no,
+                    task_copy["acceptance_checks"],
+                    verify_result.tool_events,
                 )
                 verification["usage"] = verification_usage
                 verification["turns"] = verification_turns
@@ -928,20 +955,10 @@ class AgentExecutionManager:
                 return
             except Exception as exc:  # noqa: BLE001
                 verification_error = _redact_text(str(exc), secrets)
-                verification = {
-                    "passed": False,
-                    "summary": f"独立验收 Agent 未能完成验收：{verification_error}",
-                    "checks": [
-                        {
-                            "item": item,
-                            "passed": False,
-                            "evidence": "",
-                            "error": f"独立验收未完成：{verification_error}",
-                        }
-                        for item in task_copy.get("acceptance_items") or []
-                    ],
-                    "raw_passed": False,
-                }
+                verification = normalize_verification(
+                    {}, task_copy["acceptance_checks"], verifier.tool_events if verifier else [],
+                    error=f"独立验收 Agent 未能完成验收：{verification_error}",
+                )
             if cancel.is_set():
                 return
             passed = bool(verification and verification.get("passed"))
@@ -1299,6 +1316,10 @@ class AgentExecutionManager:
             command_timeout=float(getattr(settings, "agent_command_timeout", 120.0)),
             initialize_git=False,
         )
+        delivery_checks = [
+            {"id": f"delivery:{index:02d}", "text": item, "requires_command": index >= 3}
+            for index, item in enumerate(DELIVERY_ACCEPTANCE, 1)
+        ]
         delivery_task = {
             "id": "__delivery__",
             "name": "整体交付验收",
@@ -1308,6 +1329,7 @@ class AgentExecutionManager:
             "description": "检查完整工作区的交付完整性、启动说明、测试结果和核心功能。",
             "acceptance": "\n".join(DELIVERY_ACCEPTANCE),
             "acceptance_items": list(DELIVERY_ACCEPTANCE),
+            "acceptance_checks": delivery_checks,
             "verification_commands": list(
                 dict.fromkeys(
                     command
@@ -1331,6 +1353,7 @@ class AgentExecutionManager:
             "started_at": _now(),
             "finished_at": None,
         }
+        verifier = None
         try:
             llm = self._make_llm(settings)
             verifier = CodingAgent(
@@ -1344,7 +1367,6 @@ class AgentExecutionManager:
                 emit=emit_delivery,
                 secrets=self._secrets(settings),
                 cancel_check=cancel.is_set,
-                require_command=True,
             )
             result = verifier.run(
                 delivery_task,
@@ -1356,9 +1378,7 @@ class AgentExecutionManager:
                 },
             )
             self._accumulate_usage(plan_id, run_id, result.usage)
-            verification = normalize_verification(
-                result.final, list(DELIVERY_ACCEPTANCE), task_id="__delivery__", attempt=1
-            )
+            verification = normalize_verification(result.final, delivery_checks, result.tool_events)
             delivery.update(
                 {
                     "status": "passed" if verification["passed"] else "failed",
@@ -1378,10 +1398,9 @@ class AgentExecutionManager:
                     "status": "failed",
                     "passed": False,
                     "summary": f"最终交付验收执行失败：{message}",
-                    "checks": [
-                        {"item": item, "passed": False, "evidence": "", "error": message}
-                        for item in DELIVERY_ACCEPTANCE
-                    ],
+                    "checks": normalize_verification(
+                        {}, delivery_checks, verifier.tool_events if verifier else [], error=message
+                    )["checks"],
                     "finished_at": _now(),
                 }
             )

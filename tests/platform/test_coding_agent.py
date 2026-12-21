@@ -16,7 +16,7 @@ from unittest.mock import patch
 from backend.shared.config import Settings
 from backend.features.task_execution.engine.agent_execution import DELIVERY_ACCEPTANCE, AgentExecutionManager
 from backend.features.task_execution.engine.agent_workspace import AgentWorkspace, WorkspaceError
-from backend.features.task_execution.engine.coding_agent import CodingAgent
+from backend.features.task_execution.engine.coding_agent import CodingAgent, normalize_verification
 from backend.shared.engine.llm_client import ChatResult, LLMError
 from backend.shared.engine.store import PlanStore
 
@@ -51,7 +51,7 @@ def tool_call(name: str, args: dict, call_id: str = "call_1") -> ChatResult:
     )
 
 
-def tool_verify(acceptance_items, *, passed=True, evidence="已读取文件并运行检查命令，结果符合。") -> ChatResult:
+def tool_verify(*, passed=True, evidence="已读取 hello.txt，内容符合。") -> ChatResult:
     return tool_call(
         "submit_verification",
         {
@@ -59,12 +59,11 @@ def tool_verify(acceptance_items, *, passed=True, evidence="已读取文件并�
             "summary": "独立验收通过" if passed else "独立验收未通过",
             "checks": [
                 {
-                    "item": item,
+                    "acceptance_id": "local:T01:01",
                     "passed": passed,
                     "evidence": evidence if passed else "",
                     "error": "" if passed else "验收失败",
                 }
-                for item in acceptance_items
             ],
         },
     )
@@ -77,11 +76,78 @@ def delivery_verify() -> ChatResult:
             "passed": True,
             "summary": "交付物完整且验证通过",
             "checks": [
-                {"item": item, "passed": True, "evidence": "已检查工作区文件并运行验证命令。"}
-                for item in DELIVERY_ACCEPTANCE
+                {"acceptance_id": identifier, "passed": True, "evidence": "已检查工作区文件并运行验证命令。"}
+                for identifier in DELIVERY_IDS
             ],
         },
     )
+
+
+DELIVERY_IDS = [f"delivery:{index:02d}" for index in range(1, len(DELIVERY_ACCEPTANCE) + 1)]
+
+
+def inspect_hello() -> ChatResult:
+    return tool_call("read_file", {"path": "hello.txt", "acceptance_ids": ["local:T01:01"]})
+
+
+def delivery_probe() -> ChatResult:
+    return tool_call("run_command", {
+        "command": "python -c \"assert open('hello.txt').read() == 'hello'\"",
+        "acceptance_ids": DELIVERY_IDS,
+    })
+
+
+def test_verification_only_passes_ids_with_successful_bound_checks():
+    criteria = [
+        {"id": "AC-FULL", "text": "满额拒绝", "requires_command": True},
+        {"id": "AC-REPLACE", "text": "取消后补报", "requires_command": True},
+        {"id": "AC-PERSIST", "text": "刷新后保留", "requires_command": True},
+    ]
+    reports = [
+        {"acceptance_id": row["id"], "passed": True, "evidence": "模型声称通过"}
+        for row in reversed(criteria)
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = AgentWorkspace(Path(directory), initialize_git=False)
+        agent = CodingAgent(workspace, FakeLLM([
+            tool_call("run_command", {
+                "command": "python -c \"print('third enrollment refused')\"",
+                "acceptance_ids": ["AC-FULL"],
+            }),
+            tool_call("run_command", {
+                "command": "python -c \"raise SystemExit(2)\"",
+                "acceptance_ids": ["AC-REPLACE"],
+            }),
+            tool_call("submit_verification", {"passed": True, "checks": reports}),
+        ]), mode="verify")
+        run = agent.run({"acceptance_checks": criteria}, {})
+    result = normalize_verification(run.final, criteria, run.tool_events)
+    assert result["passed"] is False
+    checks = {check["acceptance_id"]: check for check in result["checks"]}
+    assert checks["AC-FULL"]["passed"] is True
+    assert checks["AC-FULL"]["tool_evidence"][0]["result"]["exit_code"] == 0
+    assert checks["AC-REPLACE"]["passed"] is False
+    assert checks["AC-REPLACE"]["tool_evidence"][0]["result"]["exit_code"] == 2
+    assert checks["AC-PERSIST"]["passed"] is False
+    assert checks["AC-PERSIST"]["tool_evidence"] == []
+
+
+def test_verification_rejects_duplicate_id_and_unrelated_command():
+    criteria = [{"id": "AC-PERSIST", "text": "刷新后保留", "requires_command": True}]
+    report = {"acceptance_id": "AC-PERSIST", "passed": True, "evidence": "已运行"}
+    events = [{
+        "tool": "run_command", "args": {"command": "python test_registration.py", "acceptance_ids": ["AC-OTHER"]},
+        "ok": True, "result": {"exit_code": 0},
+    }]
+    unrelated = normalize_verification({"passed": True, "checks": [report]}, criteria, events)
+    assert unrelated["checks"][0]["passed"] is False
+    events[0]["args"]["acceptance_ids"] = ["AC-PERSIST"]
+    duplicate = normalize_verification({"passed": True, "checks": [report, report]}, criteria, events)
+    assert duplicate["checks"][0]["passed"] is False
+    unknown = normalize_verification({
+        "passed": True, "checks": [report, {**report, "acceptance_id": "AC-OTHER"}],
+    }, criteria, events)
+    assert unknown["passed"] is False
 
 
 def plan() -> dict:
@@ -126,18 +192,17 @@ class CodingAgentRuntimeTests(unittest.TestCase):
         )
 
     def test_successful_execution_and_independent_verification(self):
-        acceptance = "文件 hello.txt 存在且内容为 hello"
         fake = FakeLLM(
             [
                 tool_call("write_file", {"path": "hello.txt", "content": "hello"}),
                 tool_call("run_command", {"command": "python -c \"print(open('hello.txt').read())\""}),
                 tool_call("submit_task", {"summary": "已创建 hello.txt 并运行了检查命令。"}),
-                tool_call("read_file", {"path": "hello.txt"}),
+                inspect_hello(),
                 tool_call("run_command", {"command": "python -c \"print(open('hello.txt').read())\""}),
-                tool_verify([acceptance]),
+                tool_verify(),
                 tool_call("list_files", {"path": "."}),
-                tool_call("run_command", {"command": "python -c \"print('delivery check ok')\""}),
-                tool_call("read_file", {"path": "hello.txt"}),
+                delivery_probe(),
+                inspect_hello(),
                 delivery_verify(),
             ]
         )
@@ -174,18 +239,17 @@ class CodingAgentRuntimeTests(unittest.TestCase):
         self.assertEqual((published / "hello.txt").read_text(encoding="utf-8"), "hello")
 
     def test_demo_build_can_disable_deliverable_publication(self):
-        acceptance = "文件 hello.txt 存在且内容为 hello"
         fake = FakeLLM(
             [
                 tool_call("write_file", {"path": "hello.txt", "content": "hello"}),
                 tool_call("run_command", {"command": "python -c \"print(open('hello.txt').read())\""}),
                 tool_call("submit_task", {"summary": "已创建 hello.txt 并运行了检查命令。"}),
-                tool_call("read_file", {"path": "hello.txt"}),
+                inspect_hello(),
                 tool_call("run_command", {"command": "python -c \"print(open('hello.txt').read())\""}),
-                tool_verify([acceptance]),
+                tool_verify(),
                 tool_call("list_files", {"path": "."}),
-                tool_call("run_command", {"command": "python -c \"print('delivery check ok')\""}),
-                tool_call("read_file", {"path": "hello.txt"}),
+                delivery_probe(),
+                inspect_hello(),
                 delivery_verify(),
             ]
         )
@@ -206,19 +270,18 @@ class CodingAgentRuntimeTests(unittest.TestCase):
         self.assertFalse((Path(self.tmp.name) / "deliverables").exists())
 
     def test_verification_failure_retries_then_succeeds(self):
-        acceptance = "文件 hello.txt 存在且内容为 hello"
         fake = FakeLLM(
             [
                 tool_call("write_file", {"path": "hello.txt", "content": "wrong"}),
                 tool_call("submit_task", {"summary": "第一次提交"}),
-                tool_call("read_file", {"path": "hello.txt"}),
-                tool_verify([acceptance], passed=False),
+                inspect_hello(),
+                tool_verify(passed=False),
                 tool_call("write_file", {"path": "hello.txt", "content": "hello"}),
                 tool_call("submit_task", {"summary": "根据验收反馈修复"}),
-                tool_call("read_file", {"path": "hello.txt"}),
-                tool_verify([acceptance]),
+                inspect_hello(),
+                tool_verify(),
                 tool_call("list_files", {"path": "."}),
-                tool_call("run_command", {"command": "python -c \"print('delivery check ok')\""}),
+                delivery_probe(),
                 delivery_verify(),
             ]
         )
@@ -246,22 +309,21 @@ class CodingAgentRuntimeTests(unittest.TestCase):
         )
 
     def test_failure_enters_human_intervention_and_can_retry(self):
-        acceptance = "文件 hello.txt 存在且内容为 hello"
         fake = FakeLLM(
             [
                 tool_call("write_file", {"path": "hello.txt", "content": "wrong"}),
                 tool_call("submit_task", {"summary": "第一次提交"}),
-                tool_call("read_file", {"path": "hello.txt"}),
-                tool_verify([acceptance], passed=False),
+                inspect_hello(),
+                tool_verify(passed=False),
                 tool_call("submit_task", {"summary": "第二次提交仍未修复"}),
-                tool_call("read_file", {"path": "hello.txt"}),
-                tool_verify([acceptance], passed=False),
+                inspect_hello(),
+                tool_verify(passed=False),
                 tool_call("write_file", {"path": "hello.txt", "content": "hello"}),
                 tool_call("submit_task", {"summary": "人工重试后修复"}),
-                tool_call("read_file", {"path": "hello.txt"}),
-                tool_verify([acceptance]),
+                inspect_hello(),
+                tool_verify(),
                 tool_call("list_files", {"path": "."}),
-                tool_call("run_command", {"command": "python -c \"print('delivery check ok')\""}),
+                delivery_probe(),
                 delivery_verify(),
             ]
         )
@@ -415,18 +477,17 @@ class CodingAgentRuntimeTests(unittest.TestCase):
         import backend.app.main as app_module
         from backend.features.task_execution import api as task_execution_api
 
-        acceptance = "文件 hello.txt 存在且内容为 hello"
         fake = FakeLLM(
             [
                 tool_call("write_file", {"path": "hello.txt", "content": "hello"}),
                 tool_call("run_command", {"command": "python -c \"print(open('hello.txt').read())\""}),
                 tool_call("submit_task", {"summary": "已创建 hello.txt 并运行了检查命令。"}),
-                tool_call("read_file", {"path": "hello.txt"}),
+                inspect_hello(),
                 tool_call("run_command", {"command": "python -c \"print(open('hello.txt').read())\""}),
-                tool_verify([acceptance]),
+                tool_verify(),
                 tool_call("list_files", {"path": "."}),
-                tool_call("run_command", {"command": "python -c \"print('delivery check ok')\""}),
-                tool_call("read_file", {"path": "hello.txt"}),
+                delivery_probe(),
+                inspect_hello(),
                 delivery_verify(),
             ]
         )
