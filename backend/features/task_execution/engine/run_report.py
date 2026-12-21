@@ -35,13 +35,16 @@ def run_report(session: dict, record_source: str) -> dict:
 
     delivery = session.get("delivery") or {}
     delivery_checks = [check for check in delivery.get("checks") or [] if check.get("acceptance_id")]
+    status = session.get("status")
+    if delivery.get("passed") is True and (session.get("deliverable") or {}).get("status") == "failed":
+        status = "archive_failed"
     return {
         "schema_version": "execution-run/v1",
         "run_id": session["run_id"],
         "plan_id": session["plan_id"],
         "plan_version": session.get("plan_version"),
         "execution_mode": session["execution_mode"],
-        "status": session.get("status"),
+        "status": status,
         "record_source": record_source,
         "started_at": session.get("started_at"),
         "finished_at": session.get("finished_at"),

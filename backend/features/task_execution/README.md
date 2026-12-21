@@ -29,6 +29,16 @@
 - 运行结束后可按 `artifacts.files` 查看相对路径和大小，使用 `artifacts.download_url` 下载该次运行的 ZIP。优先使用成功归档的交付物，归档不可用时使用原工作区。运行未结束时产物状态为 `pending`，下载接口返回 409。运行或产物不存在时返回 404。
 - `record_source` 为 `live` 时是当前会话，为 `saved` 时是落盘记录。后者的状态是最后一次保存的状态。执行记录和产物保留期间，更换计划版本、重复执行或重启服务后仍可以查询旧 `run_id`。
 
+### 归档状态和重试
+
+以 `verification.delivery.passed` 判断最终验收是否通过，以 `artifacts.delivered` 判断是否已交付。归档失败时运行状态为 `archive_failed`，最终验收结果保留，`artifacts.archive_error` 提供原因。原工作区存在时仍可下载供排查。
+
+修复归档原因后，对 `artifacts.archive_retry_url` 发送 POST（无需请求体）。接口只复制原工作区，沿用原 `run_id`、计划版本和验收证据。成功返回更新后的运行报告，重复请求返回同一份归档。归档仍然失败返回 500 和更新后的报告，运行未通过最终验收时返回 409。
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5000/api/execution/runs/<run_id>/archive/retry"
+```
+
 ## 运行测试
 
 ```text

@@ -108,13 +108,8 @@ def create_blueprint(
             return jsonify({"error": "尚未开始执行"}), 404
         return jsonify(state)
 
-    @bp.get("/api/execution/runs/<run_id>")
-    def api_execution_run(run_id: str):
-        settings = load_settings()
-        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
-        if found is None:
-            return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
-        session, record_source = found
+    def _execution_run_payload(session: dict, record_source: str, settings) -> dict:
+        run_id = session["run_id"]
         report = run_report(session, record_source)
         root, source = (None, None)
         if session.get("finished_at"):
@@ -127,14 +122,46 @@ def create_blueprint(
                 except OSError:
                     continue
                 files.append({"path": path.relative_to(root).as_posix(), "size": size})
+        archive = session.get("deliverable") or {}
+        retryable = AGENT_EXECUTION_MANAGER.can_retry_archive(session, record_source)
         report["artifacts"] = {
             "status": "available" if files else "missing" if session.get("finished_at") else "pending",
-            "archive_status": (session.get("deliverable") or {}).get("status"),
+            "archive_status": archive.get("status"),
+            "archive_error": archive.get("error"),
+            "delivered": archive.get("status") == "published",
+            "archive_retry_url": url_for(".api_execution_archive_retry", run_id=run_id) if retryable else None,
             "source": source,
             "files": files,
             "download_url": url_for(".api_execution_run_artifacts", run_id=run_id) if files else None,
         }
-        return jsonify(report)
+        return report
+
+    @bp.get("/api/execution/runs/<run_id>")
+    def api_execution_run(run_id: str):
+        settings = load_settings()
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        if found is None:
+            return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
+        session, record_source = found
+        return jsonify(_execution_run_payload(session, record_source, settings))
+
+    @bp.post("/api/execution/runs/<run_id>/archive/retry")
+    def api_execution_archive_retry(run_id: str):
+        settings = load_settings()
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        if found is None:
+            return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
+        if plan_locked(found[0]["plan_id"]):
+            return jsonify({"error": "演示案例为只读回放，不能归档。"}), 403
+        try:
+            result = AGENT_EXECUTION_MANAGER.retry_archive(run_id, settings)
+        except ExecutionGateError as exc:
+            return jsonify({"error": str(exc), "code": "execution_archive_not_retryable"}), 409
+        if result is None:
+            return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
+        session, record_source = result
+        report = _execution_run_payload(session, record_source, settings)
+        return jsonify(report), 200 if report["artifacts"]["delivered"] else 500
 
     @bp.get("/api/execution/runs/<run_id>/artifacts.zip")
     def api_execution_run_artifacts(run_id: str):

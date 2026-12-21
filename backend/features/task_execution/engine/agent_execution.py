@@ -114,15 +114,6 @@ def _safe_deliverable_name(value: str, fallback: str = "deliverable") -> str:
     return cleaned[:48].strip(" .-") or fallback
 
 
-def _deliverable_run_tag(run_id: str, plan_id: str) -> str:
-    value = str(run_id or "")
-    prefix = f"{plan_id}-"
-    if plan_id and value.startswith(prefix):
-        value = value[len(prefix):]
-    value = re.sub(r"[^A-Za-z0-9_-]+", "-", value).strip("-")
-    return value[-24:] or "run"
-
-
 class AgentExecutionError(ExecutionError):
     """Agent 执行请求不合法或执行器不可用。"""
 
@@ -545,6 +536,34 @@ class AgentExecutionManager:
         ):
             return session, "saved"
         return None
+
+    @staticmethod
+    def can_retry_archive(session: dict, record_source: str) -> bool:
+        status = (session.get("deliverable") or {}).get("status")
+        return (
+            session.get("publish_deliverables") is True
+            and (session.get("delivery") or {}).get("passed") is True
+            and (status == "failed" or (status == "publishing" and record_source == "saved"))
+        )
+
+    def retry_archive(self, run_id: str, settings) -> tuple[dict, str] | None:
+        """仅归档已验收的工作区。重复提交返回该次运行现有的交付物。"""
+        with self._lock:
+            found = self.get_run(run_id, settings)
+            if found is None:
+                return None
+            session, record_source = found
+            if (session.get("deliverable") or {}).get("status") == "published":
+                return session, record_source
+            if not self.can_retry_archive(session, record_source):
+                raise ExecutionGateError("本次运行没有可重试的归档，请先完成最终验收。")
+            if record_source == "live":
+                session = self._sessions[session["plan_id"]]
+                settings = self._plan_settings.get(session["plan_id"]) or settings
+            self._archive_session(session, settings)
+            session["finished_at"] = session.get("finished_at") or _now()
+            self._persist_session(session)
+            return copy.deepcopy(session), record_source
 
     def run_artifact_root(self, session: dict, settings) -> tuple[Path | None, str | None]:
         """优先使用该次运行的归档，必要时读取原工作区。"""
@@ -1490,22 +1509,6 @@ class AgentExecutionManager:
             )
 
     def _finalize_session(self, plan_id: str, run_id: str, status: str) -> None:
-        if status == "completed":
-            publish = False
-            with self._lock:
-                session = self._sessions.get(plan_id)
-                if session is not None and session.get("run_id") == run_id:
-                    if session.get("status") in {"cancelled", "failed"} and session.get("finished_at"):
-                        return
-                    if session.get("publish_deliverables") and not session.get("deliverable"):
-                        session["deliverable"] = {
-                            "status": "publishing",
-                            "project_name": session.get("project_name") or "",
-                        }
-                        self._persist_session(session)
-                        publish = True
-            if publish:
-                self._publish_deliverable(plan_id, run_id)
         with self._lock:
             session = self._sessions.get(plan_id)
             if session is None or session.get("run_id") != run_id:
@@ -1515,6 +1518,9 @@ class AgentExecutionManager:
             session["status"] = status
             session["phase"] = "finished" if status == "completed" else status
             session["current_task"] = None
+            if status == "completed" and session.get("publish_deliverables"):
+                settings = self._plan_settings.get(plan_id) or self._settings
+                self._archive_session(session, settings)
             session["finished_at"] = _now()
             self._refresh_summary(session)
             counts = session["summary"]
@@ -1527,100 +1533,46 @@ class AgentExecutionManager:
             )
             self._persist_session(session)
 
-    def _publish_deliverable(self, plan_id: str, run_id: str) -> None:
-        """把正常执行成功的最终工作区复制到 deliverables/ 下的专属子目录。
+    def _archive_session(self, session: dict, settings) -> None:
+        """在会话锁内发布完整归档，保留已经通过的验收证据。"""
+        project_name = session.get("project_name") or ""
+        previous = session.get("deliverable") or {}
+        attempts = int(previous.get("attempts") or bool(previous)) + 1
+        session["status"] = session["phase"] = "archiving"
+        session["deliverable"] = {
+            "status": "publishing", "project_name": project_name, "attempts": attempts,
+        }
+        self._persist_session(session)
 
-        内置演示案例由 ``scripts/build_demo_execution.py`` 复制到 examples/，
-        该进程会显式关闭这里的自动发布；只有普通真实任务运行才会归档到这里。
-        """
-        with self._lock:
-            session = self._sessions.get(plan_id)
-            if session is None or session.get("run_id") != run_id:
-                return
-            state = session.get("deliverable") or {}
-            if state.get("status") != "publishing":
-                return
-            workspace_text = str(session.get("workspace") or "")
-            project_name = str(session.get("project_name") or "")
-            settings = self._plan_settings.get(plan_id) or self._settings
-        source = Path(workspace_text)
-        if not source.is_absolute():
-            source = ROOT / source
-        target: Path | None = None
-        error = ""
         try:
-            if not workspace_text or not source.is_dir():
-                raise AgentExecutionError(f"工作区不存在，无法保存交付物：{workspace_text}")
-            root = self._deliverables_root_for()
+            root = self._deliverables_root_for().resolve()
             root.mkdir(parents=True, exist_ok=True)
             slug = _safe_deliverable_name(project_name)
-            tag = _deliverable_run_tag(run_id, plan_id)
-            base = f"{slug}-{tag}" if tag else slug
-            target = root / base
-            suffix = 2
-            while target.exists():
-                target = root / f"{base}-{suffix}"
-                suffix += 1
-            shutil.copytree(source, target, ignore=DELIVERABLE_IGNORE)
-        except Exception as exc:  # noqa: BLE001
-            error = str(exc)
-            if target is not None and target.exists():
-                try:
-                    shutil.rmtree(target)
-                except OSError:
-                    pass
-        with self._lock:
-            session = self._sessions.get(plan_id)
-            if session is None or session.get("run_id") != run_id:
-                if target is not None and target.exists():
-                    try:
-                        shutil.rmtree(target)
-                    except OSError:
-                        pass
-                return
-            if session.get("status") != "running":
-                if target is not None and target.exists():
-                    try:
-                        shutil.rmtree(target)
-                    except OSError:
-                        pass
-                session["deliverable"] = {
-                    "status": "cancelled",
-                    "project_name": project_name,
-                    "cancelled_at": _now(),
-                }
-                self._persist_session(session)
-                return
-            if error:
-                message = _redact_text(error, self._secrets(settings) if settings else [])
-                session["deliverable"] = {
-                    "status": "failed",
-                    "project_name": project_name,
-                    "error": message,
-                    "failed_at": _now(),
-                }
-                self._event(
-                    session,
-                    "交付物归档失败",
-                    f"正常任务交付物未能保存到 deliverables/：{message}",
-                    kind="status",
-                )
-            else:
-                display = _display_path(target)
-                session["deliverable"] = {
-                    "status": "published",
-                    "project_name": project_name,
-                    "path": display,
-                    "name": target.name if target else "",
-                    "published_at": _now(),
-                }
-                self._event(
-                    session,
-                    "交付物归档",
-                    f"正常任务交付物已保存到 {display}。",
-                    kind="status",
-                )
-            self._persist_session(session)
+            target = root / f"{slug}-{safe_path_segment(session['run_id'])}"
+            # 若此前在完整副本更名后、状态写盘前中断，可直接确认原归档。
+            if previous.get("status") != "publishing" or not target.is_dir():
+                source, _ = self.run_artifact_root(session, settings)
+                if source is None:
+                    raise AgentExecutionError("原工作区不存在，无法归档。")
+                with tempfile.TemporaryDirectory(prefix=".archive-", dir=root, ignore_cleanup_errors=True) as temporary:
+                    staged = Path(temporary) / "files"
+                    shutil.copytree(source, staged, ignore=DELIVERABLE_IGNORE)
+                    if target.exists():
+                        raise FileExistsError(f"归档路径已存在：{target}")
+                    staged.rename(target)
+            if target.resolve() != target:
+                raise AgentExecutionError("归档路径不在交付物目录内。")
+            display = _display_path(target)
+        except (OSError, RuntimeError, ExecutionError) as exc:
+            message = _redact_text(str(exc), self._secrets(settings) if settings else [])
+            session["status"] = session["phase"] = "archive_failed"
+            session["deliverable"].update(status="failed", error=message, failed_at=_now())
+            self._event(session, "交付物归档失败", f"验收已通过，尚未交付。{message}", kind="status")
+            return
+        session["status"] = "completed"
+        session["phase"] = "finished"
+        session["deliverable"].update(status="published", path=display, name=target.name, published_at=_now())
+        self._event(session, "交付物归档", f"验收已通过，交付物已保存到 {display}。", kind="status")
 
     # ------------------------------------------------------------------ 记录 / 事件
     @staticmethod
