@@ -30,7 +30,7 @@ from .engine.agent_workspace import (
     normalize_artifact_path,
     zip_workspace,
 )
-from .engine.run_report import run_report
+from .engine.run_report import run_report, was_interrupted
 from .engine.execution_runtime import (
     EXECUTION_MANAGER,
     ExecutionError,
@@ -111,8 +111,10 @@ def create_blueprint(
     def _execution_run_payload(session: dict, record_source: str, settings) -> dict:
         run_id = session["run_id"]
         report = run_report(session, record_source)
+        interrupted = was_interrupted(session, record_source)
+        downloadable = bool(session.get("finished_at") or interrupted)
         root, source = (None, None)
-        if session.get("finished_at"):
+        if downloadable:
             root, source = AGENT_EXECUTION_MANAGER.run_artifact_root(session, settings)
         files = []
         if root is not None:
@@ -125,10 +127,11 @@ def create_blueprint(
         archive = session.get("deliverable") or {}
         retryable = AGENT_EXECUTION_MANAGER.can_retry_archive(session, record_source)
         report["artifacts"] = {
-            "status": "available" if files else "missing" if session.get("finished_at") else "pending",
+            "status": "available" if files else "missing" if downloadable else "pending",
             "archive_status": archive.get("status"),
             "archive_error": archive.get("error"),
             "delivered": archive.get("status") == "published",
+            "partial": bool(files) and interrupted and source == "workspace",
             "archive_retry_url": url_for(".api_execution_archive_retry", run_id=run_id) if retryable else None,
             "source": source,
             "files": files,
@@ -169,8 +172,8 @@ def create_blueprint(
         found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
         if found is None:
             return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
-        session, _ = found
-        if not session.get("finished_at"):
+        session, record_source = found
+        if not session.get("finished_at") and not was_interrupted(session, record_source):
             return jsonify({"error": "执行尚未结束", "code": "execution_run_not_finished"}), 409
         root, _ = AGENT_EXECUTION_MANAGER.run_artifact_root(session, settings)
         files = list(iter_run_artifacts(root)) if root is not None else []

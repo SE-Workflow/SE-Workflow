@@ -500,7 +500,7 @@ class AgentExecutionManager:
                 "thread": None,
                 "epoch": 0,
             }
-        self._persist(session, workspace_dir)
+            self._persist_session(session)
         self._spawn_worker(plan_id)
         return self.get(plan_id) or copy.deepcopy(session)
 
@@ -836,6 +836,7 @@ class AgentExecutionManager:
             session["current_task"] = task_id
             session["phase"] = "executing"
             workspace_display = session.get("workspace") or ""
+            self._persist_session(session)
         workspace_path = Path(workspace_display)
         if not workspace_path.is_absolute():
             workspace_path = ROOT / workspace_path
@@ -877,6 +878,7 @@ class AgentExecutionManager:
                     task_id=task_id,
                     attempt=attempt_no,
                 )
+                self._persist_session(session)
                 plan_summary = self._plan_for_context(session)
                 upstream = self._upstream_results(session)
                 task_copy = copy.deepcopy(task)
@@ -989,6 +991,7 @@ class AgentExecutionManager:
                     task_id=task_id,
                     attempt=attempt_no,
                 )
+                self._persist_session(session)
                 requirement = session["requirement"]
                 plan_summary = self._plan_for_context(session)
                 upstream = self._upstream_results(session)
@@ -1643,6 +1646,8 @@ class AgentExecutionManager:
                 session["stats"]["commands"] += 1
             if len(session["events"]) > MAX_EVENTS:
                 del session["events"][: len(session["events"]) - MAX_EVENTS]
+            if tool in {"write_file", "append_file", "edit_file", "run_command"}:
+                self._persist_session(session)
 
     def _record_attempt(
         self,
@@ -1783,13 +1788,11 @@ class AgentExecutionManager:
         return path.parent / f"{path.name}.execution.json"
 
     def _persist_session(self, session: dict) -> None:
-        self._persist(session, None)
-
-    def _persist(self, session: dict, workspace_dir: Path | None) -> None:
         try:
             record_path = self._record_path(session)
             record_path.parent.mkdir(parents=True, exist_ok=True)
-            payload = json.dumps(session, ensure_ascii=False, indent=2)
+            saved_at = _now()
+            payload = json.dumps({**session, "last_saved_at": saved_at}, ensure_ascii=False, indent=2)
             fd, temp_name = tempfile.mkstemp(
                 prefix=f".{record_path.stem}.", suffix=".tmp", dir=str(record_path.parent)
             )
@@ -1798,6 +1801,7 @@ class AgentExecutionManager:
             try:
                 temp_path.write_text(payload, encoding="utf-8")
                 os.replace(temp_path, record_path)
+                session["last_saved_at"] = saved_at
             finally:
                 if temp_path.exists():
                     try:

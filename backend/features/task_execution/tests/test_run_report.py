@@ -1,5 +1,7 @@
 import io
 import json
+import multiprocessing
+import threading
 import time
 import zipfile
 from collections import deque
@@ -52,7 +54,7 @@ class FixtureModel:
 def _plan():
     return {
         "requirement": {"raw": "生成一个可核对的产物"},
-        "nodes": [{"id": "T01", "acceptance_ids": ["AC-SAVED"]}],
+        "nodes": [{"id": "T01", "name": "生成并核对产物", "acceptance_ids": ["AC-SAVED"]}],
         "edges": [],
         "task_decomposition": {
             "plan_id": "task-plan-1",
@@ -134,6 +136,9 @@ def test_report_and_download_follow_run_id_across_new_revision_and_restart(tmp_p
     reopened = AgentExecutionManager(settings=settings, workspace_root=root)
     monkeypatch.setattr(api, "AGENT_EXECUTION_MANAGER", reopened)
     saved = client.get(first_url).json
+    assert saved["status"] == "completed"
+    assert saved["interruption"] is None
+    assert saved["artifacts"]["partial"] is False
     assert saved["plan_version"]["revision"] == 3
     assert saved["verification"] == first["verification"]
     _assert_bundle(client, saved, "first")
@@ -203,3 +208,67 @@ def test_retry_archive_copy_failure_without_running_model_or_verification_again(
     assert client.get(run_url).json == success
     assert client.post(retry_url).json == success
     assert len(list(archive_root.iterdir())) == 1
+
+
+def _run_until_verification(workspace_root, plan_id, ready):
+    verifying = threading.Event()
+
+    class PausedModel(FixtureModel):
+        def chat(self, messages, **kwargs):
+            if self.calls[0][0] == "submit_verification":
+                verifying.set()
+                threading.Event().wait(60)
+                raise AssertionError("执行进程应在验收结论提交前被终止")
+            return super().chat(messages, **kwargs)
+
+    settings = Settings(api_key="fixture", execution_backend="agent")
+    model = PausedModel("partial result")
+    manager = AgentExecutionManager(settings=settings, workspace_root=workspace_root, llm_factory=lambda _: model)
+    started = manager.start(plan_id, _plan())
+    if verifying.wait(25):
+        ready.send(started["run_id"])
+        threading.Event().wait(60)
+
+
+def test_interrupted_process_record_and_partial_bundle(tmp_path, monkeypatch):
+    root = tmp_path / "workspaces"
+    plan_id = "interrupted-plan"
+    context = multiprocessing.get_context("spawn")
+    receive, send = context.Pipe(duplex=False)
+    worker = context.Process(target=_run_until_verification, args=(root, plan_id, send))
+    worker.start()
+    send.close()
+    try:
+        assert receive.poll(30), "子进程未进入验收阶段"
+        run_id = receive.recv()
+    finally:
+        receive.close()
+        if worker.is_alive():
+            worker.terminate()
+        worker.join(timeout=10)
+    assert not worker.is_alive()
+
+    settings = Settings(api_key="fixture", execution_backend="agent")
+
+    def unexpected_model(_):
+        raise AssertionError("读取中断运行不应创建模型客户端")
+
+    reopened = AgentExecutionManager(settings=settings, workspace_root=root, llm_factory=unexpected_model)
+    client = _client(monkeypatch, settings, reopened, plan_id, _plan())
+    response = client.get(f"/api/execution/runs/{run_id}")
+    assert response.status_code == 200
+    report = response.json
+    assert report["status"] == "interrupted" and report["record_source"] == "saved"
+    assert report["phase"] == "verifying"
+    assert report["interruption"] == {
+        "last_status": "running", "phase": "verifying",
+        "task_id": "T01", "task_name": "生成并核对产物", "attempt": 1,
+    }
+    assert report["last_saved_at"] and report["finished_at"] is None
+    assert report["verification"]["tasks"][0]["checks"][0]["passed"] is None
+    assert report["recent_events"][-1]["title"] == "验收 Agent · run_command"
+    assert report["artifacts"]["partial"] is True
+    assert report["artifacts"]["delivered"] is False
+    assert report["artifacts"]["source"] == "workspace"
+    _assert_bundle(client, report, "partial result")
+    assert reopened.get(plan_id) is None
