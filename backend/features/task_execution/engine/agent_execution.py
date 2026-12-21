@@ -35,6 +35,7 @@ from backend.shared.config import AGENTS, ROOT
 from .agent_workspace import (
     AgentWorkspace,
     WorkspaceError,
+    safe_path_segment,
     workspace_for_run,
 )
 from .coding_agent import (
@@ -55,6 +56,7 @@ from backend.shared.engine.llm_client import LLMClient, LLMError
 LOGGER = logging.getLogger(__name__)
 
 MAX_EVENTS = 2400
+RUN_ID_PATTERN = re.compile(r"(?P<plan_id>[A-Za-z0-9_-]{4,40})-[0-9]{14}-[0-9a-f]{4}")
 DELIVERABLE_IGNORE = shutil.ignore_patterns(
     ".git",
     "__pycache__",
@@ -110,15 +112,6 @@ def _safe_deliverable_name(value: str, fallback: str = "deliverable") -> str:
     cleaned = _INVALID_PATH_CHARS.sub("-", str(value or "")).strip(" .-")
     cleaned = re.sub(r"\s+", "-", cleaned)
     return cleaned[:48].strip(" .-") or fallback
-
-
-def _deliverable_run_tag(run_id: str, plan_id: str) -> str:
-    value = str(run_id or "")
-    prefix = f"{plan_id}-"
-    if plan_id and value.startswith(prefix):
-        value = value[len(prefix):]
-    value = re.sub(r"[^A-Za-z0-9_-]+", "-", value).strip("-")
-    return value[-24:] or "run"
 
 
 class AgentExecutionError(ExecutionError):
@@ -192,6 +185,22 @@ def _task_acceptance(plan: dict, node: dict) -> tuple[str, list[str]]:
             break
     acceptance = str(node.get("acceptance") or "")
     return acceptance, split_acceptance(acceptance)
+
+
+def _task_acceptance_checks(
+    node: dict, items: list[str], planned_acceptance: dict[str, str]
+) -> list[dict]:
+    checks = [
+        {"id": identifier, "text": planned_acceptance.get(identifier, ""), "requires_command": True}
+        for identifier in dict.fromkeys(node.get("acceptance_ids") or [])
+    ]
+    mapped_texts = {check["text"] for check in checks}
+    checks.extend(
+        {"id": f"local:{node['id']}:{index:02d}", "text": item}
+        for index, item in enumerate(dict.fromkeys(items), 1)
+        if item not in mapped_texts
+    )
+    return checks
 
 
 def _derived_phase_acceptance(node: dict) -> list[str]:
@@ -326,6 +335,14 @@ class AgentExecutionManager:
         for edge in edges:
             predecessors[edge["to"]].append(edge["from"])
 
+        task_plan = plan.get("task_decomposition") or {}
+        source = task_plan.get("source") or {}
+        planned_acceptance = {
+            row["id"]: row["text"]
+            for requirement in source.get("requirements") or []
+            for row in requirement.get("acceptance") or []
+            if row.get("id") and row.get("text")
+        }
         tasks: dict[str, dict] = {}
         for node in nodes:
             node_id = str(node["id"])
@@ -347,6 +364,7 @@ class AgentExecutionManager:
                 "description": str(node.get("description") or ""),
                 "acceptance": acceptance,
                 "acceptance_items": acceptance_items,
+                "acceptance_checks": _task_acceptance_checks(node, acceptance_items, planned_acceptance),
                 "requirement_ids": list(node.get("requirement_ids") or []),
                 "design_ids": list(node.get("design_ids") or []),
                 "acceptance_ids": list(node.get("acceptance_ids") or []),
@@ -375,12 +393,15 @@ class AgentExecutionManager:
                 "finished_at": None,
                 "checkpoint": "",
             }
-        missing = [task["id"] for task in tasks.values() if not task["acceptance_items"]]
+        missing = [
+            task["id"] for task in tasks.values()
+            if not task["acceptance_checks"] or any(not row["text"] for row in task["acceptance_checks"])
+        ]
         if missing:
             raise AgentExecutionError(
-                "以下任务缺少验收标准，不能进入真实 Agent 执行："
+                "以下任务缺少验收标准或无法匹配验收 ID，不能进入真实 Agent 执行："
                 + "、".join(missing)
-                + "。请先补充每条任务的 acceptance。"
+                + "。请补充任务验收条件或重新生成上游任务计划。"
             )
 
         requirement = (
@@ -403,9 +424,22 @@ class AgentExecutionManager:
             allow_install=bool(getattr(settings, "agent_allow_install", False)),
             command_timeout=float(getattr(settings, "agent_command_timeout", 120.0)),
         )
+        meta = plan.get("meta") or {}
+        try:
+            plan_revision = int((task_plan if task_plan else meta).get("revision") or 1)
+        except (TypeError, ValueError):
+            plan_revision = 1
         session: dict[str, Any] = {
             "plan_id": plan_id,
             "run_id": run_id,
+            "plan_version": {
+                "revision": plan_revision,
+                "task_plan_id": task_plan.get("plan_id") or meta.get("task_plan_id"),
+                "version": task_plan.get("plan_version") or meta.get("task_plan_version"),
+                "source_requirement_version": (
+                    task_plan.get("source_requirement_version") or meta.get("source_requirement_version")
+                ),
+            },
             "requirement": requirement,
             "design_context": design_context,
             "project_name": project_name,
@@ -470,7 +504,7 @@ class AgentExecutionManager:
                 "thread": None,
                 "epoch": 0,
             }
-        self._persist(session, workspace_dir)
+            self._persist_session(session)
         self._spawn_worker(plan_id)
         return self.get(plan_id) or copy.deepcopy(session)
 
@@ -479,6 +513,83 @@ class AgentExecutionManager:
         with self._lock:
             session = self._sessions.get(plan_id)
             return copy.deepcopy(session) if session else None
+
+    def get_run(self, run_id: str, settings) -> tuple[dict, str] | None:
+        """读取指定运行，不把历史记录装回当前执行会话。"""
+        match = RUN_ID_PATTERN.fullmatch(run_id)
+        if not match:
+            return None
+        plan_id = match["plan_id"]
+        session = self.get(plan_id)
+        if session and session.get("run_id") == run_id and session.get("execution_mode") == "agent":
+            return session, "live"
+        root = self._workspace_root_for(settings).expanduser().resolve()
+        record = root / safe_path_segment(plan_id) / f"{safe_path_segment(run_id)}.execution.json"
+        try:
+            if record.resolve() != record:
+                return None
+            session = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RuntimeError):
+            return None
+        if (
+            isinstance(session, dict)
+            and session.get("run_id") == run_id
+            and session.get("plan_id") == plan_id
+            and session.get("execution_mode") == "agent"
+            and isinstance(session.get("tasks"), dict)
+        ):
+            return session, "saved"
+        return None
+
+    @staticmethod
+    def can_retry_archive(session: dict, record_source: str) -> bool:
+        status = (session.get("deliverable") or {}).get("status")
+        return (
+            session.get("publish_deliverables") is True
+            and (session.get("delivery") or {}).get("passed") is True
+            and (status == "failed" or (status == "publishing" and record_source == "saved"))
+        )
+
+    def retry_archive(self, run_id: str, settings) -> tuple[dict, str] | None:
+        """仅归档已验收的工作区。重复提交返回该次运行现有的交付物。"""
+        with self._lock:
+            found = self.get_run(run_id, settings)
+            if found is None:
+                return None
+            session, record_source = found
+            if (session.get("deliverable") or {}).get("status") == "published":
+                return session, record_source
+            if not self.can_retry_archive(session, record_source):
+                raise ExecutionGateError("本次运行没有可重试的归档，请先完成最终验收。")
+            if record_source == "live":
+                session = self._sessions[session["plan_id"]]
+                settings = self._plan_settings.get(session["plan_id"]) or settings
+            self._archive_session(session, settings)
+            session["finished_at"] = session.get("finished_at") or _now()
+            self._persist_session(session)
+            return copy.deepcopy(session), record_source
+
+    def run_artifact_root(self, session: dict, settings) -> tuple[Path | None, str | None]:
+        """优先使用该次运行的归档，必要时读取原工作区。"""
+        deliverable = session.get("deliverable") or {}
+        raw = deliverable.get("path") if deliverable.get("status") == "published" else None
+        if raw:
+            archive = ROOT / Path(raw)
+            base = self._deliverables_root_for().resolve()
+            try:
+                resolved = archive.resolve()
+                if resolved == base / archive.name and resolved.is_dir():
+                    return resolved, "deliverable"
+            except (OSError, RuntimeError):
+                pass
+        root = self._workspace_root_for(settings).expanduser().resolve()
+        workspace = root / safe_path_segment(session["plan_id"]) / safe_path_segment(session["run_id"])
+        try:
+            if workspace.resolve() == workspace and workspace.is_dir():
+                return workspace, "workspace"
+        except (OSError, RuntimeError):
+            pass
+        return None, None
 
     def register_snapshot(self, plan_id: str, state: dict) -> None:
         """登记只读历史会话（用于预置演示案例，不启动后台线程）。"""
@@ -729,6 +840,7 @@ class AgentExecutionManager:
             session["current_task"] = task_id
             session["phase"] = "executing"
             workspace_display = session.get("workspace") or ""
+            self._persist_session(session)
         workspace_path = Path(workspace_display)
         if not workspace_path.is_absolute():
             workspace_path = ROOT / workspace_path
@@ -770,6 +882,7 @@ class AgentExecutionManager:
                     task_id=task_id,
                     attempt=attempt_no,
                 )
+                self._persist_session(session)
                 plan_summary = self._plan_for_context(session)
                 upstream = self._upstream_results(session)
                 task_copy = copy.deepcopy(task)
@@ -882,6 +995,7 @@ class AgentExecutionManager:
                     task_id=task_id,
                     attempt=attempt_no,
                 )
+                self._persist_session(session)
                 requirement = session["requirement"]
                 plan_summary = self._plan_for_context(session)
                 upstream = self._upstream_results(session)
@@ -895,6 +1009,7 @@ class AgentExecutionManager:
                     plan_id, run_id, task_id, attempt_no, "verifier", event
                 )
 
+            verifier = None
             try:
                 verifier = CodingAgent(
                     workspace,
@@ -922,9 +1037,8 @@ class AgentExecutionManager:
                 self._accumulate_usage(plan_id, run_id, verification_usage)
                 verification = normalize_verification(
                     verify_result.final,
-                    task_copy.get("acceptance_items") or [],
-                    task_id=task_id,
-                    attempt=attempt_no,
+                    task_copy["acceptance_checks"],
+                    verify_result.tool_events,
                 )
                 verification["usage"] = verification_usage
                 verification["turns"] = verification_turns
@@ -932,20 +1046,10 @@ class AgentExecutionManager:
                 return
             except Exception as exc:  # noqa: BLE001
                 verification_error = _redact_text(str(exc), secrets)
-                verification = {
-                    "passed": False,
-                    "summary": f"独立验收 Agent 未能完成验收：{verification_error}",
-                    "checks": [
-                        {
-                            "item": item,
-                            "passed": False,
-                            "evidence": "",
-                            "error": f"独立验收未完成：{verification_error}",
-                        }
-                        for item in task_copy.get("acceptance_items") or []
-                    ],
-                    "raw_passed": False,
-                }
+                verification = normalize_verification(
+                    {}, task_copy["acceptance_checks"], verifier.tool_events if verifier else [],
+                    error=f"独立验收 Agent 未能完成验收：{verification_error}",
+                )
             if cancel.is_set():
                 return
             passed = bool(verification and verification.get("passed"))
@@ -1303,6 +1407,10 @@ class AgentExecutionManager:
             command_timeout=float(getattr(settings, "agent_command_timeout", 120.0)),
             initialize_git=False,
         )
+        delivery_checks = [
+            {"id": f"delivery:{index:02d}", "text": item, "requires_command": index >= 3}
+            for index, item in enumerate(DELIVERY_ACCEPTANCE, 1)
+        ]
         delivery_task = {
             "id": "__delivery__",
             "name": "整体交付验收",
@@ -1312,6 +1420,7 @@ class AgentExecutionManager:
             "description": "检查完整工作区的交付完整性、启动说明、测试结果和核心功能。",
             "acceptance": "\n".join(DELIVERY_ACCEPTANCE),
             "acceptance_items": list(DELIVERY_ACCEPTANCE),
+            "acceptance_checks": delivery_checks,
             "verification_commands": list(
                 dict.fromkeys(
                     command
@@ -1335,6 +1444,7 @@ class AgentExecutionManager:
             "started_at": _now(),
             "finished_at": None,
         }
+        verifier = None
         try:
             llm = self._make_llm(settings)
             verifier = CodingAgent(
@@ -1348,7 +1458,6 @@ class AgentExecutionManager:
                 emit=emit_delivery,
                 secrets=self._secrets(settings),
                 cancel_check=cancel.is_set,
-                require_command=True,
             )
             result = verifier.run(
                 delivery_task,
@@ -1360,9 +1469,7 @@ class AgentExecutionManager:
                 },
             )
             self._accumulate_usage(plan_id, run_id, result.usage)
-            verification = normalize_verification(
-                result.final, list(DELIVERY_ACCEPTANCE), task_id="__delivery__", attempt=1
-            )
+            verification = normalize_verification(result.final, delivery_checks, result.tool_events)
             delivery.update(
                 {
                     "status": "passed" if verification["passed"] else "failed",
@@ -1382,10 +1489,9 @@ class AgentExecutionManager:
                     "status": "failed",
                     "passed": False,
                     "summary": f"最终交付验收执行失败：{message}",
-                    "checks": [
-                        {"item": item, "passed": False, "evidence": "", "error": message}
-                        for item in DELIVERY_ACCEPTANCE
-                    ],
+                    "checks": normalize_verification(
+                        {}, delivery_checks, verifier.tool_events if verifier else [], error=message
+                    )["checks"],
                     "finished_at": _now(),
                 }
             )
@@ -1410,22 +1516,6 @@ class AgentExecutionManager:
             )
 
     def _finalize_session(self, plan_id: str, run_id: str, status: str) -> None:
-        if status == "completed":
-            publish = False
-            with self._lock:
-                session = self._sessions.get(plan_id)
-                if session is not None and session.get("run_id") == run_id:
-                    if session.get("status") in {"cancelled", "failed"} and session.get("finished_at"):
-                        return
-                    if session.get("publish_deliverables") and not session.get("deliverable"):
-                        session["deliverable"] = {
-                            "status": "publishing",
-                            "project_name": session.get("project_name") or "",
-                        }
-                        self._persist_session(session)
-                        publish = True
-            if publish:
-                self._publish_deliverable(plan_id, run_id)
         with self._lock:
             session = self._sessions.get(plan_id)
             if session is None or session.get("run_id") != run_id:
@@ -1435,6 +1525,9 @@ class AgentExecutionManager:
             session["status"] = status
             session["phase"] = "finished" if status == "completed" else status
             session["current_task"] = None
+            if status == "completed" and session.get("publish_deliverables"):
+                settings = self._plan_settings.get(plan_id) or self._settings
+                self._archive_session(session, settings)
             session["finished_at"] = _now()
             self._refresh_summary(session)
             counts = session["summary"]
@@ -1447,101 +1540,46 @@ class AgentExecutionManager:
             )
             self._persist_session(session)
 
-    def _publish_deliverable(self, plan_id: str, run_id: str) -> None:
-        """把正常执行成功的最终工作区复制到 deliverables/ 下的专属子目录。
+    def _archive_session(self, session: dict, settings) -> None:
+        """在会话锁内发布完整归档，保留已经通过的验收证据。"""
+        project_name = session.get("project_name") or ""
+        previous = session.get("deliverable") or {}
+        attempts = int(previous.get("attempts") or bool(previous)) + 1
+        session["status"] = session["phase"] = "archiving"
+        session["deliverable"] = {
+            "status": "publishing", "project_name": project_name, "attempts": attempts,
+        }
+        self._persist_session(session)
 
-        内置演示案例由 ``scripts/build_demo_execution.py`` 复制到 examples/，
-        该进程会显式关闭这里的自动发布；只有普通真实任务运行才会归档到这里。
-        """
-        with self._lock:
-            session = self._sessions.get(plan_id)
-            if session is None or session.get("run_id") != run_id:
-                return
-            state = session.get("deliverable") or {}
-            if state.get("status") != "publishing":
-                return
-            workspace_text = str(session.get("workspace") or "")
-            project_name = str(session.get("project_name") or "")
-            settings = self._plan_settings.get(plan_id) or self._settings
-        source = Path(workspace_text)
-        if not source.is_absolute():
-            source = ROOT / source
-        target: Path | None = None
-        error = ""
         try:
-            if not workspace_text or not source.is_dir():
-                raise AgentExecutionError(f"工作区不存在，无法保存交付物：{workspace_text}")
-            root = self._deliverables_root_for()
+            root = self._deliverables_root_for().resolve()
             root.mkdir(parents=True, exist_ok=True)
             slug = _safe_deliverable_name(project_name)
-            tag = _deliverable_run_tag(run_id, plan_id)
-            base = f"{slug}-{tag}" if tag else slug
-            target = root / base
-            suffix = 2
-            while target.exists():
-                target = root / f"{base}-{suffix}"
-                suffix += 1
-            shutil.copytree(source, target, ignore=DELIVERABLE_IGNORE)
-        except Exception as exc:  # noqa: BLE001
-            error = str(exc)
-            if target is not None and target.exists():
-                try:
-                    shutil.rmtree(target)
-                except OSError:
-                    pass
-        with self._lock:
-            session = self._sessions.get(plan_id)
-            if session is None or session.get("run_id") != run_id:
-                if target is not None and target.exists():
-                    try:
-                        shutil.rmtree(target)
-                    except OSError:
-                        pass
-                return
-            if session.get("status") != "running":
-                if target is not None and target.exists():
-                    try:
-                        shutil.rmtree(target)
-                    except OSError:
-                        pass
-                session["deliverable"] = {
-                    "status": "cancelled",
-                    "project_name": project_name,
-                    "cancelled_at": _now(),
-                }
-                self._persist_session(session)
-                return
-            if error:
-                message = _redact_text(error, self._secrets(settings) if settings else [])
-                session["deliverable"] = {
-                    "status": "failed",
-                    "project_name": project_name,
-                    "error": message,
-                    "failed_at": _now(),
-                }
-                self._event(
-                    session,
-                    "交付物归档失败",
-                    f"正常任务交付物未能保存到 deliverables/：{message}",
-                    kind="status",
-                )
-            else:
-                assert target is not None
-                display = _display_path(target)
-                session["deliverable"] = {
-                    "status": "published",
-                    "project_name": project_name,
-                    "path": display,
-                    "name": target.name if target else "",
-                    "published_at": _now(),
-                }
-                self._event(
-                    session,
-                    "交付物归档",
-                    f"正常任务交付物已保存到 {display}。",
-                    kind="status",
-                )
-            self._persist_session(session)
+            target = root / f"{slug}-{safe_path_segment(session['run_id'])}"
+            # 若此前在完整副本更名后、状态写盘前中断，可直接确认原归档。
+            if previous.get("status") != "publishing" or not target.is_dir():
+                source, _ = self.run_artifact_root(session, settings)
+                if source is None:
+                    raise AgentExecutionError("原工作区不存在，无法归档。")
+                with tempfile.TemporaryDirectory(prefix=".archive-", dir=root, ignore_cleanup_errors=True) as temporary:
+                    staged = Path(temporary) / "files"
+                    shutil.copytree(source, staged, ignore=DELIVERABLE_IGNORE)
+                    if target.exists():
+                        raise FileExistsError(f"归档路径已存在：{target}")
+                    staged.rename(target)
+            if target.resolve() != target:
+                raise AgentExecutionError("归档路径不在交付物目录内。")
+            display = _display_path(target)
+        except (OSError, RuntimeError, ExecutionError) as exc:
+            message = _redact_text(str(exc), self._secrets(settings) if settings else [])
+            session["status"] = session["phase"] = "archive_failed"
+            session["deliverable"].update(status="failed", error=message, failed_at=_now())
+            self._event(session, "交付物归档失败", f"验收已通过，尚未交付。{message}", kind="status")
+            return
+        session["status"] = "completed"
+        session["phase"] = "finished"
+        session["deliverable"].update(status="published", path=display, name=target.name, published_at=_now())
+        self._event(session, "交付物归档", f"验收已通过，交付物已保存到 {display}。", kind="status")
 
     # ------------------------------------------------------------------ 记录 / 事件
     @staticmethod
@@ -1618,6 +1656,8 @@ class AgentExecutionManager:
                 session["stats"]["commands"] += 1
             if len(session["events"]) > MAX_EVENTS:
                 del session["events"][: len(session["events"]) - MAX_EVENTS]
+            if tool in {"write_file", "append_file", "edit_file", "run_command"}:
+                self._persist_session(session)
 
     def _record_attempt(
         self,
@@ -1758,13 +1798,11 @@ class AgentExecutionManager:
         return path.parent / f"{path.name}.execution.json"
 
     def _persist_session(self, session: dict) -> None:
-        self._persist(session, None)
-
-    def _persist(self, session: dict, workspace_dir: Path | None) -> None:
         try:
             record_path = self._record_path(session)
             record_path.parent.mkdir(parents=True, exist_ok=True)
-            payload = json.dumps(session, ensure_ascii=False, indent=2)
+            saved_at = _now()
+            payload = json.dumps({**session, "last_saved_at": saved_at}, ensure_ascii=False, indent=2)
             fd, temp_name = tempfile.mkstemp(
                 prefix=f".{record_path.stem}.", suffix=".tmp", dir=str(record_path.parent)
             )
@@ -1773,6 +1811,7 @@ class AgentExecutionManager:
             try:
                 temp_path.write_text(payload, encoding="utf-8")
                 os.replace(temp_path, record_path)
+                session["last_saved_at"] = saved_at
             finally:
                 if temp_path.exists():
                     try:

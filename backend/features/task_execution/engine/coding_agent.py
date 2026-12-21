@@ -197,11 +197,25 @@ WRITE_TOOLS = [
     ),
 ]
 
-VERIFY_TOOLS = [
-    tool
-    for tool in WRITE_TOOLS
-    if tool["function"]["name"] in {"list_files", "read_file", "search_files", "run_command"}
-]
+VERIFY_TOOLS = []
+for tool in WRITE_TOOLS:
+    function = tool["function"]
+    if function["name"] in {"list_files", "search_files"}:
+        VERIFY_TOOLS.append(tool)
+    elif function["name"] in {"run_command", "read_file"}:
+        parameters = function["parameters"]
+        VERIFY_TOOLS.append(_tool_schema(
+            function["name"],
+            function["description"],
+            {
+                **parameters["properties"],
+                "acceptance_ids": {
+                    "type": "array", "items": {"type": "string"},
+                    "description": "本次检查实际覆盖的验收项 ID。仅收集背景时留空。",
+                },
+            },
+            parameters["required"],
+        ))
 
 FINISH_TOOL = _tool_schema(
     "submit_task",
@@ -224,7 +238,7 @@ VERIFY_FINISH_TOOL = _tool_schema(
             "items": {
                 "type": "object",
                 "properties": {
-                    "item": {"type": "string", "description": "对应原验收项"},
+                    "acceptance_id": {"type": "string", "description": "原样填写验收项 ID"},
                     "passed": {"type": "boolean"},
                     "evidence": {
                         "type": "string",
@@ -232,7 +246,7 @@ VERIFY_FINISH_TOOL = _tool_schema(
                     },
                     "error": {"type": "string", "description": "未通过原因"},
                 },
-                "required": ["item", "passed", "evidence"],
+                "required": ["acceptance_id", "passed", "evidence"],
                 "additionalProperties": False,
             },
         },
@@ -308,7 +322,6 @@ class CodingAgent:
         emit: Callable[[dict], None] | None = None,
         secrets: list[str] | None = None,
         cancel_check: Callable[[], bool] | None = None,
-        require_command: bool = False,
     ) -> None:
         if mode not in {"execute", "verify"}:
             raise AgentError("mode 必须是 execute 或 verify")
@@ -325,8 +338,6 @@ class CodingAgent:
         self.emit = emit
         self.secrets = [item for item in (secrets or []) if item]
         self.cancel_check = cancel_check
-        self.require_command = bool(require_command)
-        self.inspection_count = 0
         self._last_tool_fingerprint = ""
         self._repeat_count = 0
         self._last_run_command = ""
@@ -556,7 +567,9 @@ class CodingAgent:
                 "\n要求："
                 "\n1. 不要相信执行 Agent 的总结，必须自己读取文件并运行命令/测试核实。"
                 "\n2. 不得修改工作区文件；只使用只读工具和 run_command。"
-                "\n3. 验收标准中的每一条都要给出一个 check，item 使用原验收项文本，evidence 写实际查看的文件/运行的命令和结果摘要。"
+                "\n3. 在 run_command 或 read_file 的 acceptance_ids 中标明本次实际检查覆盖的 ID。"
+                "标记「须运行命令」的条目必须执行核对实际结果的命令，仅阅读源代码或打印成功文字无效。"
+                "提交时每个验收 ID 对应一个 check，evidence 简述观察结果，平台会附上真实工具记录。"
                 "\n4. 任意一条未通过、无法核实或缺少有效证据时，passed 必须为 false，并写明 error。"
                 "\n5. 完成后必须调用 submit_verification 提交结论；不要只返回一段文字。"
                 "\n6. 不要重复运行相同参数的检查命令；已有证据足够时及时提交。"
@@ -571,7 +584,10 @@ class CodingAgent:
                 f"被验收任务：{task_id} · {task.get('name') or ''}\n"
                 f"任务说明：\n{_truncate(str(task.get('description') or ''), 5000) or '（无）'}\n\n"
                 f"验收标准：\n"
-                + ("\n".join(f"- {item}" for item in acceptance_items) or "（验收标准为空，无法确认完成）")
+                + ("\n".join(
+                    f"- [{row['id']}] {row['text']}" + ("（须运行命令）" if row.get("requires_command") else "")
+                    for row in task.get("acceptance_checks", [])
+                ) or "（验收标准为空，无法确认完成）")
                 + f"\n\n任务交付与验证指引（请优先实际运行其中的验证命令/探针）：\n{guidance_text}\n"
                 + f"\n\n执行 Agent 的提交摘要：\n{_truncate(str(context.get('agent_summary') or ''), 4000)}\n\n"
                 f"上游任务摘要：\n{upstream_text}\n\n"
@@ -810,8 +826,6 @@ class CodingAgent:
                     f"工具调用循环：{name} 连续重复 {repeat_level} 次，已中止本次尝试。"
                 )
             return payload, None
-        if name in {"list_files", "read_file", "search_files", "run_command"}:
-            self.inspection_count += 1
         try:
             if name == "list_files":
                 payload = {"ok": True, **self.workspace.list_files(
@@ -856,7 +870,7 @@ class CodingAgent:
                         str(args.get("command") or ""),
                         args.get("timeout"),
                     )}
-                    if payload.get("exit_code") not in (0, None):
+                    if payload.get("exit_code") != 0 or payload.get("timed_out"):
                         payload["ok"] = False
             elif name == self.finish_tool:
                 final = dict(args)
@@ -869,20 +883,6 @@ class CodingAgent:
                     self._record_tool(name, args, payload, started, turn)
                     return payload, final
                 if name == "submit_verification":
-                    if self.inspection_count <= 0:
-                        payload = {
-                            "ok": False,
-                            "error": "提交验收前必须先使用只读工具检查工作区并运行命令。",
-                        }
-                        self._record_tool(name, args, payload, started, turn)
-                        return payload, None
-                    if self.require_command and self.commands_run <= 0:
-                        payload = {
-                            "ok": False,
-                            "error": "交付验收必须至少运行一次真实命令（测试、构建或启动验证）。",
-                        }
-                        self._record_tool(name, args, payload, started, turn)
-                        return payload, None
                     error = self._verification_shape_error(final)
                     if error:
                         payload = {"ok": False, "error": error}
@@ -908,8 +908,8 @@ class CodingAgent:
         for check in checks:
             if not isinstance(check, dict):
                 return "checks 的每一项必须是对象。"
-            if not str(check.get("item") or "").strip():
-                return "每个 check 必须包含 item。"
+            if not isinstance(check.get("acceptance_id"), str) or not check["acceptance_id"].strip():
+                return "每个 check 必须包含 acceptance_id。"
             if not isinstance(check.get("passed"), bool):
                 return "每个 check 的 passed 必须是布尔值。"
         return ""
@@ -982,92 +982,93 @@ class CodingAgent:
 
 def normalize_verification(
     final: dict,
-    acceptance_items: list[str],
+    acceptance_checks: list[dict],
+    tool_events: list[dict],
     *,
-    task_id: str = "",
-    attempt: int = 0,
+    error: str = "",
 ) -> dict:
-    """把验收 Agent 的提交规范化为逐条覆盖验收标准的检查结果。"""
-    raw_checks = final.get("checks") if isinstance(final, dict) else []
-    raw_checks = raw_checks if isinstance(raw_checks, list) else []
-    normalized: list[dict] = []
-    for raw in raw_checks:
-        if not isinstance(raw, dict):
+    """以本次验收工具记录为准，按 ID 绑定模型结论与实际检查。"""
+    reports: dict[str, list[dict]] = {row["id"]: [] for row in acceptance_checks}
+    unknown_ids = []
+    for report in final.get("checks") or []:
+        identifier = report["acceptance_id"]
+        if identifier in reports:
+            reports[identifier].append(report)
+        else:
+            unknown_ids.append(identifier)
+
+    observed: dict[str, dict[tuple, dict]] = {identifier: {} for identifier in reports}
+    for event in tool_events:
+        tool = event["tool"]
+        if tool not in {"run_command", "read_file"}:
             continue
-        normalized.append(
-            {
-                "item": str(raw.get("item") or "验收项"),
-                "passed": bool(raw.get("passed")),
-                "evidence": str(raw.get("evidence") or ""),
-                "error": str(raw.get("error") or ""),
-            }
-        )
-    expected = [item for item in acceptance_items if casefold(item)]
-    if not expected:
-        normalized.append(
-            {
-                "item": "任务验收标准",
-                "passed": False,
-                "evidence": "",
-                "error": "任务缺少可验证的验收标准。",
-            }
-        )
-        return {
-            "passed": False,
-            "summary": str((final or {}).get("summary") or "缺少验收标准，无法验收。"),
-            "checks": normalized,
-            "raw_passed": bool((final or {}).get("passed")),
-        }
-    covered: list[dict] = []
-    used: set[int] = set()
-    for index, item in enumerate(expected):
-        match_index = next(
-            (
-                i
-                for i, check in enumerate(normalized)
-                if i not in used and _same_item(item, check["item"])
-            ),
-            None,
-        )
-        if match_index is None and index < len(normalized) and index not in used:
-            # 有些模型会改写措辞；当数量一致时按顺序兜底。
-            if len(normalized) == len(expected):
-                match_index = index
-        if match_index is None:
-            covered.append(
-                {
-                    "item": item,
-                    "passed": False,
-                    "evidence": "",
-                    "error": "验收结果未覆盖该验收项。",
-                }
+        args = event["args"]
+        identifiers = args.get("acceptance_ids")
+        if not isinstance(identifiers, list):
+            continue
+        result = event["result"]
+        if tool == "run_command":
+            key = (tool, str(args.get("command") or ""))
+            passed = (
+                event["ok"] and type(result.get("exit_code")) is int
+                and result["exit_code"] == 0 and not result.get("timed_out")
             )
-            continue
-        used.add(match_index)
-        check = dict(normalized[match_index])
-        check["item"] = item
-        if check["passed"] and not check["evidence"].strip():
-            check["passed"] = False
-            check["error"] = check["error"] or "缺少可核查的验收证据。"
-        covered.append(check)
-    extras = [check for i, check in enumerate(normalized) if i not in used]
-    checks = covered + extras
-    passed = bool((final or {}).get("passed")) and all(check["passed"] for check in checks)
+        else:
+            key = (tool, str(args.get("path") or ""), str(args.get("start_line")), str(args.get("end_line")))
+            passed = event["ok"] and bool(str(result.get("content") or "").strip())
+        for identifier in identifiers:
+            if isinstance(identifier, str) and identifier in observed:
+                # 同一检查成功重试可替代失败记录，其他检查的失败仍保留。
+                observed[identifier][key] = {**event, "passed": passed}
+
+    checks = []
+    for criterion in acceptance_checks:
+        identifier = criterion["id"]
+        reports_for_id = reports[identifier]
+        report = reports_for_id[0] if len(reports_for_id) == 1 else {}
+        evidence = list(observed[identifier].values())
+        relevant = (
+            [event for event in evidence if event["tool"] == "run_command"]
+            if criterion.get("requires_command") else evidence
+        )
+        reason = error
+        if not reason:
+            if not criterion["text"]:
+                reason = "任务计划未提供该验收 ID 对应的原始验收标准。"
+            elif not reports_for_id:
+                reason = "未提交该 ID 的验收结果。"
+            elif len(reports_for_id) > 1:
+                reason = "同一验收 ID 被重复提交。"
+            elif not relevant:
+                reason = "没有绑定到该 ID 的实际检查。"
+            elif any(not event["passed"] for event in relevant):
+                reason = "绑定到该 ID 的检查未通过，请查看工具结果。"
+            elif report.get("passed") is not True:
+                reason = str(report.get("error") or "验收未通过。")
+            elif not str(report.get("evidence") or "").strip():
+                reason = "验收缺少实际观察结果说明。"
+        checks.append({
+            "acceptance_id": identifier,
+            "item": criterion["text"] or identifier,
+            "passed": not reason,
+            "evidence": str(report.get("evidence") or ""),
+            "tool_evidence": evidence,
+            "error": reason,
+        })
+
+    raw_passed = final.get("passed") is True
+    summary = error or str(final.get("summary") or "")
+    if unknown_ids:
+        summary = f"提交了不属于当前任务的验收 ID：{', '.join(unknown_ids)}。"
+    elif not checks:
+        summary = summary or "缺少验收标准，无法验收。"
+    elif raw_passed:
+        failed = [check["acceptance_id"] for check in checks if not check["passed"]]
+        if failed:
+            summary = f"以下验收项未通过证据校验：{', '.join(failed)}。"
     return {
-        "passed": passed,
-        "summary": str((final or {}).get("summary") or ""),
+        "passed": raw_passed and bool(checks) and not unknown_ids and all(check["passed"] for check in checks),
+        "summary": summary,
         "checks": checks,
-        "raw_passed": bool((final or {}).get("passed")),
+        "raw_passed": raw_passed,
     }
-
-
-def _same_item(left: str, right: str) -> bool:
-    left_norm = re.sub(r"\s+", "", str(left or "")).casefold()
-    right_norm = re.sub(r"\s+", "", str(right or "")).casefold()
-    if not left_norm or not right_norm:
-        return False
-    return left_norm == right_norm or left_norm in right_norm or right_norm in left_norm
-
-
-def casefold(value: Any) -> str:
-    return str(value or "").strip().casefold()
