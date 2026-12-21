@@ -22,6 +22,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -461,9 +462,9 @@ class MockGenerationTests(unittest.TestCase):
 # 假 LLM 服务
 # ======================================================================
 class _FakeHandler(BaseHTTPRequestHandler):
-    server: "_FakeLLMServer"
+    server: Any
 
-    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
         return
 
     def _send(self, status: int, payload: dict) -> None:
@@ -521,7 +522,7 @@ class _FakeHandler(BaseHTTPRequestHandler):
 
 class _FakeLLMServer:
     def __init__(self) -> None:
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _FakeHandler)
+        self.httpd: Any = ThreadingHTTPServer(("127.0.0.1", 0), _FakeHandler)
         self.httpd.responses = {
             "decompose": DECOMPOSITION,
             "orchestrate": ORCHESTRATION,
@@ -563,7 +564,7 @@ class _FakeLLMServer:
 
 
 def llm_settings(server: _FakeLLMServer, **overrides) -> Settings:
-    values = dict(
+    values: dict[str, Any] = dict(
         api_key="test-key-not-real",
         base_url=server.base_url,
         model="fake-model",
@@ -686,6 +687,7 @@ class StorageTests(unittest.TestCase):
             store.save("abc123def456", plan)
             reloaded = PlanStore(directory).get("abc123def456")
             self.assertIsNotNone(reloaded)
+            assert reloaded is not None
             self.assertEqual(reloaded["nodes"][0]["name"], "任务")
             self.assertEqual(reloaded["meta"]["plan_id"], "abc123def456")
             self.assertIsNone(store.get("../bad"))
@@ -798,6 +800,7 @@ class OrchestratorBridgeTests(unittest.TestCase):
         self.assertIn("Agent 编排可视化报告", html)
         data_match = re.search(r"const DATA = (.*?);\s*\n", html, re.S)
         self.assertIsNotNone(data_match)
+        assert data_match is not None
         legacy_data = json.loads(data_match.group(1))
         self.assertEqual(report_payload(result), legacy_data)
         snapshot = external_snapshot(result)
@@ -912,6 +915,7 @@ class RoutesTests(unittest.TestCase):
         self.assertIn("SE Workflow Studio", settings_html)
         script_path = re.search(r'src="(/assets/[^"]+\.js)"', settings_html)
         self.assertIsNotNone(script_path)
+        assert script_path is not None
         self.assertEqual(self.client.get(script_path.group(1)).status_code, 200)
 
     def test_analyze_form_redirects_to_graph_page(self) -> None:
@@ -966,12 +970,12 @@ class RoutesTests(unittest.TestCase):
         plan_id = created["plan_id"]
         page = self.client.get(f"/result/{plan_id}/orchestration-report")
         self.assertEqual(page.status_code, 200)
-        self.assertIn("text/html", page.mimetype)
+        self.assertIn("text/html", page.mimetype or "")
         self.assertIn('<div id="root"></div>', page.get_data(as_text=True))
 
         report = self.client.get(f"/api/plan/{plan_id}/orchestration-report.html")
         self.assertEqual(report.status_code, 200)
-        self.assertIn("text/html", report.mimetype)
+        self.assertIn("text/html", report.mimetype or "")
         self.assertIn("Agent 编排可视化报告", report.get_data(as_text=True))
         self.assertEqual(report.headers.get("Cache-Control"), "no-store")
 

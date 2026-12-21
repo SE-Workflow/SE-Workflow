@@ -12,7 +12,7 @@ from idea2req.human import actions, respond
 from idea2req.mock import MockModelClient
 from idea2req.model import ModelGateway
 from idea2req.reports import artifact_document, export
-from idea2req.schemas import DesignDraft, ReviewEvidence, ReviewIssue, Stage
+from idea2req.schemas import DesignDraft, IssueReviewResult, ReviewEvidence, ReviewIssue, Stage
 from idea2req.state_machine import move
 from idea2req.store import ConcurrentUpdate, StateStore
 from idea2req.workflow import Workflow, create_run, retry_failed
@@ -59,8 +59,15 @@ def advance(store, state, client=None):
 
 def decide(store, state, action, note="已确认", **kwargs):
     view = gate(state)
+    assert view is not None
     return respond(store, state, action, "测试人员", note, view["version"], artifact_id=view["artifact_id"],
                    revision=view["revision"], **kwargs)
+
+
+def need_latest(state, kind):
+    item = latest(state, kind)
+    assert item is not None
+    return item
 
 
 def reach(store, state, target=Stage.COMPLETED, client=None):
@@ -96,36 +103,42 @@ def test_full_workflow_produces_frozen_chain(raw, count, test_store, settings, t
                json.loads((folder / "design.json").read_text(encoding="utf-8"))["modules"])
     if raw == COURSE:
         assert state.scorecards[0].verdict == "rejected"
-        assert state.scorecards[1].reviews[0].reused_from_version == 1
-        assert latest(state, "proposal").version == 2
+        review = state.scorecards[1].reviews[0]
+        assert isinstance(review, IssueReviewResult)
+        assert review.reused_from_version == 1
+        assert need_latest(state, "proposal").version == 2
 
 
 def test_clarification_carries_only_grounded_facts_and_can_be_ruled(test_store, settings):
     state = advance(test_store, create_run(test_store, "名称：记录工具\n目标：管理记录", "mock", settings))
     assert state.stage == Stage.WAITING_FOR_USER
+    assert state.brief is not None
     assert set(state.brief.questions) == {"target_users", "scope", "success_criteria"}
     decide(test_store, state, "clarify", "用户：社团成员")
     state = advance(test_store, state)
+    assert state.brief is not None
     assert "target_users" not in state.brief.questions
     decide(test_store, state, "accept-idea", "剩余验收口径作为待确认事项，进入讨论确定。")
     assert all(fact.value in fact.quote for _, fact in state.brief.source_facts().values())
     assert state.idea_ruling and state.stage == Stage.DISCUSSION
-    assert latest(state, "idea").version == 3
+    assert need_latest(state, "idea").version == 3
 
 
 def test_version_gate_edit_restore_and_no_early_handoff(test_store, settings):
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.HUMAN_APPROVAL)
     old = gate(state)
+    assert old is not None
     with pytest.raises(ValueError):
         move(state, Stage.DESIGN_GENERATION)
     with pytest.raises(ValueError):
         handoff_data(state)
-    original = latest(state, "requirements")
+    original = need_latest(state, "requirements")
     content = editable("requirements", artifact_document(test_store, state, original)[0])
+    assert content is not None
     content["business_rules"].append("按借用成员核对归还记录")
     decide(test_store, state, "edit-artifact", content=content)
     state = advance(test_store, state)
-    assert state.stage == Stage.HUMAN_APPROVAL and latest(state, "requirements").version == 2
+    assert state.stage == Stage.HUMAN_APPROVAL and need_latest(state, "requirements").version == 2
     with pytest.raises(ValueError, match="当前已查看"):
         respond(test_store, state, "approve", "测试", "已确认", old["version"], artifact_id=old["artifact_id"],
                 revision=old["revision"])
@@ -134,9 +147,9 @@ def test_version_gate_edit_restore_and_no_early_handoff(test_store, settings):
     state = reach(test_store, state)
     assert state.specs[-1].version == 3 and state.specs[-1].business_rules == original_data["business_rules"]
     assert {row.requirement_id for row in state.specs[0].requirements} == {row.requirement_id for row in state.specs[-1].requirements}
-    old_design = latest(state, "design")
+    old_design = need_latest(state, "design")
     decide(test_store, state, "revise-spec", "核对验收说明")
-    assert old_design.status == "stale" and latest(state, "handoff").status == "stale"
+    assert old_design.status == "stale" and need_latest(state, "handoff").status == "stale"
     assert artifact_document(test_store, state, old_design)[0]["version"] == old_design.version
 
 
@@ -195,7 +208,9 @@ def test_unsettled_topic_pauses_and_keeps_dissent(test_store, settings):
         return reply
 
     state = advance(test_store, create_run(test_store, SIMPLE, "mock", settings), EditedMock(conflict))
-    assert state.stage == Stage.HUMAN_ESCALATION and state.agenda_item.rounds == 2
+    assert state.stage == Stage.HUMAN_ESCALATION
+    assert state.agenda_item is not None
+    assert state.agenda_item.rounds == 2
     assert not state.meeting.active_decisions and "defer" not in actions(state)
     assert any(item.role == "测试专家" for item in state.meeting.transcript)
     decide(test_store, state, "decide", "按借用成员保存和核对记录。")
@@ -250,6 +265,7 @@ def test_core_review_repairs_cross_section_evidence_on_resume(test_store, settin
     assert len(review_prompts) == 2 and len(repair_requests) == 2
     assert all(set(data["evidence_options"]) == {main_section} for data in repair_requests)
     review = next(result for result in resumed.scorecards[-1].reviews if result.reviewer == "technical")
+    assert isinstance(review, IssueReviewResult)
     (issue,) = review.issues
     assert issue.target_section == main_section and issue.affected_sections == [affected_section]
     assert [evidence.section_id for evidence in issue.evidence] == [main_section]
@@ -306,6 +322,7 @@ def test_core_review_reselects_evidence_when_primary_section_is_empty(test_store
         assert set(task["data"]["context_sections"]) == {primary_section, referenced_section}
     assert f"须与主证据同属 {affected_section}" in corrected["correction"]
     review = next(result for result in reviewed.scorecards[-1].reviews if result.reviewer == "technical")
+    assert isinstance(review, IssueReviewResult)
     (issue,) = review.issues
     assert issue.target_section == affected_section
     assert [item.section_id for item in issue.evidence] == [affected_section]
@@ -324,11 +341,13 @@ def test_major_issue_dedup_requires_return_to_discussion(test_store, settings):
 
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.REVIEW_APPROVAL, EditedMock(review))
     assert "approve-review" not in actions(state) and "reject-review" not in actions(state)
-    data, _ = artifact_document(test_store, state, latest(state, "review"))
+    data, _ = artifact_document(test_store, state, need_latest(state, "review"))
     assert len(data["issues"]) == 1 and set(data["issues"][0]["reviewers"]) == {"product", "technical"}
-    prior = latest(state, "proposal")
+    prior = need_latest(state, "proposal")
     decide(test_store, state, "return-discussion", "重新确定首版验收范围。", decision_id="DEC-001")
-    assert prior.status == "stale" and state.agenda_item.reopens == "DEC-001"
+    assert prior.status == "stale"
+    assert state.agenda_item is not None
+    assert state.agenda_item.reopens == "DEC-001"
     state = advance(test_store, state)
     assert state.stage == Stage.PROPOSAL_APPROVAL, state.error
     assert {row.decision_id for row in state.meeting.active_decisions} == {"DEC-002", "DEC-003", "DEC-004"}
@@ -552,7 +571,7 @@ def test_automatic_rework_limit_keeps_blocker_open(test_store, settings):
 
     state = reach(test_store, create_run(test_store, COURSE, "mock", settings), Stage.REVIEW_APPROVAL, EditedMock(adapt))
     assert state.review_revisions == 2 and len(state.proposals) == 3
-    assert state.loop_usage.stalled == 2 and "无有效进展" in state.loop_usage.stop_reason
+    assert state.loop_usage.stalled == 2 and "无有效进展" in (state.loop_usage.stop_reason or "")
     assert state.issue_ledger[0].attempts == 2 and state.issue_ledger[0].status == "blocked"
     decide(test_store, state, "reject-review", "人工要求重新评审")
     restored = test_store.load(state.run_id)
@@ -610,6 +629,7 @@ def test_core_recheck_keeps_unverified_issues_open(test_store, settings):
     assert set(request["resolvable_issue_ids"]) == {resolved_id, omitted_id}
     scorecard = reviewed.scorecards[-1]
     technical = next(review for review in scorecard.reviews if review.reviewer == "technical")
+    assert isinstance(technical, IssueReviewResult)
     assert {issue.issue_id: issue.status for issue in technical.issues} == {
         resolved_id: "resolved", unchanged_id: "open", omitted_id: "open",
     }
@@ -679,7 +699,7 @@ def test_proposal_resumes_linking_after_exhausting_timeouts(test_store, settings
     assert failed.recoverable and not failed.proposals
     assert failed.core_proposal_draft == test_store.load(state.run_id).core_proposal_draft
     assert failed.core_proposal_draft is not None
-    assert "core_proposal_links" in failed.error
+    assert "core_proposal_links" in (failed.error or "")
 
     retry_failed(test_store, failed, model_timeout=180)
     resumed = advance(test_store, failed)
@@ -710,7 +730,7 @@ def test_proposal_linking_rejects_invalid_issue_section(test_store, settings):
     failed = advance(test_store, state, EditedMock(edit))
     assert failed.stage == Stage.FAILED and not failed.proposals
     assert failed.core_proposal_draft is None
-    assert "issue_plans.0.section_id" in failed.error
+    assert "issue_plans.0.section_id" in (failed.error or "")
     assert {"IDEA-001/goals/1", "IDEA-001/constraints/1"} <= set(link_requests[0]["data"]["required_source_ids"])
 
     retry_failed(test_store, failed)
@@ -756,6 +776,7 @@ def test_requirements_reference_resolved_reviews_without_archived_text(test_stor
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.REVIEW_APPROVAL)
     artifact = require_current(state, "review", approved=False)
     review = next(row for row in state.scorecards[-1].reviews if row.reviewer == "product")
+    assert isinstance(review, IssueReviewResult)
     archive = ReviewEvidence(section_id="A.core_functions", quote="已归档的旧版证据。" * 3600)
     issues = [ReviewIssue(issue_id=f"REV-001-product-{index:02}", target_section="A.core_functions",
                           description=f"历史意见 {index}", suggested_fix="按已确认的方案落实。", severity="suggestion",
@@ -798,7 +819,8 @@ def test_model_timeout_restarts_only_missing_requirements_batch(test_store, sett
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.REVIEW_APPROVAL)
     decide(test_store, state, "approve-review")
     failed = advance(test_store, state, Slow())
-    assert failed.stage == Stage.FAILED and "Timeout" in failed.error
+    assert failed.stage == Stage.FAILED and "Timeout" in (failed.error or "")
+    assert failed.requirements_work is not None
     assert list(failed.requirements_work.core_batches) == ["FR"] and failed.requirements_work.core_body
     restarted = StateStore(test_store.path)
     with restarted.claim(failed.run_id), pytest.raises(ConcurrentUpdate):
@@ -866,17 +888,20 @@ def test_core_srs_recovers_truncated_typed_batch_and_resumes_saved_items(test_st
             result = await super().create(messages, **kwargs)
             if job == "core_srs_items" and data["kind"] == "FR":
                 if len(requests) == 1:
+                    assert isinstance(result.content, str)
                     rows = json.loads(result.content)
                     rows["requirements"][0]["link_ids"] = ["L999"]
                     return result.model_copy(update={"content": json.dumps(rows)})
                 return result.model_copy(update={"finish_reason": "length", "content": '{"requirements":['})
             if job == "core_srs_plan":
+                assert isinstance(result.content, str)
                 rows = json.loads(result.content)
                 if len(plan_requests) == 1:
                     rows["items"][0]["kind"] = "NFR"
                     return result.model_copy(update={"content": json.dumps(rows)})
                 planned_rows.extend(rows["items"])
             if job == "core_srs_item" and data["item"]["name"] == scopes[0] and "response_format" not in task:
+                assert isinstance(result.content, str)
                 item = json.loads(result.content)
                 del item["boundaries"]
                 return result.model_copy(update={"content": json.dumps(item)})
@@ -886,10 +911,11 @@ def test_core_srs_recovers_truncated_typed_batch_and_resumes_saved_items(test_st
     decide(test_store, state, "approve-review")
     failed = advance(test_store, state, Interrupted(fail=True))
     assert failed.stage == Stage.FAILED and failed.failed_stage == Stage.REQUIREMENTS_GENERATION
+    assert failed.requirements_work is not None
     assert failed.requirements_work.core_body and failed.recoverable
     assert [item.name for item in failed.requirements_work.core_plans["FR"]] == scopes
     first, = failed.requirements_work.core_batches["FR"]
-    assert first.name == scopes[0] and first.boundaries
+    assert first.name == scopes[0] and getattr(first, "boundaries", None)
     assert "link_options" in requests[1]["correction"] and "L999" in requests[1]["correction"]
     assert len(plan_requests) == 2 and "items.0.kind (extra_forbidden)" in plan_requests[1]["correction"]
     approved = plan_requests[1]["data"]["link_options"]
@@ -913,7 +939,8 @@ def test_invalid_design_references_and_illegal_move(test_store, settings):
     # This fixture validates the v1 DesignDraft editing contract.
     settings.workflow.spec_schema_version = 1
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.DESIGN_APPROVAL)
-    raw = editable("design", artifact_document(test_store, state, latest(state, "design"))[0])
+    raw = editable("design", artifact_document(test_store, state, need_latest(state, "design"))[0])
+    assert raw is not None
     raw["modules"][0]["requirement_ids"] = ["FR-999"]
     with pytest.raises(ValueError, match="未知需求"):
         check_design_draft(DesignDraft.model_validate(raw), state.specs[-1])
@@ -948,6 +975,7 @@ def test_design_resumes_saved_modules_and_checks_exemptions_by_frozen_id(test_st
             result = await super().create(messages, **kwargs)
             if job == "core_design_plan":
                 plans.append(task)
+                assert isinstance(result.content, str)
                 plan = json.loads(result.content)
                 plan["section_ids"] = ["api"]
                 if len(plans) == 1:
@@ -974,6 +1002,8 @@ def test_design_resumes_saved_modules_and_checks_exemptions_by_frozen_id(test_st
     assert len(plans) == (2 if reason else 3) and exemptions == [exempt_id]
     assert modules[0][0] == modules[1][0] and modules[1][1] == "fields"
     work = failed.design_work
+    assert work is not None
+    assert work.plan is not None
     assert set(work.modules) == {module.key for module in work.plan.modules}
     assert set(work.sections) == {"process"}
     assert work.exemption_decisions[exempt_id].reason == reason
@@ -990,7 +1020,7 @@ def test_design_resumes_saved_modules_and_checks_exemptions_by_frozen_id(test_st
     assert design.sections["process"] == work.sections["process"]
     assert design.exemptions == ({exempt_id: reason} if reason else {})
     assert bool(design.traceability[exempt_id]) == (reason is None)
-    assert not latest(resumed, "design").validation_result
+    assert not need_latest(resumed, "design").validation_result
 
 
 def test_a_coverage_gap_retries_fr_and_keeps_body_and_nfr(test_store, settings):
@@ -1042,7 +1072,7 @@ def test_rework_context_budget_and_resume(test_store, settings):
     test_store.save(state, "test_low_budget")
     calls = state.metrics.model_calls
     state = advance(test_store, state)
-    assert state.stage == Stage.FAILED and state.recoverable and "返工上下文" in state.error
+    assert state.stage == Stage.FAILED and state.recoverable and "返工上下文" in (state.error or "")
     assert state.metrics.model_calls == calls and state.review_revisions == 1
     retry_failed(test_store, state, max_context_chars=500000)
     state = advance(test_store, state)

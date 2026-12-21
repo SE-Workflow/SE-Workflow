@@ -17,6 +17,7 @@ from idea2req.reports import run_summary
 from idea2req.schemas import (
     AgendaDraft, AgendaItem, ConsensusAssessment, DecisionLink, DISCUSSANTS, GateAssessment, IssueReviewResult,
     MappingRepairById, MappingValidationWork, Scorecard, SolutionDraft, SolutionProposal, SourceLink, Stage, Topic, Utterance,
+    TopicDraft,
 )
 from idea2req.specification import (
     check_requirements_plan, requirements_context, requirements_outline_batches, requirements_outline_links,
@@ -29,7 +30,10 @@ from test_workflow import EditedMock, advance, start, store
 @pytest.mark.parametrize("count", [0, 2, 3, 5, 6])
 def test_lightweight_agenda_is_variable(count):
     draft = AgendaDraft(
-        items=[{"topic": "scope", "title": f"议题 {i}", "question": f"取舍 {i}"} for i in range(count)],
+        items=[
+            TopicDraft(topic=Topic.SCOPE, title=f"议题 {i}", question=f"取舍 {i}")
+            for i in range(count)
+        ],
         expansion_reason="不同部署场景有独立的上线条件" if count > 5 else None,
     )
     check_agenda(draft, WorkflowSettings())
@@ -707,6 +711,7 @@ def test_four_confirmed_fields_enter_discussion_without_other_questions(store, s
 
     settings.workflow.max_agenda_messages = 1
     state = start(store, settings, client=EditedMock(core_only))
+    assert state.brief is not None
     assert state.brief.completeness == 0.4 and not state.brief.questions
     assert state.stage == Stage.HUMAN_ESCALATION and state.escalation == "discussion"
 
@@ -730,9 +735,11 @@ def test_clarification_only_asks_for_needed_constraint_and_keeps_answer(store, s
     settings.workflow.max_agenda_messages = 1
     state = start(store, settings, client=client)
     assert state.stage == Stage.WAITING_FOR_USER
+    assert state.brief is not None
     assert list(state.brief.questions) == ["constraints"]
     respond(store, state, "clarify", "测试操作者", answer)
     state = advance(store, store.load(state.run_id), client)
+    assert state.brief is not None
     assert state.stage != Stage.WAITING_FOR_USER
     assert not state.brief.pending_items and answer in state.brief.confirmed_constraints
 

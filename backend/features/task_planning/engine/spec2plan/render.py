@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from .models import OrchestrationPlan, Task
 from .taxonomy import WORKSTREAM_COLORS, ordered_workstreams
@@ -330,7 +331,7 @@ def _candidate_tests(plan: OrchestrationPlan, requirement_text: str) -> list[str
     return candidates[:4]
 
 
-def build_traceability(plan: OrchestrationPlan) -> dict[str, object]:
+def build_traceability(plan: OrchestrationPlan) -> dict[str, Any]:
     """生成可被外部系统消费的需求—任务追溯矩阵。
 
     Markdown 覆盖矩阵和 JSON 输出必须使用同一份计算结果，避免“文档看起来

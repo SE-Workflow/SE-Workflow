@@ -204,6 +204,8 @@ def validate_taskplan(task_plan: Any) -> dict[str, Any]:
     """
     if not isinstance(task_plan, dict):
         raise ValueError("TaskPlan 必须是 JSON 对象")
+    if task_plan.get("schema_version") == "2.0.0":
+        raise ValueError("V2 必须使用工作流版本接口，不能按 V1 导入或覆盖审批")
     if not task_plan.get("tasks"):
         raise ValueError("TaskPlan.tasks 必须是非空数组")
     task_plan.setdefault("schema_version", TASKPLAN_SCHEMA_VERSION)

@@ -43,7 +43,7 @@ class TestRealStructuredOutput:
 
     def test_idea_clarification_returns_valid_contract(self):
         from idea2req import config, model
-        from idea2req.schemas import IdeaDraft
+        from idea2req.schemas import IdeaDraft, IdeaField
 
         settings = _m1_settings()
         if not config.api_key():
@@ -62,9 +62,12 @@ class TestRealStructuredOutput:
                 await client.close()
 
         draft = asyncio.run(call())
-        assert draft.title.strip()
-        assert isinstance(draft.goals, list) and draft.goals
-        assert isinstance(draft.target_users, list) and draft.target_users
+        title = draft.fields.get(IdeaField.TITLE) or []
+        goals = draft.fields.get(IdeaField.GOALS) or []
+        target_users = draft.fields.get(IdeaField.TARGET_USERS) or []
+        assert title and title[0].value.strip()
+        assert isinstance(goals, list) and goals
+        assert isinstance(target_users, list) and target_users
         assert not hasattr(draft, "utterance_id")
 
 

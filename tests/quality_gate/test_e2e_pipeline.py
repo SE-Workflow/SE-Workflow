@@ -217,10 +217,12 @@ class TestFullChain:
         document = generate_agent_document(plan)["markdown"]
         manager = ExecutionManager()
         manager.start("chain", plan)
+        state: dict | None = None
         for _ in range(400):
             state = manager.step("chain")
             if state["status"] != "running":
                 break
+        assert state is not None
         return plan, snapshot, document, state
 
     def test_all_layers_agree_on_task_set(self, pipeline):

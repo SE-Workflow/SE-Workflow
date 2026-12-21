@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .client import LLMError, chat_completion
+from .client import MAX_OUTPUT_TOKENS, LLMError, chat_completion, output_token_limit
 
 # 兼容旧版本地设置文件和已加密 API Key 的 AAD；不是产品名，改名会导致旧密文无法解密。
 FORMAT = "specflow-model-settings-v1"
@@ -172,7 +172,11 @@ def normalize_base_url(value: Any) -> str:
     return raw.rstrip("/")
 
 
-def _fields(value: Any, allowed: set[str], required: set[str] = frozenset()) -> dict[str, Any]:
+def _fields(
+    value: Any,
+    allowed: set[str],
+    required: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ModelSettingsError(400, "invalid_object", "请求必须是普通 JSON 对象。")
     unknown = set(value) - allowed
@@ -400,9 +404,9 @@ class ModelSettingsStore:
             "model": model,
             "api_key": api_key,
             "json_mode": os.environ.get("LLM_JSON_MODE", "1").strip() not in {"0", "false", "False"},
-            "temperature": 0.2,
-            "max_tokens": int(os.environ.get("LLM_MAX_TOKENS", "4096") or 4096),
-            "timeout_seconds": 120,
+            "temperature": float(os.environ.get("LLM_TEMPERATURE", "0.2") or 0.2),
+            "max_tokens": output_token_limit(int(os.environ.get("LLM_MAX_TOKENS") or 8192)),
+            "timeout_seconds": int(os.environ.get("LLM_TIMEOUT", "120") or 120),
         }
 
     def view(self) -> dict[str, Any]:
@@ -423,7 +427,7 @@ class ModelSettingsStore:
                 "key_storage": "AES-256-GCM",
             }
 
-    def resolve(self, provider_id: str | None = None) -> dict[str, Any]:
+    def resolve(self, provider_id: str | None = None) -> dict[str, Any] | None:
         with self._lock:
             state = self._load()
             target = provider_id if provider_id is not None else state["active_provider"]
@@ -494,7 +498,7 @@ class ModelSettingsStore:
                     timeout_seconds = int(row.get("timeout_seconds", 120))
                 except (TypeError, ValueError) as exc:
                     raise ModelSettingsError(400, "invalid_model_options", "模型参数必须是数字。") from exc
-                if not 0.0 <= temperature <= 2.0 or not 1 <= max_tokens <= 16384:
+                if not 0.0 <= temperature <= 2.0 or not 1 <= max_tokens <= MAX_OUTPUT_TOKENS:
                     raise ModelSettingsError(400, "invalid_model_options", "temperature 或 max_tokens 超出范围。")
                 if not 5 <= timeout_seconds <= 300:
                     raise ModelSettingsError(400, "invalid_model_options", "timeout_seconds 必须在 5-300 之间。")
@@ -582,6 +586,12 @@ class ModelSettingsStore:
                 }
                 if not provider["api_key"] and not _is_local(provider["base_url"]):
                     raise ModelSettingsError(400, "missing_api_key", "远程模型服务必须填写 API Key。")
+            if provider is None:
+                raise ModelSettingsError(
+                    409,
+                    "model_not_configured",
+                    "未选择可用的模型服务；请先在 /api/v1/model-providers 配置模型服务。",
+                )
             try:
                 response = chat_completion(
                     provider,

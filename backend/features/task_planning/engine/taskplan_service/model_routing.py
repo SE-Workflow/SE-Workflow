@@ -1,16 +1,4 @@
-"""Purpose-based model routing for the standalone M5 API.
-
-Providers themselves live in :mod:`spec2plan.plugins.model_review.settings`,
-where keys are encrypted at rest.  This module adds a small, separate routing
-file that binds an advisory purpose (for example ``spec_insights`` or
-``plan_review``) to one configured provider.  It deliberately keeps the
-routing policy out of the TaskPlan: changing a model must never change the
-deterministic plan unless a caller explicitly asks for an advisory call.
-
-The file is stored beside ``model-settings.json`` and uses optimistic
-revisions, matching the provider settings store.
-"""
-
+"""Purpose routing for the shared encrypted model provider store."""
 from __future__ import annotations
 
 import json
@@ -21,6 +9,7 @@ import threading
 from datetime import datetime
 from typing import Any
 
+from spec2plan.plugins.model_review.client import MAX_OUTPUT_TOKENS
 from spec2plan.plugins.model_review.settings import (
     ModelSettingsError,
     ModelSettingsStore,
@@ -30,6 +19,10 @@ ROUTING_FORMAT = "spec2plan-model-routing-v1"
 ROUTING_ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 
 PURPOSE_CATALOG: dict[str, dict[str, Any]] = {
+    "spec_semantic_review": {"label": "设计语义审查", "description": "核对需求、设计和可验证验收。"},
+    "task_graph_generation": {"label": "任务图生成", "description": "直接生成完整任务图。"},
+    "task_graph_revision": {"label": "任务图修订", "description": "按审查问题或人工要求返回完整修订图。"},
+    "task_graph_review": {"label": "任务图独立审查", "description": "独立请求复核任务图，阻塞问题禁止排期。"},
     "spec_insights": {
         "label": "规格理解与澄清",
         "description": "抽取候选需求、验收缺口和规格歧义；只作为提案，不写回 TaskPlan。",
@@ -143,7 +136,7 @@ class ModelRoutingStore:
                 row["model"] = _text(value.get("model"), "model", maximum=200)
             for key, cast, minimum, maximum in (
                 ("temperature", float, 0.0, 2.0),
-                ("max_tokens", int, 1, 16384),
+                ("max_tokens", int, 1, MAX_OUTPUT_TOKENS),
                 ("timeout_seconds", int, 5, 300),
             ):
                 if value.get(key) is None:
@@ -237,6 +230,9 @@ class ModelRoutingStore:
         try:
             if selected == "auto":
                 provider = self.settings.resolve(None)
+                if provider is None and purpose in {"spec_semantic_review", "task_graph_generation",
+                                                     "task_graph_revision", "task_graph_review"}:
+                    provider = self.settings.environment_provider()
             else:
                 provider = self.settings.resolve(selected)
         except ModelSettingsError as exc:

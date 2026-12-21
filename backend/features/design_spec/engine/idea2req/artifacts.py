@@ -2,9 +2,13 @@
 
 import json
 from hashlib import sha256
+from typing import Any, cast
 
 from .approval import approval_record, frozen_spec_errors, spec_digest
-from .schemas import ArtifactKind, ArtifactRecord, ArtifactRef, DesignHandoff, DesignHandoffV2, FlowState, HumanDecision
+from .schemas import (
+    ArtifactKind, ArtifactRecord, ArtifactRef, ArtifactStatus, DesignHandoff, DesignHandoffV2, DesignModule,
+    DesignSpec, DesignSpecV2, FlowState, HumanDecision, RequirementsSpec, RequirementsSpecV2,
+)
 
 PREFIXES = {
     "idea": "IDEA", "discussion": "DISC", "proposal": "SP", "review": "SC",
@@ -60,20 +64,28 @@ def handoff_data(state: FlowState) -> DesignHandoff:
             or design.approval_info is None or design.approval_info.target != design.artifact_id
             or design.approval_info.spec_digest != design.digest or design.approval_info not in state.human_decisions):
         raise ValueError("任务交接需要内容与审批一致的需求和设计版本")
-    cls, extra = DesignHandoff, {}
+    cls: type[DesignHandoff] = DesignHandoff
+    extra: dict[str, Any] = {}
     if state.project_kind == "existing":
         from .schemas import IncrementalHandoff
 
         impact = state.project_impact
-        if (not impact or impact.status != "assessed" or not state.project_id
-                or (state.schema_version == 2 and impact != sdd.project_impact)
-                or (state.schema_version == 1 and not set(impact.baseline + impact.impact).issubset(sdd.implementation_constraints))):
+        if not impact or impact.status != "assessed" or not state.project_id:
+            raise ValueError("设计与项目基线或影响分析不一致")
+        if state.schema_version == 2:
+            assert isinstance(sdd, DesignSpecV2)
+            if impact != sdd.project_impact:
+                raise ValueError("设计与项目基线或影响分析不一致")
+        elif state.schema_version == 1 and not set(impact.baseline + impact.impact).issubset(
+                sdd.implementation_constraints):
             raise ValueError("设计与项目基线或影响分析不一致")
         cls, extra = IncrementalHandoff, {"project_impact": impact}
     if state.schema_version == 2:
         from .design import design_errors
         from .issue_ledger import blocked
 
+        assert isinstance(spec, RequirementsSpecV2)
+        assert isinstance(sdd, DesignSpecV2)
         review = state.design_reviews.get(design.digest)
         if (review is None or review.findings or design_errors(sdd, spec)
                 or any(blocked(state, stage) for stage in ("proposal", "review", "requirements", "design"))):
@@ -90,14 +102,15 @@ def handoff_data(state: FlowState) -> DesignHandoff:
         requirements_artifact_id=requirements.artifact_id, requirements_version=spec.version,
         design_artifact_id=design.artifact_id, design_version=sdd.version, design_digest=design.digest,
         design_approval_id=design.approval_info.decision_id, design_content=design_markdown(sdd, mode=state.mode),
-        design_modules=sdd.modules, requirement_ids=[entry.requirement_id for entry in spec.requirements],
+        design_modules=cast(list[DesignModule], sdd.modules),
+        requirement_ids=[entry.requirement_id for entry in spec.requirements],
         traceability=sdd.traceability,
         constraints=list(dict.fromkeys([*spec.constraints, *sdd.implementation_constraints])),
         acceptance_criteria={entry.requirement_id: entry.details.acceptance for entry in spec.requirements},
     )
 
 
-def structured_data(state: FlowState, item: ArtifactRef) -> dict:
+def structured_data(state: FlowState, item: ArtifactRecord) -> dict:
     kind, index = item.kind, item.version - 1
     if kind == "idea":
         from .input_analysis import evidence
@@ -105,9 +118,12 @@ def structured_data(state: FlowState, item: ArtifactRef) -> dict:
         inputs = {"inputs": [i.model_dump(mode="json") for i in state.inputs],
                   "document_sources": evidence(state),
                   "project_impact": state.project_impact.model_dump(mode="json") if state.project_impact else None}
-        return (inputs if state.inputs else {}) | {"raw_idea": state.raw_idea, "brief": state.brief.model_dump(mode="json"),
-                "supplements": [d.note for d in state.human_decisions if d.action == "clarify"],
-                "ruling": state.idea_ruling.model_dump(mode="json") if state.idea_ruling else None}
+        return (inputs if state.inputs else {}) | {
+            "raw_idea": state.raw_idea,
+            "brief": state.brief.model_dump(mode="json") if state.brief is not None else None,
+            "supplements": [d.note for d in state.human_decisions if d.action == "clarify"],
+            "ruling": state.idea_ruling.model_dump(mode="json") if state.idea_ruling else None,
+        }
     if kind == "discussion":
         return state.meeting.model_dump(mode="json") | {"decisions": decision_ledger(state.meeting)}
     if kind == "review":
@@ -135,7 +151,7 @@ def content_digest(state: FlowState, artifact: ArtifactRecord) -> str:
     return fingerprint(data)
 
 
-def invalidate(state: FlowState, item: ArtifactRecord, status: str = "stale") -> None:
+def invalidate(state: FlowState, item: ArtifactRecord, status: ArtifactStatus = "stale") -> None:
     """Invalidate by exact version references. Keep approval receipts on historical versions."""
     item.status = status
     affected = {item.artifact_id}
@@ -146,7 +162,7 @@ def invalidate(state: FlowState, item: ArtifactRecord, status: str = "stale") ->
                 other.status = "stale"
 
 
-def publish(state: FlowState, kind: ArtifactKind, *, status: str = "draft",
+def publish(state: FlowState, kind: ArtifactKind, *, status: ArtifactStatus = "draft",
             errors: list[str] | None = None, approval: HumanDecision | None = None) -> ArtifactRecord:
     prior = latest(state, kind)
     number = prior.version + 1 if prior else 1

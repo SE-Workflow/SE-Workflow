@@ -16,6 +16,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_OUTPUT_TOKENS = 32768
+
+
+def output_token_limit(value: int) -> int:
+    """Use the same bounded output budget for planning and HTTP requests."""
+    return min(max(int(value), 1), MAX_OUTPUT_TOKENS)
 
 
 class LLMError(Exception):
@@ -84,7 +90,7 @@ def chat_completion(
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
-        "max_tokens": min(max(int(max_tokens), 1), 16384),
+        "max_tokens": output_token_limit(max_tokens),
         "temperature": min(max(float(temperature), 0.0), 2.0),
     }
     if use_json:
@@ -104,6 +110,7 @@ def chat_completion(
     started = time.monotonic()
     try:
         with opener.open(request, timeout=timeout) as response:
+            response_id = response.headers.get("x-request-id", "")
             raw_bytes = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw_bytes) > MAX_RESPONSE_BYTES:
                 raise LLMError("model_response_too_large", "模型响应超过 2 MiB 限制。")
@@ -119,6 +126,8 @@ def chat_completion(
             _safe_error(f"模型服务返回 HTTP {exc.code}：{detail}", api_key),
         ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        if isinstance(getattr(exc, "reason", exc), TimeoutError):
+            raise LLMError("model_timeout", "模型请求超时，请检查超时设置或重试。") from exc
         raise LLMError("model_network", _safe_error(f"模型服务连接失败：{exc}", api_key)) from exc
 
     try:
@@ -138,10 +147,12 @@ def chat_completion(
         )
     if not isinstance(content, str) or not content.strip():
         raise LLMError("invalid_model_response", "模型响应正文为空。")
-    usage = envelope.get("usage") if isinstance(envelope.get("usage"), dict) else {}
+    raw_usage = envelope.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
     prompt_tokens = usage.get("prompt_tokens")
     completion_tokens = usage.get("completion_tokens")
     return {
+        "request_id": str(response_id or envelope.get("id") or "")[:128],
         "content": content,
         "model": str(envelope.get("model") or model),
         "finish_reason": str((choices[0].get("finish_reason") if isinstance(choices[0], dict) else "") or ""),

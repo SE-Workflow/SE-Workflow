@@ -144,6 +144,7 @@ class RequirementsPlatformTests(unittest.TestCase):
         plan_id = location.split('#',1)[0].rstrip('/').split('/')[-1]
         from backend.app.main import store
         plan = store.get(plan_id)
+        assert plan is not None
         self.assertEqual(plan['meta']['engine'], 'spec2plan')
         self.assertTrue(plan['task_decomposition']['validation_result']['passed'])
         self.assertEqual(plan['task_decomposition']['validation_result']['requirement_coverage'], 100.0)
@@ -187,7 +188,9 @@ class RequirementsPlatformTests(unittest.TestCase):
         with patch.object(config, "load_settings", return_value=saved):
             created = self.client.post("/api/requirements/runs", json={"idea": idea, "mode": "mock"})
             self.assertEqual(created.status_code, 202, created.json)
-            run_id = created.json["run_id"]
+            created_body = created.json
+            assert created_body is not None
+            run_id = created_body["run_id"]
             approval = self.wait(run_id)
         self.assertEqual(approval["state"]["stage"], stage.PROPOSAL_APPROVAL, approval["state"]["error"])
 
@@ -209,11 +212,15 @@ class RequirementsPlatformTests(unittest.TestCase):
             launch.reset_mock()
             view = self.client.get(endpoint)
             self.assertEqual(view.status_code, 200, view.json)
-            self.assertEqual(view.json["retry_budget"],
+            view_body = view.json
+            assert view_body is not None
+            self.assertEqual(view_body["retry_budget"],
                              {"stage": "review", "used": 90, "limit": 90, "configured_limit": 100})
             invalid = self.client.post(endpoint + "/resume", json={"max_stage_calls": 90})
             self.assertEqual(invalid.status_code, 409, invalid.json)
-            self.assertIn("max_stage_calls 须大于 90", invalid.json["error"])
+            invalid_body = invalid.json
+            assert invalid_body is not None
+            self.assertIn("max_stage_calls 须大于 90", invalid_body["error"])
             self.assertEqual(records.load(state.run_id).revision, state.revision)
             launch.assert_not_called()
 

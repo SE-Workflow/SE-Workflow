@@ -135,6 +135,7 @@ def effective_facts(state: FlowState) -> dict[str, tuple[IdeaField, IdeaFact]]:
 
 
 def brief_context(state: FlowState) -> dict:
+    assert state.brief is not None
     brief = state.brief.model_dump(mode="json")
     facts = effective_facts(state)
     fields = {}

@@ -13,6 +13,7 @@ import math
 import re
 
 from .analysis import (
+    Requirement,
     SpecAnalysis,
     WorkUnit,
     _narrative_topic,
@@ -838,7 +839,7 @@ def _ensure_requirement_units(spec: SpecAnalysis) -> list[str]:
         for req_id in unit.requirement_ids:
             if req_id:
                 covered_by_kind.setdefault(unit.kind, set()).add(req_id)
-    missing: list[tuple[object, str, str]] = []
+    missing: list[tuple[Requirement, str, str]] = []
     for req in spec.requirements:
         if not req.id:
             continue

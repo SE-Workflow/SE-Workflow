@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from time import monotonic
-from typing import Literal, get_args
+from typing import Any, Literal, cast, get_args
 
 from autogen_agentchat.agents import BaseChatAgent
 from autogen_agentchat.base import Response
@@ -194,7 +194,7 @@ async def run_round(
         return selected[offset][1][0]
 
     team = SelectorGroupChat(
-        participants, model_client=gateway.client, selector_func=select,
+        cast(Any, participants), model_client=gateway.client, selector_func=select,
         termination_condition=StopMessageTermination(), max_turns=len(selected),
     )
     cancellation = CancellationToken()

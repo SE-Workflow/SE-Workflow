@@ -7,6 +7,7 @@ from hashlib import sha256
 from importlib.metadata import version
 from math import isfinite
 from time import monotonic
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 from .approval import spec_digest, spec_integrity_errors
@@ -34,7 +35,8 @@ from .planning import (
     run_mapping_requests, split_mapping_batch,
 )
 from .schemas import (
-    ISSUE_REVIEWERS, REVIEWERS, SOLUTION_SECTIONS, AgendaDraft, ConsensusAssessment, ExpertAdvice, FlowState,
+    ISSUE_REVIEWERS, REVIEWERS, SOLUTION_SECTIONS, AgendaDraft, ConsensusAssessment, DecisionLink,
+    ExpertAdvice, FlowState,
     FunctionalRequirement, FunctionalRequirementContent, GateAssessment, IdeaDraft, IssuePlan, IssuePlanBatch,
     IssueDraft, IssueEvidenceSelection, IssueEvidenceTarget, IssueReviewDraft, IssueReviewResult,
     IssueReviewSubmission, IssueReviewWork,
@@ -46,7 +48,7 @@ from .schemas import (
     ReviewResult, ReviewSummary,
     SolutionDirections, SolutionDraft, SolutionLinks, SolutionLinkSelections, SolutionOption, SolutionOptionDetails,
     SolutionOutline, SolutionPatch, SolutionProposal, SolutionTextPatch, SolutionWork, SpecPoints, SpecSections, SpecValidationWork,
-    Stage, StageUsage, Utterance,
+    SourceLink, Stage, StageUsage, Utterance,
 )
 from .specification import (
     SPEC_BODY_PARTS, check_requirements_plan, merge_requirements_outline, referenced_open_issues, requirement_feedback,
@@ -59,8 +61,16 @@ from .store import ConcurrentUpdate, StateStore
 from .traceability import build_spec
 
 
-def create_run(store: StateStore, raw_idea: str, mode: str, settings: Settings, *, run_id: str | None = None,
-               document_ids: list[str] | None = None, project_id: str | None = None) -> FlowState:
+def create_run(
+    store: StateStore,
+    raw_idea: str,
+    mode: Literal["model", "mock"],
+    settings: Settings,
+    *,
+    run_id: str | None = None,
+    document_ids: list[str] | None = None,
+    project_id: str | None = None,
+) -> FlowState:
     if settings.workflow.project_kind == "existing" and not project_id:
         raise ValueError("已有项目必须先导入并完成只读基线分析")
     if project_id or document_ids:
@@ -111,6 +121,7 @@ def retry_failed(store: StateStore, state: FlowState, *, agenda_time_limit: floa
             limits["max_context_chars"] = max_context_chars
         updated = Settings.for_run(settings.model_dump() | {"model": model, "workflow": limits})
         group = stage_group(state, target)
+        assert group is not None
         usage = state.metrics.stage_usage.get(group)
         if usage and usage.calls >= max(settings.workflow.max_stage_calls, updated.workflow.max_stage_calls):
             raise ValueError(f"{group} 已用 {usage.calls} 次模型调用。max_stage_calls 须大于 {usage.calls}")
@@ -345,6 +356,7 @@ class Workflow:
             durations[self.active_stage] = durations.get(self.active_stage, 0) + elapsed
             if is_core(self.state):
                 group = stage_group(self.state, self.active_stage)
+                assert group is not None
                 self.state.metrics.stage_usage.setdefault(group, StageUsage()).seconds += elapsed
             if self.active_agenda:
                 self.active_agenda.active_seconds += elapsed
@@ -389,6 +401,7 @@ class Workflow:
         if is_core(self.state):
             self.in_flight -= 1
             group = stage_group(self.state, self.active_stage)
+            assert group is not None
             usage = metrics.stage_usage.setdefault(group, StageUsage())
             usage.calls += 1
             usage.prompt_tokens += event["prompt_tokens"]
@@ -402,6 +415,7 @@ class Workflow:
     def _before_call(self, event: dict) -> None:
         limits = self.settings.workflow
         group = stage_group(self.state, self.active_stage)
+        assert group is not None
         usage = self.state.metrics.stage_usage.setdefault(group, StageUsage())
         if usage.calls + self.in_flight >= limits.max_stage_calls:
             raise ModelFailure(f"{group} 达到阶段模型调用预算，可调整 max_stage_calls 后重试")
@@ -515,6 +529,7 @@ class Workflow:
         if item is None:
             self._move(Stage.SOLUTION_GENERATION)
             return
+        assert state.brief is not None
         if not state.round_started:
             item.rounds += 1
             item.status = "in_progress"
@@ -550,14 +565,18 @@ class Workflow:
 
     def _escalate_discussion(self, reason: str) -> None:
         state = self.state
-        state.agenda_item.stop_reason = reason
-        state.agenda_item.termination_reason = reason
+        item = state.agenda_item
+        assert item is not None
+        item.stop_reason = reason
+        item.termination_reason = reason
         state.escalation = "discussion"
-        self._move(Stage.HUMAN_ESCALATION, agenda_id=state.agenda_item.agenda_id, reason=reason)
+        self._move(Stage.HUMAN_ESCALATION, agenda_id=item.agenda_id, reason=reason)
 
     async def _consensus(self) -> None:
         state, limits = self.state, self.settings.workflow
         item = state.agenda_item
+        assert item is not None
+        assert state.brief is not None
         if item.stop_reason:
             self._escalate_discussion(item.stop_reason)
             return
@@ -826,10 +845,13 @@ class Workflow:
                 "previous_document_sections": {key: previous[key] for key in DOCUMENT_REVIEW_SECTIONS if key in previous},
             }, SolutionDirections, check=lambda draft: check_directions(
                 draft, legacy=legacy, max_options=max_options,
-                alternative_requested=bool(self.state.brief.alternative_request),
+                alternative_requested=bool(
+                    self.state.brief.alternative_request if self.state.brief else None
+                ),
             ))
             self._save("solution_directions_saved", {"version": work.version})
         directions = work.directions
+        assert directions is not None
 
         async def draft_option(direction: OptionDirection) -> None:
             details = await self._ask("solution_architect", "solution_option", context | {
@@ -876,10 +898,12 @@ class Workflow:
             def check_selections(selection: SolutionLinkSelections) -> None:
                 nonlocal links
                 links = SolutionLinks(
-                    decision_links=mapping_rows_from_evidence(selection.decision_evidence or {}, catalog,
-                                                             "decision_id", decisions),
-                    source_links=mapping_rows_from_evidence(selection.source_evidence or {}, catalog,
-                                                           "source_id", set(source_facts)),
+                    decision_links=cast(list[DecisionLink], mapping_rows_from_evidence(
+                        selection.decision_evidence or {}, catalog, "decision_id", decisions
+                    )),
+                    source_links=cast(list[SourceLink], mapping_rows_from_evidence(
+                        selection.source_evidence or {}, catalog, "source_id", set(source_facts)
+                    )),
                     review_responses=selection.review_responses,
                 )
 
@@ -1041,15 +1065,19 @@ class Workflow:
                     raise ModelFailure(message) from error
                 return
             work.failures.pop(identifier, None)
-            result = GateAssessment(errors=errors) if lightweight else assessment
-            work.results[identifier] = result
             if lightweight:
+                assert isinstance(assessment, MappingEvidenceAssessment)
+                result = GateAssessment(errors=errors)
                 link_findings = [finding for finding in assessment.findings
                                  if finding.kind in {"missing_link", "irrelevant_evidence"}]
                 if link_findings:
                     work.link_findings[identifier] = link_findings
                 else:
                     work.link_findings.pop(identifier, None)
+            else:
+                assert isinstance(assessment, GateAssessment)
+                result = assessment
+            work.results[identifier] = result
             work.check_fingerprints[identifier] = mapping_check_fingerprint(self.settings, identifier, payload)
             self._save("solution_mapping_checked", {"version": proposal.version, "check_id": identifier,
                                                   "completed": len(work.results), "total": len(work.batch_ids),
@@ -1201,7 +1229,11 @@ class Workflow:
             "proposal": material,
             "consensus": [entry.model_dump(mode="json") for entry in state.meeting.consensus],
         }
-        completed = {review.dimension for review in state.pending_reviews}
+        completed = {
+            review.dimension
+            for review in state.pending_reviews
+            if isinstance(review, ReviewResult)
+        }
 
         async def assess(dimension, role):
             result = await self._ask(role, "review", payload | {"dimension": dimension}, ReviewDraft,
@@ -1407,7 +1439,12 @@ class Workflow:
                                           state.scorecards[-1] if state.scorecards else None)
             card = aggregate_issues(state.pending_reviews, proposal, required, mapping_errors)
         else:
-            card = aggregate(state.pending_reviews, proposal, self.settings.review, mapping_errors)
+            reviews = [
+                review
+                for review in state.pending_reviews
+                if isinstance(review, ReviewResult)
+            ]
+            card = aggregate(reviews, proposal, self.settings.review, mapping_errors)
             summary = await self._ask("review_chair", "review_summary", {"scorecard": card.model_dump(mode="json")},
                                       ReviewSummary)
             card.summary = summary.summary
@@ -1448,6 +1485,7 @@ class Workflow:
         if work.plan is None:
             event = {"version": version}
             if reused_plan is not None:
+                assert previous is not None
                 work.plan = reused_plan
                 event["reused_from"] = previous.version
             elif self.settings.workflow.mode == "legacy" and work.outline is None:
@@ -1468,12 +1506,17 @@ class Workflow:
             else:
                 work.plan = await self._draft_requirements_outline(work, material, sections, previous)
             work.outline = None
-            self._save("requirements_plan_saved", event | {"total": len(work.plan.items)})
-        baseline = previous if work.plan == reused_plan else None
+            plan = work.plan
+            assert plan is not None
+            self._save("requirements_plan_saved", event | {"total": len(plan.items)})
+        plan = work.plan
+        assert plan is not None
+        baseline = previous if plan == reused_plan else None
         body = await self._draft_spec_body(work, material, sections, baseline)
         await self._draft_requirement_items(work, material, sections, baseline)
+        assert state.brief is not None
         draft = RequirementsDraft(**body.model_dump(),
-                                  requirements=[work.requirements[index] for index in range(len(work.plan.items))])
+                                  requirements=[work.requirements[index] for index in range(len(plan.items))])
         draft.constraints = list(dict.fromkeys([*material["brief"]["confirmed_constraints"], *draft.constraints]))
         draft.assumptions = list(dict.fromkeys([*state.brief.assumptions, *draft.assumptions]))
         spec = build_spec(state, draft)
@@ -1549,6 +1592,8 @@ class Workflow:
                                previous: RequirementsSpec | None) -> SpecSections:
         if work.sections is not None:
             return work.sections
+        plan = work.plan
+        assert plan is not None
 
         # Prior versions saved two larger sections. Both can still be reused as-is.
         completed = work.body.model_dump(exclude_none=True)
@@ -1561,7 +1606,7 @@ class Workflow:
             context = requirements_chapter_context(material, sections, part)
             if part in {"overview", "interaction", "technical"}:
                 relevant = set(context["sections"])
-                context["requirements"] = [item.name for item in work.plan.items
+                context["requirements"] = [item.name for item in plan.items
                                            if relevant.intersection(item.solution_sections)]
             if previous:
                 context["previous_chapter"] = previous.model_dump(mode="json", include={part})[part]
@@ -1582,7 +1627,9 @@ class Workflow:
 
     async def _draft_requirement_items(self, work: RequirementsWork, material: dict, sections: dict,
                                        previous: RequirementsSpec | None) -> None:
-        plan = work.plan.items
+        plan_model = work.plan
+        assert plan_model is not None
+        plan = plan_model.items
 
         async def draft(index: int) -> None:
             item = plan[index]
@@ -1605,7 +1652,7 @@ class Workflow:
                                          retry_as_fields=True)
             except ModelFailure as error:
                 raise ModelFailure(f"需求条目「{item.name}」未完成。{error}") from error
-            work.requirements[index] = requirement_schema(
+            work.requirements[index] = cast(Any, requirement_schema)(
                 **result.model_dump(), kind=item.kind, name=item.name,
                 source_ids=item.source_ids, solution_sections=item.solution_sections,
             )

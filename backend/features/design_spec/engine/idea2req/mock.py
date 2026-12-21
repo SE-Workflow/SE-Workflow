@@ -88,8 +88,9 @@ def discussion_turn(role: str, data: dict) -> dict:
                        "rationale": "学生可能以为提醒仍会送达，考试信息需要在应用内可见。",
                        "proposed_change": "在权限关闭时显示应用内待办和重新启用入口。"}
     if role == "critic":
+        responses = proposal["responses"] if proposal else {}
         change_ids = [turn["utterance_id"] for turn in transcript
-                      if turn["speaker"] == role and turn["utterance_id"] in proposal["responses"]]
+                      if turn["speaker"] == role and turn["utterance_id"] in responses]
         return base | {
             "position": "accept", "claim": "本轮确认该方案的异常路径可验证。",
             "rationale": "可以用同一条输入在正常和异常状态下复验本轮提案的行为。",

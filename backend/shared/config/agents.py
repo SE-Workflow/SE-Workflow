@@ -5,11 +5,14 @@
 字段说明：
     name  展示名
     role  职责说明（同时作为 LLM 编排时的角色约束）
+    skills  供排期按需匹配的开发技能标签
     color 主题色（流程图方框边框 / 图例）
     icon  流程图方框与图例上的小图标
 """
 
-AGENTS = {
+from typing import Any
+
+AGENTS: dict[str, dict[str, Any]] = {
     "pm": {
         "name": "PM Agent",
         "role": "需求澄清、范围管理、验收把关",
@@ -31,30 +34,35 @@ AGENTS = {
     "backend": {
         "name": "Backend Agent",
         "role": "服务端业务逻辑、接口与数据层",
+        "skills": ["backend", "api", "service", "storage", "后端", "接口开发"],
         "color": "#10b981",
         "icon": "⚙️",
     },
     "frontend": {
         "name": "Frontend Agent",
         "role": "Web 前端、组件与交互实现",
+        "skills": ["frontend", "web", "ui", "javascript", "typescript", "前端", "组件开发"],
         "color": "#3b82f6",
         "icon": "🖥️",
     },
     "mobile": {
         "name": "Mobile Agent",
         "role": "iOS / Android / 小程序客户端",
+        "skills": ["mobile", "ios", "android", "ui", "移动端"],
         "color": "#8b5cf6",
         "icon": "📱",
     },
     "data": {
         "name": "Data Agent",
         "role": "数据模型、指标、推荐与实验",
+        "skills": ["data", "schema", "sql", "数据建模"],
         "color": "#14b8a6",
         "icon": "📊",
     },
     "ai": {
         "name": "AI Agent",
         "role": "模型接入、RAG、Agent 编排与评测",
+        "skills": ["ai", "llm", "rag", "模型接入"],
         "color": "#a855f7",
         "icon": "🤖",
     },

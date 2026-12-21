@@ -72,7 +72,8 @@ def _normalize_tool_calls(raw: Any) -> list[dict]:
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
             continue
-        function = item.get("function") if isinstance(item.get("function"), dict) else {}
+        raw_function = item.get("function")
+        function = raw_function if isinstance(raw_function, dict) else {}
         name = str(function.get("name") or "")
         if not name:
             continue

@@ -611,8 +611,11 @@ def _annotate_report_edges(plan_payload: dict) -> None:
 
     def finish_of(edge: dict) -> float:
         assignment = assignments.get(str(edge.get("from"))) or {}
+        finish = assignment.get("finish")
+        if finish is None:
+            return 0.0
         try:
-            return float(assignment.get("finish"))
+            return float(finish)
         except (TypeError, ValueError):
             return 0.0
 

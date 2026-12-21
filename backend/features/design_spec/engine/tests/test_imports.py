@@ -1,6 +1,7 @@
 import io
 import json
 import stat
+from typing import Literal
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
@@ -13,7 +14,7 @@ from idea2req.inputs import MB, import_document, load_input
 from idea2req.input_analysis import evidence
 from idea2req.project_inputs import import_zip, inventory
 from idea2req.reports import export
-from idea2req.schemas import Stage
+from idea2req.schemas import DesignHandoffV2, IncrementalHandoff, Stage
 from idea2req.store import StateStore
 from idea2req.workflow import create_run
 from test_core_workflow import SIMPLE, EditedMock, advance, reach
@@ -27,7 +28,7 @@ def archive(files):
     return out.getvalue()
 
 
-def config(version=1):
+def config(version: Literal[1, 2] = 1):
     cfg = Settings()
     cfg.workflow.mode = "core"
     cfg.workflow.spec_schema_version = version
@@ -136,7 +137,7 @@ def test_project_fingerprint_and_exclusion(tmp_path):
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_document_project_workflow(tmp_path, version):
+def test_document_project_workflow(tmp_path, version: Literal[1, 2]):
     store = StateStore(tmp_path / "test.db")
     doc = import_document(tmp_path, "a.md", ("# 变更\n" + SIMPLE).encode())
     project = import_zip(tmp_path, "app.zip", archive({
@@ -153,6 +154,7 @@ def test_document_project_workflow(tmp_path, version):
     assert len(evidence(state)) == 5 and state.document_cursor == 1
     assert all("变更" in item["location"] for item in evidence(state))
     result = handoff_data(store.load(state.run_id))
+    assert isinstance(result, (IncrementalHandoff, DesignHandoffV2))
     assert result.project_impact.status == "assessed"
     assert all(label in result.design_content for label in ["app/loan.py", "/loan", "Loan", "test_loan.py", "增量设计"])
     folder = tmp_path / "export"
@@ -173,7 +175,7 @@ def test_extraction_rejects_invented_source_and_resumes(tmp_path):
         return reply
     state = advance(store, state, EditedMock(fake))
     assert state.stage == Stage.FAILED and state.document_cursor == 1
-    assert "文档摘录" in state.error
+    assert "文档摘录" in (state.error or "")
     from idea2req.workflow import retry_failed
     retry_failed(store, state)
     calls = []

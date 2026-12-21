@@ -196,7 +196,9 @@ class TestHumanIntervention:
         state = _advance_past_human(manager, "p", "retry")
         assert state["status"] == "waiting_human"
         assert state["human"]["task_id"] == victim
-        assert manager.get("p")["tasks"][victim]["attempts"] >= 1
+        stored = manager.get("p")
+        assert stored is not None
+        assert stored["tasks"][victim]["attempts"] >= 1
 
     def test_skip_allows_run_to_finish(self, plan):
         manager = ExecutionManager()

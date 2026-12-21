@@ -150,12 +150,16 @@ def _plan_design_context(plan: dict) -> str:
     decomposition = plan.get("task_decomposition") if isinstance(plan, dict) else None
     if not isinstance(decomposition, dict):
         return ""
-    source = decomposition.get("source") if isinstance(decomposition.get("source"), dict) else {}
-    context = source.get("context") if isinstance(source.get("context"), dict) else {}
-    handoff = context.get("design_handoff") if isinstance(context.get("design_handoff"), dict) else {}
+    raw_source = decomposition.get("source")
+    source = raw_source if isinstance(raw_source, dict) else {}
+    raw_context = source.get("context")
+    context = raw_context if isinstance(raw_context, dict) else {}
+    raw_handoff = context.get("design_handoff")
+    handoff = raw_handoff if isinstance(raw_handoff, dict) else {}
     content = str(context.get("design_content") or handoff.get("design_content") or "")
     if not content:
-        documents = decomposition.get("documents") if isinstance(decomposition.get("documents"), dict) else {}
+        raw_documents = decomposition.get("documents")
+        documents = raw_documents if isinstance(raw_documents, dict) else {}
         content = str(documents.get("orchestration_md") or documents.get("tasks_md") or "")
     return content[:20000]
 
@@ -1588,7 +1592,12 @@ class AgentExecutionManager:
         task_id: str | None = None,
         attempt: int | None = None,
     ) -> None:
-        event = {"at": _now(), "kind": kind, "title": title, "detail": detail}
+        event: dict[str, Any] = {
+            "at": _now(),
+            "kind": kind,
+            "title": title,
+            "detail": detail,
+        }
         if task_id:
             event["task_id"] = task_id
         if attempt is not None:
@@ -1618,7 +1627,8 @@ class AgentExecutionManager:
                 "verifier": "验收 Agent",
                 "delivery": "交付验收",
             }.get(role, role)
-            args = event.get("args") if isinstance(event.get("args"), dict) else {}
+            raw_args = event.get("args")
+            args = raw_args if isinstance(raw_args, dict) else {}
             if tool == "run_command":
                 detail = f"命令：{args.get('command') or ''}"
             elif tool in {"read_file", "write_file", "edit_file"}:

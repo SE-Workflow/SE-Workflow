@@ -164,7 +164,9 @@ def background(run_id):
         if state.stage in m["state_machine"].WAITING | m["state_machine"].TERMINAL:
             return
         with _lock:
-            _segments[run_id] = (asyncio.get_running_loop(), asyncio.current_task())
+            current_task = asyncio.current_task()
+            assert current_task is not None
+            _segments[run_id] = (asyncio.get_running_loop(), current_task)
         settings = m["config"].Settings.model_validate(state.configuration)
         client = m["mock"].MockModelClient() if state.mode == "mock" else m["model"].make_openai_client(settings.model)
         try:

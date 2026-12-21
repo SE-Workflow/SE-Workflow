@@ -304,7 +304,7 @@ def catalog():
         endpoints.append(
             {
                 "path": rule.rule,
-                "methods": sorted(rule.methods - {"HEAD", "OPTIONS"}),
+                "methods": sorted((rule.methods or set()) - {"HEAD", "OPTIONS"}),
                 "endpoint": rule.endpoint,
             }
         )
@@ -363,7 +363,7 @@ def openapi():
             continue
         path = rule.rule[len("/api/v1") :] or "/"
         path = re.sub(r"<(?:[^:>]+:)?([^>]+)>", r"{\1}", path)
-        for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
+        for method in sorted((rule.methods or set()) - {"HEAD", "OPTIONS"}):
             paths.setdefault(path, {})[method.lower()] = {
                 "summary": f"{method} {path}",
                 "operationId": f"{method.lower()}_{rule.endpoint.replace('.', '_').replace('<', '').replace('>', '')}",
@@ -453,7 +453,8 @@ def _current_revision(plan: dict) -> int:
     task_plan = plan.get("task_decomposition")
     if isinstance(task_plan, dict):
         return _taskplan_revision(task_plan)
-    meta = plan.get("meta") if isinstance(plan.get("meta"), dict) else {}
+    raw_meta = plan.get("meta")
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
     try:
         return int(meta.get("revision") or 1)
     except (TypeError, ValueError):

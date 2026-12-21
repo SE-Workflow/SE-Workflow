@@ -137,7 +137,9 @@ class SaveAnchorTests(unittest.TestCase):
             "/api/plan/anchor-plan", json={"plan": payload, "revision": revision}
         )
         self.assertEqual(response.status_code, 200, response.get_json())
-        saved = app_module.store.get("anchor-plan")["task_decomposition"]
+        stored = app_module.store.get("anchor-plan")
+        assert stored is not None
+        saved = stored["task_decomposition"]
         # 归一化会补验收 ID 等字段，故比较语义 ground truth 而非字节相等。
         saved_context = saved["source"]["context"]
         original_context = original_source["context"]
@@ -175,6 +177,7 @@ class ApprovalLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.get_json())
         saved = app_module.store.get("approval-plan")
+        assert saved is not None
         task_plan = saved["task_decomposition"]
         self.assertEqual(task_plan["revision"], before + 1)
         self.assertEqual(saved["meta"]["revision"], task_plan["revision"])
@@ -197,6 +200,7 @@ class ApprovalLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(approved.status_code, 200, approved.get_json())
         current = app_module.store.get("invalidate-plan")
+        assert current is not None
         payload = copy.deepcopy(current)
         payload["nodes"][0]["name"] += "（编辑）"
         response = self.client.put(
@@ -205,6 +209,7 @@ class ApprovalLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.get_json())
         saved = app_module.store.get("invalidate-plan")
+        assert saved is not None
         task_plan = saved["task_decomposition"]
         self.assertIsNone(task_plan["validation_result"].get("approval"))
         self.assertFalse(saved["meta"].get("approval"))
@@ -245,7 +250,9 @@ class AcceptanceEditTests(unittest.TestCase):
             json={"plan": payload, "revision": plan["task_decomposition"]["revision"]},
         )
         self.assertEqual(response.status_code, 200, response.get_json())
-        saved = app_module.store.get("accept-edit-plan")["task_decomposition"]
+        stored = app_module.store.get("accept-edit-plan")
+        assert stored is not None
+        saved = stored["task_decomposition"]
         task = next(
             item for item in saved["tasks"] if item["task_id"] == target["id"]
         )

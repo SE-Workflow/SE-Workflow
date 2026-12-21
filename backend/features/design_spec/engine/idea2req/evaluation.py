@@ -1,6 +1,6 @@
 from collections import Counter
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal, cast
 from unicodedata import normalize
 
 from .config import ReviewSettings, Settings
@@ -248,7 +248,10 @@ def check_issue_review_context(draft: IssueReviewSubmission | IssueReviewDraft, 
                 raise ValueError("变更请求须引用有效决定或用户原文")
 
 
-def issue_review_verdict(draft: IssueReviewSubmission | IssueReviewDraft, recheck: dict[str, ReviewIssue]) -> str:
+def issue_review_verdict(
+    draft: IssueReviewSubmission | IssueReviewDraft,
+    recheck: dict[str, ReviewIssue],
+) -> Literal["pass", "needs_revision"]:
     open_blocker = any(issue.severity in BLOCKING_SEVERITIES and draft.issue_checks.get(key, "open") == "open"
                        for key, issue in recheck.items())
     new_blocker = any(issue.severity in BLOCKING_SEVERITIES for issue in draft.issues)
@@ -395,7 +398,8 @@ def aggregate(reviews: list[ReviewResult], proposal: SolutionProposal, settings:
                 summary=review.rationale, status="open",
             ))
     return Scorecard(
-        scorecard_id=f"SC-{proposal.version:03}", proposal_version=proposal.version, reviews=reviews,
+        scorecard_id=f"SC-{proposal.version:03}", proposal_version=proposal.version,
+        reviews=cast(list[ReviewResult | IssueReviewResult], reviews),
         weighted_score=float(weighted), threshold=settings.threshold, spread=spread, max_spread=settings.max_spread,
         passed=not reasons, reasons=reasons, remediation=remediation, dissent=dissent, summary="等待评审主持汇总",
     )

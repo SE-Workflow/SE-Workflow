@@ -6,8 +6,8 @@ This is a real service, not a Flask blueprint mounted in the Studio process:
     # or, after ``pip install -e ".[api]"``
     spec2plan-api
 
-It exposes the deterministic TaskPlan generator, independent TaskPlan storage,
-provider configuration, purpose routing and two advisory model endpoints.  It
+It exposes the formal OpenSpec workflow, independent version storage,
+provider configuration, purpose routing and V1 compatibility endpoints. It
 does not import ``app.py``, ``engine`` or any Studio-specific storage.
 
 Security defaults:
@@ -43,7 +43,7 @@ from spec2plan.plugins.model_review.settings import (
 )
 from spec2plan.pipeline import GenerationOptions
 
-from . import service
+from . import service, graph_api
 from .api_store import TaskPlanStore, TaskPlanStoreError
 from .model_advisory import plan_review, spec_insights
 from .model_routing import ModelRoutingError, ModelRoutingStore
@@ -410,7 +410,7 @@ def catalog():
         endpoints.append(
             {
                 "path": rule.rule,
-                "methods": sorted(rule.methods - {"HEAD", "OPTIONS"}),
+                "methods": sorted((rule.methods or set()) - {"HEAD", "OPTIONS"}),
                 "endpoint": rule.endpoint,
             }
         )
@@ -448,6 +448,7 @@ def health():
             "engine": "spec2plan",
             "m5_available": m5_available,
             "taskplan_schema_version": TASKPLAN_SCHEMA_VERSION,
+            "workflow_schema_version":"2.0.0",
             "generator": f"{GENERATOR_NAME}@{GENERATOR_VERSION}",
             "auth": "X-API-Key" if _api_key() else "loopback-only",
             "model_providers": len(model_view.get("providers") or []),
@@ -467,7 +468,7 @@ def openapi():
             continue
         path = rule.rule[len(API_PREFIX) :] or "/"
         path = re.sub(r"<(?:[^:>]+:)?([^>]+)>", r"{\1}", path)
-        for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
+        for method in sorted((rule.methods or set()) - {"HEAD", "OPTIONS"}):
             paths.setdefault(path, {})[method.lower()] = {
                 "summary": f"{method} {path}",
                 "operationId": f"{method.lower()}_{rule.endpoint.replace('.', '_').replace('<', '').replace('>', '')}",
@@ -538,6 +539,8 @@ def model_presets():
 
 @bp.get("/task-plans/schema")
 def task_plan_schema():
+    if request.args.get("version")=="2":
+        return jsonify(graph_api.schema())
     return jsonify(TASKPLAN_JSON_SCHEMA)
 
 
@@ -603,12 +606,17 @@ def test_model_routing():
 # ---------------------------------------------------------------------------
 @bp.get("/task-plans")
 def task_plan_catalog():
-    return jsonify(_store().list_plans())
+    workflows = [dict(plan_id=row["id"],task_plan_id=row["id"],status=row["status"],title=row["title"],
+                      frozen=row["status"] in ("published","test_approved"),schema_version="2.0.0")
+                 for row in graph_api.versions().recent()]
+    return jsonify(workflows + _store().list_plans())
 
 
 @bp.post("/task-plans/from-spec")
 def task_plan_from_spec():
     payload = _payload()
+    if not graph_api.legacy_preview():
+        return graph_api.from_payload(payload)
     spec_text = str(
         payload.get("spec_text")
         or payload.get("design_spec")
@@ -673,6 +681,8 @@ def task_plan_from_spec():
 @bp.post("/task-plans/generate")
 def task_plan_from_handoff():
     payload = _payload()
+    if not graph_api.legacy_preview():
+        return graph_api.from_payload(payload)
     project_name = _text(payload.get("project_name"), "project_name", maximum=200)
     bundle = _generate_from_handoff(payload, project_name=project_name)
     task_plan = bundle.task_plan
@@ -759,7 +769,7 @@ def task_plan_validate():
 
 @bp.get("/task-plans/<plan_id>")
 def task_plan_read(plan_id: str):
-    plan = _store().get_plan(plan_id)
+    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
     if plan is None:
         return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
     record = _store().get_record(plan_id)
@@ -768,21 +778,21 @@ def task_plan_read(plan_id: str):
 
 @bp.get("/task-plans/<plan_id>/orchestration")
 def task_plan_orchestration(plan_id: str):
-    plan = _store().get_plan(plan_id)
+    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
     if plan is None:
         return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
     return jsonify(
         {
             "plan_id": plan_id,
             "revision": plan.get("revision"),
-            "orchestration": plan.get("orchestration") or {},
+            "orchestration": plan.get("schedule") or plan.get("orchestration") or {},
         }
     )
 
 
 @bp.get("/task-plans/<plan_id>/validation")
 def task_plan_validation(plan_id: str):
-    plan = _store().get_plan(plan_id)
+    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
     if plan is None:
         return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
     return jsonify(
@@ -796,7 +806,7 @@ def task_plan_validation(plan_id: str):
 
 @bp.get("/task-plans/<plan_id>/documents/json")
 def task_plan_document_json(plan_id: str):
-    plan = _store().get_plan(plan_id)
+    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
     if plan is None:
         return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
     return Response(
@@ -811,14 +821,15 @@ def task_plan_document_json(plan_id: str):
 
 @bp.get("/task-plans/<plan_id>/documents/md")
 def task_plan_document_md(plan_id: str):
-    plan = _store().get_plan(plan_id)
+    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
     if plan is None:
         return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
     doc = request.args.get("doc", "tasks")
     if doc not in {"tasks", "orchestration"}:
         return _error(400, "invalid_document", "doc 只支持 tasks 或 orchestration。")
     key = "orchestration_md" if doc == "orchestration" else "tasks_md"
-    documents = plan.get("documents") if isinstance(plan.get("documents"), dict) else {}
+    raw_documents = plan.get("documents")
+    documents = raw_documents if isinstance(raw_documents, dict) else {}
     content = str(documents.get(key) or "")
     if not content:
         return _error(404, "document_not_found", f"计划没有 {key} 文档。")
@@ -1040,7 +1051,7 @@ def create_app(
     concurrency_limit: int | None = None,
 ) -> Flask:
     app = Flask(__name__)
-    app.json.ensure_ascii = False
+    app.json.ensure_ascii = False  # type: ignore[attr-defined]
     app.config["MAX_CONTENT_LENGTH"] = BODY_LIMIT
     app.config["JSON_SORT_KEYS"] = False
     app.config["TESTING"] = testing
@@ -1059,15 +1070,17 @@ def create_app(
     if limit is None:
         limit = int(os.environ.get("TASKPLAN_MAX_CONCURRENT", "2") or 2)
     limit = max(1, min(int(limit), 16))
-    settings = ModelSettingsStore(settings_dir)
+    settings = ModelSettingsStore(Path(settings_dir) if settings_dir is not None else None)
     app.extensions["taskplan_api"] = {
         "settings": settings,
         "routing": ModelRoutingStore(settings),
-        "store": TaskPlanStore(data_dir),
+        "store": TaskPlanStore(Path(data_dir) if data_dir is not None else None),
         "generation_slots": threading.BoundedSemaphore(limit),
         "concurrency_limit": limit,
     }
     app.register_blueprint(bp)
+    ext = app.extensions["taskplan_api"]
+    graph_api.install(app, lambda: ext["store"].directory, routing=ext["routing"], slots=ext["generation_slots"])
     app.before_request(_authenticate)
     app.before_request(_body_limit)
     app.after_request(_envelope)

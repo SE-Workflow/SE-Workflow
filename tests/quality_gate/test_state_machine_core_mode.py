@@ -16,6 +16,10 @@ CORE = {src: set(dsts) for src, dsts in sm.CORE_EDGES.items()}
 NON_TERMINAL = [s for s in ALL if s not in sm.TERMINAL]
 
 
+def _stage_name(stage: Stage) -> str:
+    return stage.name
+
+
 def make_state(stage, core=True):
     """按 workflow.mode 构造 FlowState，用于切换 core / 标准两张图。"""
     state = FlowState(
@@ -73,7 +77,7 @@ def test_completion_requires_design_stage_in_core_mode():
 
 # ---------------------------------------------------------------- 等待态出口
 
-@pytest.mark.parametrize("stage", sorted(sm.WAITING, key=lambda s: s.name))
+@pytest.mark.parametrize("stage", sorted(sm.WAITING, key=_stage_name))
 def test_every_waiting_state_has_declared_core_exits(stage):
     """六个等待态都必须有显式出口，不允许出现死等的节点。"""
     assert stage in CORE
@@ -140,6 +144,7 @@ def test_five_gated_stages_have_shared_legal_entries():
 def test_artifact_gate_applies_only_in_core_mode(target):
     """同一条合法边：标准模式直接通过，core 模式必须被工件门禁拦住。"""
     source = _shared_source(target)
+    assert source is not None
     standard_message, standard_state = attempt(source, target, core=False)
     assert standard_message is None, f"标准模式本应放行 {source.name}->{target.name}：{standard_message}"
     assert standard_state.stage == target

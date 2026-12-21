@@ -18,7 +18,7 @@ def bind_inputs(root, state):
         state.project_impact = assess_project(ref, rows, state.raw_idea)
 
 
-def checked_documents(root, state):
+def checked_documents(root, state) -> list[tuple[str, int, dict]]:
     parts = []
     for key in state.document_ids:
         ref, rows = load_input(root, key)
@@ -46,18 +46,19 @@ async def extract_documents(flow):
         if not row or row["location"] != entry.location:
             raise ValueError("文档引用位置无效")
         check_fact(entry.fact, row["text"])
-    for key, n, row in parts[state.document_cursor:]:
+    for key, n, document_row in parts[state.document_cursor:]:
         def verify(draft):
             for facts in draft.fields.values():
                 for fact in facts:
-                    check_fact(fact, row["text"])
+                    check_fact(fact, document_row["text"])
 
         result = await flow._ask("idea_clarifier", "core_document", {
-            "untrusted_text": row["text"], "part": n,
+            "untrusted_text": document_row["text"], "part": n,
         }, DocumentFacts, check=verify)
         for field, facts in result.fields.items():
             for fact in facts:
-                entry = DocumentCitation(document_id=key, part=n, field=field, fact=fact, location=row["location"])
+                entry = DocumentCitation(document_id=key, part=n, field=field, fact=fact,
+                                         location=document_row["location"])
                 if entry not in state.document_citations:
                     state.document_citations.append(entry)
         state.document_cursor += 1

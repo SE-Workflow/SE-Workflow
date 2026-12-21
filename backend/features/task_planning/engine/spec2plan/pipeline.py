@@ -1,12 +1,5 @@
-"""公开规划流水线：设计规格 → 四件套。
+"""V1 offline preview and CLI compatibility. Formal M5 requests use taskplan_service.start_workflow."""
 
-宿主系统只应依赖这个模块，而不是分别拼装 ``parse_spec``、``analyze_spec``、
-``decompose``、``orchestrate``。返回值同时包含计划对象和渲染后的文档文本，
-因此库调用、HTTP API 与 CLI 可以共享同一条确定性链路。
-
-运行面（Agent 执行、暂停/恢复、预算、动态重规划）不属于本模块；这里只
-生成下游编排器可以消费的计划输入。
-"""
 
 from __future__ import annotations
 
@@ -15,7 +8,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .analysis import SpecAnalysis, analyze_spec
 from .decompose import decompose
@@ -128,7 +121,7 @@ def load_actuals(path: Path) -> dict[str, float]:
         if key in actuals:
             raise ValueError(f"实际工时重复：{key}。")
         try:
-            value = float(row.get("actual_effort", row.get("actual_days")))
+            value = float(cast(Any, row.get("actual_effort", row.get("actual_days"))))
         except (TypeError, ValueError):
             raise ValueError(f"第 {index} 条实际工时必须是正数。") from None
         if value <= 0 or not math.isfinite(value):
@@ -717,7 +710,7 @@ def generate_plan(
         project=project,
         spec_title=doc.title,
         tasks=tasks,
-        agents=agents,
+        agents=cast(list[Agent], agents),
         context=context,
         input_digest=digest,
         readiness=analysis.readiness,

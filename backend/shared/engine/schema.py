@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 from datetime import datetime
-from typing import Any, Iterable
+from typing import Any, Iterable, cast
 
 from backend.shared.config import (
     AGENTS,
@@ -750,6 +750,9 @@ def _normalize_meta(meta: dict | None) -> dict:
         "task-decomposition": "序图任务分解",
         "edited": "人工编辑后的方案",
     }
+    lifecycle_value = meta.get("lifecycle")
+    acceptance_total_value = meta.get("acceptance_total")
+    acceptance_covered_value = meta.get("acceptance_covered")
     return {
         "version": PLAN_VERSION,
         "engine": engine,
@@ -767,8 +770,8 @@ def _normalize_meta(meta: dict | None) -> dict:
         "edited_at": _text(meta.get("edited_at"), 40),
         "revision": int(meta.get("revision") or 1),
         "lifecycle": (
-            dict(meta.get("lifecycle"))
-            if isinstance(meta.get("lifecycle"), dict) else {}
+            dict(lifecycle_value)
+            if isinstance(lifecycle_value, dict) else {}
         ),
         "plan_id": _text(meta.get("plan_id"), 40),
         "task_plan_id": _text(meta.get("task_plan_id"), 40),
@@ -782,15 +785,15 @@ def _normalize_meta(meta: dict | None) -> dict:
         ),
         "execution_gate": _text(meta.get("execution_gate"), 40),
         "acceptance_total": (
-            int(meta.get("acceptance_total"))
-            if isinstance(meta.get("acceptance_total"), (int, float))
-            and not isinstance(meta.get("acceptance_total"), bool)
+            int(acceptance_total_value)
+            if isinstance(acceptance_total_value, (int, float))
+            and not isinstance(acceptance_total_value, bool)
             else None
         ),
         "acceptance_covered": (
-            int(meta.get("acceptance_covered"))
-            if isinstance(meta.get("acceptance_covered"), (int, float))
-            and not isinstance(meta.get("acceptance_covered"), bool)
+            int(acceptance_covered_value)
+            if isinstance(acceptance_covered_value, (int, float))
+            and not isinstance(acceptance_covered_value, bool)
             else None
         ),
         "audit_status": _text(meta.get("audit_status"), 40),
@@ -995,7 +998,7 @@ def finalize_plan(
     if graph["dropped_edges"]:
         warnings.append(f"存在 {len(graph['dropped_edges'])} 条非法或成环连线，已自动移除。")
     clean_edges = graph["edges"]
-    schedule = graph["schedule"]
+    schedule = cast(dict[str, Any], graph["schedule"])
     levels = _apply_level_hints([node["id"] for node in clean_nodes], clean_edges, graph["levels"], stages)
 
     stage_names = _stage_names_by_level(stages or [], levels)
@@ -1061,6 +1064,8 @@ def finalize_plan(
         value = parent.get("scheduled_finish")
         if value is None:
             value = parent.get("cpm_earliest_finish")
+        if value is None:
+            return 0.0
         try:
             return float(value)
         except (TypeError, ValueError):
