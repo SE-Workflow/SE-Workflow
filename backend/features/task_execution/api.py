@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, jsonify, request, send_file, url_for
 
 from backend.shared.config import ROOT, load_settings
 from backend.shared.engine.schema import plan_design_handoff
@@ -26,9 +26,11 @@ from .engine.agent_execution import (
 from .engine.agent_workspace import (
     IGNORED_DIRS,
     WorkspaceError,
+    iter_run_artifacts,
     normalize_artifact_path,
     zip_workspace,
 )
+from .engine.run_report import run_report
 from .engine.execution_runtime import (
     EXECUTION_MANAGER,
     ExecutionError,
@@ -105,6 +107,57 @@ def create_blueprint(
         if state is None:
             return jsonify({"error": "尚未开始执行"}), 404
         return jsonify(state)
+
+    @bp.get("/api/execution/runs/<run_id>")
+    def api_execution_run(run_id: str):
+        settings = load_settings()
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        if found is None:
+            return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
+        session, record_source = found
+        report = run_report(session, record_source)
+        root, source = (None, None)
+        if session.get("finished_at"):
+            root, source = AGENT_EXECUTION_MANAGER.run_artifact_root(session, settings)
+        files = []
+        if root is not None:
+            for path in iter_run_artifacts(root):
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    continue
+                files.append({"path": path.relative_to(root).as_posix(), "size": size})
+        report["artifacts"] = {
+            "status": "available" if files else "missing" if session.get("finished_at") else "pending",
+            "archive_status": (session.get("deliverable") or {}).get("status"),
+            "source": source,
+            "files": files,
+            "download_url": url_for(".api_execution_run_artifacts", run_id=run_id) if files else None,
+        }
+        return jsonify(report)
+
+    @bp.get("/api/execution/runs/<run_id>/artifacts.zip")
+    def api_execution_run_artifacts(run_id: str):
+        settings = load_settings()
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        if found is None:
+            return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
+        session, _ = found
+        if not session.get("finished_at"):
+            return jsonify({"error": "执行尚未结束", "code": "execution_run_not_finished"}), 409
+        root, _ = AGENT_EXECUTION_MANAGER.run_artifact_root(session, settings)
+        files = list(iter_run_artifacts(root)) if root is not None else []
+        if not files:
+            return jsonify({"error": "没有可下载的运行产物", "code": "execution_artifacts_not_found"}), 404
+        buffer = io.BytesIO()
+        try:
+            zip_workspace(root, buffer, files=files)
+        except OSError:
+            return jsonify({"error": "无法读取运行产物", "code": "execution_artifacts_unavailable"}), 409
+        buffer.seek(0)
+        return send_file(
+            buffer, mimetype="application/zip", as_attachment=True, download_name=f"{run_id}.zip",
+        )
 
     @bp.get("/api/plan/<plan_id>/execution-context")
     def api_execution_context(plan_id: str):

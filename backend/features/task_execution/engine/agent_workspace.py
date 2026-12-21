@@ -522,12 +522,39 @@ def normalize_artifact_path(root: str | Path, artifact: str) -> Path:
     return candidate
 
 
-def zip_workspace(root: str | Path, buffer: Any) -> None:
+def iter_run_artifacts(root: Path) -> Iterable[Path]:
+    """列出可供测试模块下载的普通产物文件。"""
+    ignored = IGNORED_DIRS - {"build", "dist"}
+
+    def is_local(path: Path) -> bool:
+        try:
+            return path.resolve() == path
+        except (OSError, RuntimeError):
+            return False
+
+    for current, dirs, names in os.walk(root):
+        parent = Path(current)
+        dirs[:] = sorted(
+            name for name in dirs if name not in ignored and is_local(parent / name)
+        )
+        for name in sorted(names):
+            if name == ".env" or (name.startswith(".env.") and name != ".env.example"):
+                continue
+            path = parent / name
+            if is_local(path) and path.is_file():
+                yield path
+
+
+def zip_workspace(root: str | Path, buffer: Any, *, files: Iterable[Path] | None = None) -> None:
     """把工作区打包进一个 zip 文件对象（不含 .git 与缓存目录）。"""
     import zipfile
 
     base = Path(root).expanduser().resolve()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        if files is not None:
+            for path in files:
+                archive.write(path, path.relative_to(base).as_posix())
+            return
         for current, dirs, names in os.walk(base):
             dirs[:] = sorted(d for d in dirs if d not in IGNORED_DIRS)
             for name in sorted(names):

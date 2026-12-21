@@ -35,6 +35,7 @@ from backend.shared.config import AGENTS, ROOT
 from .agent_workspace import (
     AgentWorkspace,
     WorkspaceError,
+    safe_path_segment,
     workspace_for_run,
 )
 from .coding_agent import (
@@ -55,6 +56,7 @@ from backend.shared.engine.llm_client import LLMClient, LLMError
 LOGGER = logging.getLogger(__name__)
 
 MAX_EVENTS = 2400
+RUN_ID_PATTERN = re.compile(r"(?P<plan_id>[A-Za-z0-9_-]{4,40})-[0-9]{14}-[0-9a-f]{4}")
 DELIVERABLE_IGNORE = shutil.ignore_patterns(
     ".git",
     "__pycache__",
@@ -338,7 +340,8 @@ class AgentExecutionManager:
         for edge in edges:
             predecessors[edge["to"]].append(edge["from"])
 
-        source = (plan.get("task_decomposition") or {}).get("source") or {}
+        task_plan = plan.get("task_decomposition") or {}
+        source = task_plan.get("source") or {}
         planned_acceptance = {
             row["id"]: row["text"]
             for requirement in source.get("requirements") or []
@@ -426,9 +429,22 @@ class AgentExecutionManager:
             allow_install=bool(getattr(settings, "agent_allow_install", False)),
             command_timeout=float(getattr(settings, "agent_command_timeout", 120.0)),
         )
+        meta = plan.get("meta") or {}
+        try:
+            plan_revision = int((task_plan if task_plan else meta).get("revision") or 1)
+        except (TypeError, ValueError):
+            plan_revision = 1
         session: dict[str, Any] = {
             "plan_id": plan_id,
             "run_id": run_id,
+            "plan_version": {
+                "revision": plan_revision,
+                "task_plan_id": task_plan.get("plan_id") or meta.get("task_plan_id"),
+                "version": task_plan.get("plan_version") or meta.get("task_plan_version"),
+                "source_requirement_version": (
+                    task_plan.get("source_requirement_version") or meta.get("source_requirement_version")
+                ),
+            },
             "requirement": requirement,
             "design_context": design_context,
             "project_name": project_name,
@@ -502,6 +518,55 @@ class AgentExecutionManager:
         with self._lock:
             session = self._sessions.get(plan_id)
             return copy.deepcopy(session) if session else None
+
+    def get_run(self, run_id: str, settings) -> tuple[dict, str] | None:
+        """读取指定运行，不把历史记录装回当前执行会话。"""
+        match = RUN_ID_PATTERN.fullmatch(run_id)
+        if not match:
+            return None
+        plan_id = match["plan_id"]
+        session = self.get(plan_id)
+        if session and session.get("run_id") == run_id and session.get("execution_mode") == "agent":
+            return session, "live"
+        root = self._workspace_root_for(settings).expanduser().resolve()
+        record = root / safe_path_segment(plan_id) / f"{safe_path_segment(run_id)}.execution.json"
+        try:
+            if record.resolve() != record:
+                return None
+            session = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RuntimeError):
+            return None
+        if (
+            isinstance(session, dict)
+            and session.get("run_id") == run_id
+            and session.get("plan_id") == plan_id
+            and session.get("execution_mode") == "agent"
+            and isinstance(session.get("tasks"), dict)
+        ):
+            return session, "saved"
+        return None
+
+    def run_artifact_root(self, session: dict, settings) -> tuple[Path | None, str | None]:
+        """优先使用该次运行的归档，必要时读取原工作区。"""
+        deliverable = session.get("deliverable") or {}
+        raw = deliverable.get("path") if deliverable.get("status") == "published" else None
+        if raw:
+            archive = ROOT / Path(raw)
+            base = self._deliverables_root_for().resolve()
+            try:
+                resolved = archive.resolve()
+                if resolved == base / archive.name and resolved.is_dir():
+                    return resolved, "deliverable"
+            except (OSError, RuntimeError):
+                pass
+        root = self._workspace_root_for(settings).expanduser().resolve()
+        workspace = root / safe_path_segment(session["plan_id"]) / safe_path_segment(session["run_id"])
+        try:
+            if workspace.resolve() == workspace and workspace.is_dir():
+                return workspace, "workspace"
+        except (OSError, RuntimeError):
+            pass
+        return None, None
 
     def register_snapshot(self, plan_id: str, state: dict) -> None:
         """登记只读历史会话（用于预置演示案例，不启动后台线程）。"""

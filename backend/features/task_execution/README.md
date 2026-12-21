@@ -20,11 +20,21 @@
 - TaskPlan 的人工放行接口（`/api/plan/<plan_id>/approval`、`/approvals`）属于任务规划产物上的门禁操作，继续由平台/任务规划层提供；它们不是执行会话状态。
 - 前端执行 Tab 仍在 `frontend/src/islands/ExecutionIsland.tsx`、`ExecutionRecord.tsx`、`ExecutionTaskResult.tsx`、`executionMeta.ts` 和 `frontend/src/pages/result/ResultExecutionController.ts`；执行 API URL 未改变。
 
+## 给测试模块的运行交接 API
+
+用启动执行响应中的 `run_id` 查询 `GET /api/execution/runs/<run_id>`。接口仅提供内置 Agent 的实际运行，JSON 合同版本为 `execution-run/v1`。
+
+- `plan_version` 记录启动时的计划修订号 `revision`、TaskPlan ID、TaskPlan 版本和来源需求版本。旧记录缺少版本时返回 `null`。
+- `verification.tasks[].checks` 按任务提供验收项 ID、通过状态和该次尝试的工具证据。未产生验收结果的条目返回 `passed: null`，已有证据校验未通过时返回 `false`。最终交付验收单列在 `verification.delivery`。
+- 运行结束后可按 `artifacts.files` 查看相对路径和大小，使用 `artifacts.download_url` 下载该次运行的 ZIP。优先使用成功归档的交付物，归档不可用时使用原工作区。运行未结束时产物状态为 `pending`，下载接口返回 409。运行或产物不存在时返回 404。
+- `record_source` 为 `live` 时是当前会话，为 `saved` 时是落盘记录。后者的状态是最后一次保存的状态。执行记录和产物保留期间，更换计划版本、重复执行或重启服务后仍可以查询旧 `run_id`。
+
 ## 运行测试
 
 ```text
 python -m pytest tests/quality_gate/test_m4_execution.py -q
 python -m pytest tests/platform/test_executor.py tests/platform/test_coding_agent.py -q
+python -m pytest backend/features/task_execution/tests -q
 ```
 
 完整门禁仍运行：
