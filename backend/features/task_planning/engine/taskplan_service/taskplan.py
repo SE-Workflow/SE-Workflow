@@ -636,6 +636,7 @@ def build_task_plan(
     payload = {
         "schema_version": TASKPLAN_SCHEMA_VERSION,
         "generator": {
+            "mode": "legacy-preview",
             "name": GENERATOR_NAME,
             "version": GENERATOR_VERSION,
             "pipeline_schema_version": str(getattr(plan, "schema_version", "") or ""),

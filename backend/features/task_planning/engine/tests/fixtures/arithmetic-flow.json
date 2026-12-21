@@ -1,0 +1,499 @@
+{
+  "tasks": [
+    {
+      "task_id": "T-GEN-01",
+      "task_name": "实现出题设置校验函数",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "core-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.0,
+      "requirement_ids": [
+        "FR-001"
+      ],
+      "design_ids": [
+        "DES-001"
+      ],
+      "acceptance_ids": [
+        "AC-FR-001-02"
+      ]
+    },
+    {
+      "task_id": "T-GEN-02",
+      "task_name": "实现候选构造与均衡分配生成器",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "core-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 2.0,
+      "requirement_ids": [
+        "FR-002"
+      ],
+      "design_ids": [
+        "DES-001"
+      ],
+      "acceptance_ids": [
+        "AC-FR-002-01",
+        "AC-FR-002-02"
+      ]
+    },
+    {
+      "task_id": "T-GEN-03",
+      "task_name": "验证合法设置生成与保存成功路径",
+      "task_phase": "测试",
+      "task_type": "test",
+      "owner_role": "test-engineer",
+      "priority": "P1",
+      "estimated_effort_person_days": 1.0,
+      "requirement_ids": [
+        "FR-001"
+      ],
+      "design_ids": [
+        "DES-001"
+      ],
+      "acceptance_ids": [
+        "AC-FR-001-01"
+      ]
+    },
+    {
+      "task_id": "T-FLOW-01",
+      "task_name": "实现预览页与作答入口",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "frontend",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-003"
+      ],
+      "design_ids": [
+        "DES-002"
+      ],
+      "acceptance_ids": [
+        "AC-FR-003-01"
+      ]
+    },
+    {
+      "task_id": "T-FLOW-02",
+      "task_name": "实现作答输入保留与已答题数更新",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "frontend",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.0,
+      "requirement_ids": [
+        "FR-005"
+      ],
+      "design_ids": [
+        "DES-002"
+      ],
+      "acceptance_ids": [
+        "AC-FR-005-01"
+      ]
+    },
+    {
+      "task_id": "T-FLOW-03",
+      "task_name": "实现提交格式错误展示与焦点定位",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "frontend",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.0,
+      "requirement_ids": [
+        "FR-005"
+      ],
+      "design_ids": [
+        "DES-002",
+        "DES-003"
+      ],
+      "acceptance_ids": [
+        "AC-FR-005-02"
+      ]
+    },
+    {
+      "task_id": "T-FLOW-04",
+      "task_name": "实现换题确认与取消返回",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "frontend",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.0,
+      "requirement_ids": [
+        "FR-008"
+      ],
+      "design_ids": [
+        "DES-002"
+      ],
+      "acceptance_ids": [
+        "AC-FR-008-01"
+      ]
+    },
+    {
+      "task_id": "T-FLOW-05",
+      "task_name": "实现换题失败回滚与重试切换",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "frontend",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-008"
+      ],
+      "design_ids": [
+        "DES-002",
+        "DES-004"
+      ],
+      "acceptance_ids": [
+        "AC-FR-008-02"
+      ]
+    },
+    {
+      "task_id": "T-GRADE-01",
+      "task_name": "实现答案格式校验函数",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "core-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.0,
+      "requirement_ids": [
+        "FR-005"
+      ],
+      "design_ids": [
+        "DES-003"
+      ],
+      "acceptance_ids": [
+        "AC-FR-005-02"
+      ]
+    },
+    {
+      "task_id": "T-GRADE-02",
+      "task_name": "实现整份批改与结果汇总",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "core-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-006"
+      ],
+      "design_ids": [
+        "DES-003"
+      ],
+      "acceptance_ids": [
+        "AC-FR-006-01",
+        "AC-FR-006-02"
+      ]
+    },
+    {
+      "task_id": "T-GRADE-03",
+      "task_name": "实现提交锁定与结果保存重试",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "core-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-006"
+      ],
+      "design_ids": [
+        "DES-003"
+      ],
+      "acceptance_ids": [
+        "AC-FR-006-03",
+        "AC-FR-006-01"
+      ]
+    },
+    {
+      "task_id": "T-STORE-01",
+      "task_name": "实现原子保存与恢复接口",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "data-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 2.0,
+      "requirement_ids": [
+        "FR-007"
+      ],
+      "design_ids": [
+        "DES-004"
+      ],
+      "acceptance_ids": [
+        "AC-FR-007-01"
+      ]
+    },
+    {
+      "task_id": "T-STORE-02",
+      "task_name": "实现保存失败状态与重试恢复",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "data-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-007"
+      ],
+      "design_ids": [
+        "DES-004"
+      ],
+      "acceptance_ids": [
+        "AC-FR-007-02",
+        "AC-FR-007-01"
+      ]
+    },
+    {
+      "task_id": "T-STORE-03",
+      "task_name": "实现修订号排队与过期写入拒绝",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "data-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-007"
+      ],
+      "design_ids": [
+        "DES-004"
+      ],
+      "acceptance_ids": [
+        "AC-FR-007-03"
+      ]
+    },
+    {
+      "task_id": "T-STORE-04",
+      "task_name": "实现替换事务与旧标识写入拒绝",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "data-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-008"
+      ],
+      "design_ids": [
+        "DES-004"
+      ],
+      "acceptance_ids": [
+        "AC-FR-008-02"
+      ]
+    },
+    {
+      "task_id": "T-PRINT-01",
+      "task_name": "实现空白练习单分页排版",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "frontend",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-004"
+      ],
+      "design_ids": [
+        "DES-005"
+      ],
+      "acceptance_ids": [
+        "AC-FR-004-01"
+      ]
+    },
+    {
+      "task_id": "T-PRINT-02",
+      "task_name": "实现系统打印服务适配与返回处理",
+      "task_phase": "开发",
+      "task_type": "implementation",
+      "owner_role": "frontend",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "FR-004"
+      ],
+      "design_ids": [
+        "DES-005"
+      ],
+      "acceptance_ids": [
+        "AC-FR-004-02",
+        "AC-FR-004-01"
+      ]
+    },
+    {
+      "task_id": "T-PRINT-03",
+      "task_name": "验证打印数据最小化与离线隐私",
+      "task_phase": "测试",
+      "task_type": "test",
+      "owner_role": "security-engineer",
+      "priority": "P0",
+      "estimated_effort_person_days": 1.5,
+      "requirement_ids": [
+        "NFR-001"
+      ],
+      "design_ids": [
+        "DES-004",
+        "DES-005"
+      ],
+      "acceptance_ids": [
+        "AC-NFR-001-01",
+        "AC-NFR-001-02"
+      ]
+    }
+  ],
+  "dependencies": [
+    [
+      "T-GEN-01",
+      "T-GEN-02"
+    ],
+    [
+      "T-GEN-01",
+      "T-GEN-03"
+    ],
+    [
+      "T-GEN-02",
+      "T-GEN-03"
+    ],
+    [
+      "T-STORE-01",
+      "T-GEN-03"
+    ],
+    [
+      "T-GRADE-01",
+      "T-FLOW-03"
+    ],
+    [
+      "T-STORE-04",
+      "T-FLOW-05"
+    ],
+    [
+      "T-GRADE-02",
+      "T-GRADE-03"
+    ],
+    [
+      "T-STORE-01",
+      "T-GRADE-03"
+    ],
+    [
+      "T-STORE-01",
+      "T-STORE-02"
+    ],
+    [
+      "T-STORE-01",
+      "T-STORE-03"
+    ],
+    [
+      "T-STORE-01",
+      "T-STORE-04"
+    ],
+    [
+      "T-PRINT-01",
+      "T-PRINT-02"
+    ],
+    [
+      "T-PRINT-02",
+      "T-PRINT-03"
+    ],
+    [
+      "T-GEN-02",
+      "T-FLOW-01"
+    ],
+    [
+      "T-STORE-01",
+      "T-FLOW-01"
+    ],
+    [
+      "T-FLOW-01",
+      "T-FLOW-02"
+    ],
+    [
+      "T-STORE-01",
+      "T-FLOW-02"
+    ],
+    [
+      "T-GRADE-01",
+      "T-GRADE-03"
+    ],
+    [
+      "T-GEN-01",
+      "T-FLOW-04"
+    ],
+    [
+      "T-STORE-01",
+      "T-FLOW-04"
+    ],
+    [
+      "T-FLOW-02",
+      "T-STORE-02"
+    ],
+    [
+      "T-GRADE-03",
+      "T-STORE-02"
+    ],
+    [
+      "T-FLOW-02",
+      "T-STORE-03"
+    ],
+    [
+      "T-GRADE-03",
+      "T-STORE-03"
+    ],
+    [
+      "T-GEN-02",
+      "T-PRINT-03"
+    ],
+    [
+      "T-FLOW-02",
+      "T-PRINT-03"
+    ],
+    [
+      "T-GRADE-03",
+      "T-PRINT-03"
+    ],
+    [
+      "T-STORE-01",
+      "T-PRINT-03"
+    ],
+    [
+      "T-FLOW-01",
+      "T-GEN-03"
+    ],
+    [
+      "T-STORE-04",
+      "T-FLOW-01"
+    ],
+    [
+      "T-STORE-04",
+      "T-GEN-03"
+    ],
+    [
+      "T-FLOW-02",
+      "T-FLOW-03"
+    ],
+    [
+      "T-GRADE-01",
+      "T-GRADE-02"
+    ],
+    [
+      "T-FLOW-02",
+      "T-GRADE-03"
+    ],
+    [
+      "T-GRADE-03",
+      "T-FLOW-03"
+    ],
+    [
+      "T-FLOW-04",
+      "T-FLOW-05"
+    ],
+    [
+      "T-GEN-02",
+      "T-FLOW-05"
+    ],
+    [
+      "T-FLOW-01",
+      "T-FLOW-05"
+    ],
+    [
+      "T-FLOW-01",
+      "T-PRINT-02"
+    ],
+    [
+      "T-FLOW-01",
+      "T-PRINT-03"
+    ]
+  ]
+}
