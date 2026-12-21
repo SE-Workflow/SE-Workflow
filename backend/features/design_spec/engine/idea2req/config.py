@@ -48,6 +48,7 @@ class WorkflowSettings(Model):
         default_factory=lambda: [IdeaField.GOALS, IdeaField.TARGET_USERS, IdeaField.SCOPE, IdeaField.SUCCESS_CRITERIA],
         min_length=1,
     )
+    max_idea_clarification_rounds: int = Field(default=2, ge=1)
     target_min_topics: int = Field(default=3, ge=0)
     target_max_topics: int = Field(default=5, ge=1)
     allow_topic_expansion: bool = True

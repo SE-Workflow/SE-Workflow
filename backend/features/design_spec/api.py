@@ -426,14 +426,17 @@ def respond(run_id):
         records = store()
         state = records.load(run_id)
         action = payload.get("action")
+        answers = payload.get("answers", [])
         cancelling = action == "cancel" and m["state_machine"].is_core(state)
         if run_id in _active and not cancelling:
             raise ValueError("Agent 正在运行，请等待人工节点再提交")
         try:
+            if action == "clarify" and not isinstance(answers, list):
+                raise ValueError("澄清回答格式不正确")
             m["human"].respond(records, state, action, actor.strip(), note.strip(), payload.get("version"),
                                issue_id=payload.get("issue_id"), artifact_id=payload.get("artifact_id"),
                                revision=payload.get("revision"), decision_id=payload.get("decision_id"),
-                               content=payload.get("content"))
+                               content=payload.get("content"), answers=answers)
         except ValueError as exc:
             # The /api/v1 alias runs outside this blueprint's error handler.
             return error(exc)

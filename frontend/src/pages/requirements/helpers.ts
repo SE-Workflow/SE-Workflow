@@ -309,6 +309,18 @@ function splitIdeaPrompts(texts: string[]): {
   return { prompts, context }
 }
 
+function uniquePrompts(prompts: IdeaPrompt[]): IdeaPrompt[] {
+  const seen = new Set<string>()
+  const result: IdeaPrompt[] = []
+  for (const prompt of prompts) {
+    const key = prompt.text.trim().replace(/[。！？?!\s]+/g, '').toLowerCase()
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    result.push(prompt)
+  }
+  return result
+}
+
 export function ideaQuestions(brief: any): IdeaQuestionRow[] {
   const byField = new Map<string, IdeaQuestionRow>()
   const group = (field: string) => {
@@ -326,7 +338,7 @@ export function ideaQuestions(brief: any): IdeaQuestionRow[] {
   for (const [field, question] of Object.entries(brief?.questions || {})) {
     const row = group(field)
     const { prompts, context } = splitIdeaPrompts([String(question)])
-    row.questions = prompts
+    row.questions = uniquePrompts(prompts)
     row.context = context
   }
   for (const item of brief?.pending_items || []) {
@@ -352,7 +364,7 @@ export function ideaQuestions(brief: any): IdeaQuestionRow[] {
     .map((row) => {
       if (!row.questions.length) {
         const { prompts, context } = splitIdeaPrompts(row.context)
-        row.questions = prompts
+        row.questions = uniquePrompts(prompts)
         row.context = context
       }
       return row
@@ -385,7 +397,6 @@ export function clarificationEntries(
 export function clarificationNote(
   entries: ClarificationEntry[],
   extra: string,
-  core: boolean,
 ): string {
   const byField = new Map<string, ClarificationEntry[]>()
   for (const entry of entries) {
@@ -398,13 +409,7 @@ export function clarificationNote(
     const value = answers
       .map((entry) => oneLine(entry.answer || ''))
       .join(' / ')
-    const questions = core
-      ? answers.map(
-          (entry, index) =>
-            `${label}第 ${index + 1} 条回答对应的提问（仅作上下文）：${oneLine(entry.question)}`,
-        )
-      : []
-    return [`${label}：${value}`, ...questions]
+    return [`${label}：${value}`]
   })
   return [...lines, extra].filter(Boolean).join('\n')
 }

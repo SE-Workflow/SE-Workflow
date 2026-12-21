@@ -5,14 +5,19 @@ from collections import Counter
 import pytest
 
 from idea2req.artifacts import content_digest, handoff_data, latest, require_current
+from idea2req.clarification import clarification_answers, compact_supplement
 from idea2req.config import ROOT, Settings
 from idea2req.core_human import editable, gate
 from idea2req.design import check_design_draft
 from idea2req.human import actions, respond
+from idea2req.idea import build_brief, complete
 from idea2req.mock import MockModelClient
 from idea2req.model import ModelGateway
 from idea2req.reports import artifact_document, export
-from idea2req.schemas import DesignDraft, IssueReviewResult, ReviewEvidence, ReviewIssue, Stage
+from idea2req.schemas import (
+    ClarificationAnswer, DesignDraft, FlowState, HumanDecision, IdeaDraft, IdeaField,
+    IssueReviewResult, ReviewEvidence, ReviewIssue, Stage,
+)
 from idea2req.state_machine import move
 from idea2req.store import ConcurrentUpdate, StateStore
 from idea2req.workflow import Workflow, create_run, retry_failed
@@ -70,6 +75,20 @@ def need_latest(state, kind):
     return item
 
 
+def grounded_draft(*, pending=None, questions=None):
+    return IdeaDraft.model_validate({
+        "fields": {
+            "title": [{"value": "物品借还", "quote": "名称：物品借还"}],
+            "goals": [{"value": "追踪借还记录", "quote": "目标：追踪借还记录"}],
+            "target_users": [{"value": "社团成员", "quote": "用户：社团成员"}],
+            "scope": [{"value": "登记借用、确认归还", "quote": "范围：登记借用、确认归还"}],
+            "success_criteria": [{"value": "按姓名查询未归还物品", "quote": "验收：按姓名查询未归还物品"}],
+        },
+        "pending_items": pending or [],
+        "questions": questions or {},
+    })
+
+
 def reach(store, state, target=Stage.COMPLETED, client=None):
     for _ in range(12):
         state = advance(store, state, client)
@@ -122,6 +141,92 @@ def test_clarification_carries_only_grounded_facts_and_can_be_ruled(test_store, 
     assert all(fact.value in fact.quote for _, fact in state.brief.source_facts().values())
     assert state.idea_ruling and state.stage == Stage.DISCUSSION
     assert need_latest(state, "idea").version == 3
+
+
+def test_structured_answer_closes_pending_without_model_resolution(settings):
+    pending = [{"field": "constraints", "summary": "部署环境", "blocking_reason": "technical"}]
+    previous = build_brief(
+        grounded_draft(pending=pending, questions={"constraints": "部署环境？"}),
+        [SIMPLE], settings=settings.workflow,
+    )
+    assert previous.questions and not complete(previous, settings.workflow)
+    answer = ClarificationAnswer(field=IdeaField.CONSTRAINTS, question="部署环境？", answer="最低支持 Windows")
+    revised = build_brief(
+        grounded_draft(pending=pending, questions={"constraints": "部署环境？"}),
+        [SIMPLE, "约束：最低支持 Windows"], previous=previous, settings=settings.workflow,
+        clarification_answers=[answer], clarification_rounds=1,
+    )
+    assert revised.pending_items == []
+    assert revised.questions == {}
+    assert complete(revised, settings.workflow)
+
+
+def test_pending_blockers_and_questions_are_deduplicated(settings):
+    pending = [
+        {"field": "constraints", "summary": "部署环境", "blocking_reason": "technical"},
+        {"field": "constraints", "summary": "部署环境。", "blocking_reason": "technical"},
+        {"field": "constraints", "summary": "必须明确部署环境", "blocking_reason": "technical"},
+    ]
+    brief = build_brief(grounded_draft(pending=pending), [SIMPLE], settings=settings.workflow)
+    blockers = [item for item in brief.pending_items if item.blocking_reason]
+    assert [item.summary for item in blockers] == ["部署环境"]
+    assert brief.questions == {IdeaField.CONSTRAINTS: "请确认部署环境"}
+    repeated = build_brief(
+        grounded_draft(pending=pending, questions={"constraints": "部署环境是什么？部署环境是什么？"}),
+        [SIMPLE], settings=settings.workflow,
+    )
+    assert repeated.questions[IdeaField.CONSTRAINTS] == "部署环境是什么？"
+
+
+def test_clarification_budget_converts_remaining_blockers(settings):
+    settings.workflow.max_idea_clarification_rounds = 2
+    brief = build_brief(
+        grounded_draft(pending=[{"field": "constraints", "summary": "部署环境",
+                                 "blocking_reason": "technical"}]),
+        [SIMPLE], settings=settings.workflow, clarification_rounds=2,
+    )
+    assert brief.pending_items and not any(item.blocking_reason for item in brief.pending_items)
+    assert brief.questions == {}
+    assert complete(brief, settings.workflow)
+
+
+def test_legacy_clarification_notes_are_parsed_and_compacted():
+    note = "范围：登记借用\n范围第 1 条回答对应的提问（仅作上下文）：哪些范围？"
+    state = FlowState(
+        run_id="old", raw_idea="物品借还", mode="mock", configuration={}, libraries={},
+        human_decisions=[HumanDecision(
+            decision_id="HD-001", action="clarify", actor="测试人员", note=note, target="IDEA-001",
+        )],
+    )
+    answers = clarification_answers(state)
+    assert [(item.field, item.answer) for item in answers] == [(IdeaField.SCOPE, "登记借用")]
+    assert compact_supplement(note) == "范围：登记借用"
+
+
+def test_clarification_answer_closes_persistent_idea_blocker(test_store, settings):
+    requests = []
+
+    def block(task, reply):
+        if task["job"] == "core_idea":
+            requests.append(task)
+            reply.pop("resolved_pending", None)
+            reply["pending_items"] = [{"field": "constraints", "summary": "部署环境",
+                                       "blocking_reason": "technical"}]
+        return reply
+
+    state = advance(test_store, create_run(test_store, SIMPLE, "mock", settings), EditedMock(block))
+    assert state.stage == Stage.WAITING_FOR_USER
+    assert state.brief is not None and list(state.brief.questions) == ["constraints"]
+    decide(test_store, state, "clarify", "约束：最低支持 Windows",
+           answers=[{"field": "constraints", "question": "部署环境？", "answer": "最低支持 Windows"}])
+    state = advance(test_store, state, EditedMock(block))
+    assert state.stage != Stage.WAITING_FOR_USER
+    assert state.brief is not None and state.brief.questions == {}
+    assert not [item for item in state.brief.pending_items if item.blocking_reason]
+    assert len(requests) >= 2
+    assert requests[-1]["data"]["clarification_answers"] == [{
+        "field": "constraints", "question": "部署环境？", "answer": "最低支持 Windows", "decision_id": "HD-001",
+    }]
 
 
 def test_version_gate_edit_restore_and_no_early_handoff(test_store, settings):
