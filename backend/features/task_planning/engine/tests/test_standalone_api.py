@@ -268,7 +268,7 @@ class StandaloneApiTests(unittest.TestCase):
 
     def test_from_handoff(self) -> None:
         response = self.client.post(
-            "/api/v1/task-plans/from-handoff",
+            "/api/v1/task-plans/from-handoff?mode=legacy-preview",
             json={
                 "handoff": HANDOFF,
                 "spec": HANDOFF_SPEC,
@@ -370,7 +370,7 @@ class StandaloneApiTests(unittest.TestCase):
                     "model": "stub-model",
                     "json_mode": True,
                     "temperature": 0.1,
-                    "max_tokens": 1024,
+                    "max_tokens": 32768,
                     "timeout_seconds": 10,
                 }
             ],
@@ -380,6 +380,7 @@ class StandaloneApiTests(unittest.TestCase):
         view = saved.get_json()["data"]
         self.assertEqual(view["revision"], 1)
         self.assertEqual(view["providers"][0]["id"], "local")
+        self.assertEqual(view["providers"][0]["max_tokens"], 32768)
         self.assertFalse(view["providers"][0]["has_key"])
         self.assertNotIn("api_key", view["providers"][0])
 
@@ -389,6 +390,7 @@ class StandaloneApiTests(unittest.TestCase):
                 "revision": 0,
                 "purposes": {
                     "spec_insights": {"provider_id": "local", "model": "stub-model"},
+                    "task_graph_revision": {"provider_id": "local", "max_tokens": 32768},
                     "plan_review": {"provider_id": "local"},
                 },
             },
@@ -396,6 +398,7 @@ class StandaloneApiTests(unittest.TestCase):
         self.assertEqual(routing.status_code, 200, routing.get_data(as_text=True))
         routing_view = routing.get_json()["data"]
         self.assertEqual(routing_view["purposes"]["spec_insights"]["provider_id"], "local")
+        self.assertEqual(routing_view["purposes"]["task_graph_revision"]["max_tokens"], 32768)
         self.assertEqual(routing_view["revision"], 1)
 
         conflict = self.client.put(

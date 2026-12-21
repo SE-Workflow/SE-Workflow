@@ -11,6 +11,8 @@ env/
 .coverage
 .coverage.*
 htmlcov/
+*.egg-info/
+backend/features/task_planning/engine/build/
 
 # 密钥：绝对不要提交
 .env
@@ -30,6 +32,7 @@ backend/.venv/
 backend/.pytest_cache/
 
 # 前端开发依赖与测试产物
+node_modules/
 frontend/node_modules/
 frontend/coverage/
 frontend/playwright-report/

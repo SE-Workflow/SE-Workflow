@@ -1,0 +1,587 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "Edge": {
+      "additionalProperties": false,
+      "description": "输入与交付物不同且未命中前置 task_outputs 时，用 handoff_mapping 说明聚合、转换、提取或子产物关系。",
+      "properties": {
+        "source_task_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Source Task Id",
+          "type": "string"
+        },
+        "target_task_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Target Task Id",
+          "type": "string"
+        },
+        "dependency_type": {
+          "enum": [
+            "FS",
+            "finish_to_start"
+          ],
+          "title": "Dependency Type",
+          "type": "string"
+        },
+        "dependency_reason": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Dependency Reason",
+          "type": "string"
+        },
+        "predecessor_deliverable": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Predecessor Deliverable",
+          "type": "string"
+        },
+        "successor_input": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Successor Input",
+          "type": "string"
+        },
+        "handoff_mapping": {
+          "anyOf": [
+            {
+              "maxLength": 5000,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handoff Mapping"
+        },
+        "source_refs": {
+          "items": {
+            "$ref": "#/$defs/Ref"
+          },
+          "minItems": 1,
+          "title": "Source Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source_task_id",
+        "target_task_id",
+        "dependency_type",
+        "dependency_reason",
+        "predecessor_deliverable",
+        "successor_input",
+        "source_refs"
+      ],
+      "title": "Edge",
+      "type": "object"
+    },
+    "Module": {
+      "additionalProperties": false,
+      "properties": {
+        "module_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Module Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module_id",
+        "name"
+      ],
+      "title": "Module",
+      "type": "object"
+    },
+    "Package": {
+      "additionalProperties": false,
+      "properties": {
+        "module_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Module Id",
+          "type": "string"
+        },
+        "work_package_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Work Package Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "module_id",
+        "work_package_id",
+        "name"
+      ],
+      "title": "Package",
+      "type": "object"
+    },
+    "Ref": {
+      "additionalProperties": false,
+      "properties": {
+        "source_file": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Source File",
+          "type": "string"
+        },
+        "section": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Section",
+          "type": "string"
+        },
+        "heading_path": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Heading Path",
+          "type": "array"
+        },
+        "line": {
+          "title": "Line",
+          "type": "integer"
+        },
+        "quote": {
+          "maxLength": 2000,
+          "minLength": 4,
+          "pattern": "\\S",
+          "title": "Quote",
+          "type": "string"
+        },
+        "source_type": {
+          "enum": [
+            "proposal",
+            "spec",
+            "design",
+            "handoff",
+            "acceptance"
+          ],
+          "title": "Source Type",
+          "type": "string"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        }
+      },
+      "required": [
+        "source_file",
+        "section",
+        "heading_path",
+        "line",
+        "quote",
+        "source_type"
+      ],
+      "title": "Ref",
+      "type": "object"
+    },
+    "Task": {
+      "additionalProperties": false,
+      "properties": {
+        "task_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Task Id",
+          "type": "string"
+        },
+        "task_name": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Task Name",
+          "type": "string"
+        },
+        "task_description": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Task Description",
+          "type": "string"
+        },
+        "module_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Module Id",
+          "type": "string"
+        },
+        "work_package_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Work Package Id",
+          "type": "string"
+        },
+        "parent_task_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Parent Task Id"
+        },
+        "task_type": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Task Type",
+          "type": "string"
+        },
+        "task_phase": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Task Phase",
+          "type": "string"
+        },
+        "priority": {
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ],
+          "title": "Priority",
+          "type": "string"
+        },
+        "task_inputs": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Task Inputs",
+          "type": "array"
+        },
+        "task_outputs": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Task Outputs",
+          "type": "array"
+        },
+        "deliverables": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Deliverables",
+          "type": "array"
+        },
+        "acceptance_criteria": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Acceptance Criteria",
+          "type": "array"
+        },
+        "verification_method": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Verification Method",
+          "type": "string"
+        },
+        "risks": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Risks",
+          "type": "array"
+        },
+        "assumptions": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
+        "estimated_effort_person_days": {
+          "exclusiveMinimum": 0,
+          "maximum": 365,
+          "title": "Estimated Effort Person Days",
+          "type": "number"
+        },
+        "optimistic_effort": {
+          "exclusiveMinimum": 0,
+          "maximum": 365,
+          "title": "Optimistic Effort",
+          "type": "number"
+        },
+        "most_likely_effort": {
+          "exclusiveMinimum": 0,
+          "maximum": 365,
+          "title": "Most Likely Effort",
+          "type": "number"
+        },
+        "pessimistic_effort": {
+          "exclusiveMinimum": 0,
+          "maximum": 365,
+          "title": "Pessimistic Effort",
+          "type": "number"
+        },
+        "estimate_confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Estimate Confidence",
+          "type": "number"
+        },
+        "estimate_basis": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Estimate Basis",
+          "type": "string"
+        },
+        "owner_role": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Owner Role",
+          "type": "string"
+        },
+        "required_skills": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Required Skills",
+          "type": "array"
+        },
+        "mandatory_skills": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Mandatory Skills",
+          "type": "array"
+        },
+        "preferred_skills": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Preferred Skills",
+          "type": "array"
+        },
+        "suggested_agent": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Suggested Agent",
+          "type": "string"
+        },
+        "eligible_agents": {
+          "items": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "title": "Eligible Agents",
+          "type": "array"
+        },
+        "resource_requirements": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Resource Requirements",
+          "type": "array"
+        },
+        "role_assignment_reason": {
+          "maxLength": 5000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Role Assignment Reason",
+          "type": "string"
+        },
+        "requirement_ids": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Requirement Ids",
+          "type": "array"
+        },
+        "design_ids": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Design Ids",
+          "type": "array"
+        },
+        "acceptance_ids": {
+          "items": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Acceptance Ids",
+          "type": "array"
+        },
+        "source_refs": {
+          "items": {
+            "$ref": "#/$defs/Ref"
+          },
+          "minItems": 1,
+          "title": "Source Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "task_id",
+        "task_name",
+        "task_description",
+        "module_id",
+        "work_package_id",
+        "parent_task_id",
+        "task_type",
+        "task_phase",
+        "priority",
+        "task_inputs",
+        "task_outputs",
+        "deliverables",
+        "acceptance_criteria",
+        "verification_method",
+        "risks",
+        "assumptions",
+        "estimated_effort_person_days",
+        "optimistic_effort",
+        "most_likely_effort",
+        "pessimistic_effort",
+        "estimate_confidence",
+        "estimate_basis",
+        "owner_role",
+        "required_skills",
+        "suggested_agent",
+        "resource_requirements",
+        "role_assignment_reason",
+        "requirement_ids",
+        "design_ids",
+        "acceptance_ids",
+        "source_refs"
+      ],
+      "title": "Task",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "modules": {
+      "items": {
+        "$ref": "#/$defs/Module"
+      },
+      "minItems": 1,
+      "title": "Modules",
+      "type": "array"
+    },
+    "work_packages": {
+      "items": {
+        "$ref": "#/$defs/Package"
+      },
+      "minItems": 1,
+      "title": "Work Packages",
+      "type": "array"
+    },
+    "tasks": {
+      "items": {
+        "$ref": "#/$defs/Task"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "title": "Tasks",
+      "type": "array"
+    },
+    "dependencies": {
+      "items": {
+        "$ref": "#/$defs/Edge"
+      },
+      "maxItems": 5000,
+      "title": "Dependencies",
+      "type": "array"
+    }
+  },
+  "required": [
+    "modules",
+    "work_packages",
+    "tasks",
+    "dependencies"
+  ],
+  "title": "Graph",
+  "type": "object"
+}

@@ -176,15 +176,56 @@ def _traceability_rows(section_text: str) -> list[tuple[str, str, str]]:
     return rows
 
 
+_AC = re.compile(r"(?<![A-Za-z0-9-])AC-([A-Z]{2,5}-\d{1,4})-(\d+)(?![A-Za-z0-9-])")
+_REQ = re.compile(r"(?<![A-Za-z0-9])([A-Z]{2,5}-\d{1,4})(?!\d)")
+_NOTE = re.compile(r"^(?:待确认(?:项|信息|事项)?|缺失信息与假设|假设|备注|说明|风险|可验证方式)\s*[：:]")
+
+
+def _acceptance_ids(text: str) -> list[str]:
+    """SDD 的编号可并列、置于句末，或以同一需求内的连续范围表示。"""
+    ids = []
+    previous = None
+    for match in _AC.finditer(text):
+        if (previous and previous[1] == match[1]
+                and text[previous.end():match.start()].strip() in {"至", "到", "~", "～"}):
+            start, end = int(previous[2]), int(match[2])
+            if not 0 < end - start <= 100:
+                raise ValueError(f"验收编号范围无效或过大：{previous[0]} 至 {match[0]}")
+            ids.extend(f"AC-{match[1]}-{n:0{len(previous[2])}d}" for n in range(start + 1, end))
+        ids.append(match[0])
+        previous = match
+    return _unique(ids)
+
+
 def _acceptance_entries(requirement_id: str, items: list[str]) -> list[dict[str, str]]:
-    entries = []
-    seen: set[str] = set()
-    for index, text in enumerate(items, start=1):
-        if not text or text in seen:
+    # 同一验收可由多个模块引用。保留每处原文，只生成一个对应场景。
+    evidence: dict[str, list[str]] = {}
+    definitions: set[str] = set()
+    for index, text in enumerate(_unique(items), start=1):
+        # 这些说明仍在原文和模块内供审查，不能充当可执行的验收场景。
+        if _NOTE.match(text):
             continue
-        seen.add(text)
-        entries.append({"id": f"AC-{requirement_id}-{index:02d}", "text": text})
-    return entries
+        ids = _acceptance_ids(text)
+        if not ids:
+            original = re.match(r"^((?:[A-Z][A-Za-z0-9]*-)+\d+(?:-\d+)*)(?=\s|[：:]|$)", text)
+            # 无编号的可验证条目仅分配本地索引，避免冒充上游 AC 编号。
+            if original and original[1] != requirement_id:
+                ids = [original[1]]
+            else:
+                ids = [f"SDD-LOCAL-{requirement_id}-{index:02d}"]
+        # 仅在明确逐项列举且数量相等时拆分，保留共享场景的完整描述。
+        separate = re.search(r"[：:]\s*分别(?:覆盖|为|是)\s*[：:]?\s*(.+)", text)
+        parts = re.split(r"、|；", separate[1].rstrip("。")) if separate else []
+        criteria = dict(zip(ids, parts)) if len(parts) == len(ids) and all(parts) else {}
+        for aid in ids:
+            if _AC.fullmatch(aid) and not aid.startswith(f"AC-{requirement_id}-"):
+                continue
+            if text.startswith(aid) and text[len(aid):].lstrip().startswith((":", "：")):
+                if aid in definitions:
+                    raise ValueError(f"{requirement_id} 重复验收编号 {aid}")
+                definitions.add(aid)
+            evidence.setdefault(aid, []).append(criteria.get(aid, text))
+    return [{"id": aid, "text": "；".join(parts)} for aid, parts in evidence.items()]
 
 
 def parse_module1_sdd(
@@ -220,7 +261,8 @@ def parse_module1_sdd(
     traceability: dict[str, list[str]] = {}
     by_requirement: dict[str, dict[str, Any]] = {}
     for module in modules:
-        for req_id in module.get("requirement_ids") or []:
+        linked = set(module["requirement_ids"])
+        for req_id in module["requirement_ids"]:
             traceability.setdefault(req_id, []).append(module["design_id"])
             bucket = by_requirement.setdefault(
                 req_id,
@@ -233,8 +275,11 @@ def parse_module1_sdd(
             )
             bucket["ids"].append(module["design_id"])
             bucket["names"].append(module["name"])
-            bucket["responsibilities"].extend(module["responsibilities"])
-            bucket["acceptance"].extend(module["acceptance"])
+            for field_name in ("responsibilities", "acceptance"):
+                for line in module[field_name]:
+                    owners = linked.intersection(_REQ.findall(line))
+                    if not owners or req_id in owners:
+                        bucket[field_name].append(line)
 
     for req_id, bucket in by_requirement.items():
         acceptance = _unique(bucket["acceptance"])

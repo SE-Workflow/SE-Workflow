@@ -34,9 +34,11 @@ for _name in [name for name in sys.modules if name == "spec2plan" or name.starts
 from taskplan_service import (
     HandoffContext,
     TaskPlanBundle,
+    advance_workflow,
     available,
     generate_from_handoff,
     generate_from_spec,
+    start_workflow,
 )
 from taskplan_service import handoff as handoff_module
 from taskplan_service import taskplan as taskplan_module
@@ -44,9 +46,11 @@ from taskplan_service import taskplan as taskplan_module
 __all__ = [
     "HandoffContext",
     "TaskPlanBundle",
+    "advance_workflow",
     "available",
     "generate_from_handoff",
     "generate_from_spec",
     "handoff_module",
+    "start_workflow",
     "taskplan_module",
 ]

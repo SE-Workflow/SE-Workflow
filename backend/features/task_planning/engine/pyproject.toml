@@ -5,9 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "spec2plan"
 version = "0.7.0"
-description = "把设计规格确定性分解为任务分解文档与任务编排文档，供下游多 Agent 执行"
+description = "从 OpenSpec 生成模型任务图、任务分解文档与任务编排文档，供下游多 Agent 执行"
 requires-python = ">=3.10"
 dependencies = [
+  "cryptography>=42",
+  "pydantic>=2.10,<3",
+  "PyYAML>=6,<7",
   "beautifulsoup4>=4.12",
 ]
 

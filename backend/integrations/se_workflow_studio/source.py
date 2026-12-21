@@ -106,3 +106,40 @@ def integration_spec(run_id, version):
     })
 
 
+def workflow_source(payload):
+    """Always re-resolve a selected revision. Client copies cannot override approved artifacts."""
+    run_id = checked_id(str(payload["run_id"]))
+    state = store().load(run_id)
+    version = str(payload.get("version") or "latest-approved")
+    if modules()["state_machine"].is_core(state):
+        handoff = design_bundle(state, version, payload.get("design_version") or None, allow_mock=True)
+        spec = state.specs[handoff.requirements_version - 1]
+        design = handoff.model_dump(mode="json")
+    else:
+        import backend.features.task_planning.adapter  # noqa: F401
+        from taskplan_service.sdd_input import SRS_REF, parse_module1_sdd
+
+        spec = approved_spec(run_id, version)
+        text = payload.get("design_text")
+        if not isinstance(text, str) or not SRS_REF.search(text):
+            raise ValueError("此历史需求没有已审批的设计，请上传引用当前 SRS 版本的模块 1 SDD 文件。")
+        sdd = parse_module1_sdd(text, source_name=payload.get("source_name") or "design.md")
+        if not sdd or sdd.requirements_version != spec.version:
+            raise ValueError("SDD 与冻结的 SRS 版本不匹配，请核对原始文件。")
+        design = sdd.handoff
+        design.update(workflow_id=run_id, run_mode=state.mode)
+    options = (
+        "resources", "calendar", "scope_map", "verification_plan", "acceptance_contract",
+        "granularity", "granularity_mode", "auto_refine", "auto_revise", "release_required",
+        "enable_skill_sharing", "project_agents", "options", "metadata",
+    )
+    return {
+        **{k: payload[k] for k in options if k in payload},
+        "spec": spec.model_dump(mode="json"),
+        "handoff": design,
+        "project_name": spec.overview.product_name,
+        "project_id": run_id,
+    }
+
+
+
