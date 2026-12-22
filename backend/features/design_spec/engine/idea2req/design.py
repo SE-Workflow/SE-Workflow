@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from graphlib import CycleError, TopologicalSorter
 
 from .approval import frozen_spec_errors
+from .data_assets import data_input_context, data_need_context
 from .spec_v2 import build_v2, contract_inputs, design_v2_errors
 from .schemas import (
     DesignDraftV2, DesignSpecV2, FixedDesignPlan, ModuleContracts, RequirementsSpecV2, V2_SECTIONS,
@@ -113,6 +114,7 @@ async def draft_design(flow, requirements_digest: str) -> DesignDraft:
 
     context = {
         **({"schema_version": 2} if state.schema_version == 2 else {}),
+        "data_needs": data_need_context(state), "data_inputs": data_input_context(state),
         "requirements_version": spec.version, "scope": spec.overview.model_dump(mode="json"),
         "constraints": spec.constraints, "business_rules": spec.business_rules,
         "data_requirements": spec.data_requirements, "external_interfaces": spec.external_interfaces,

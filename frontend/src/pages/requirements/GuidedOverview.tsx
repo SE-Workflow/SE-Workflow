@@ -1,6 +1,15 @@
 import { Alert, Box, Button, Chip, Stack, Typography } from '@mui/material'
 import type { AnalysisProfile, JsonRecord, RequirementStage, RequirementsSnapshot } from '../../api/requirements'
-import { IDEA_FIELDS, PROFILE_NAMES, STAGE_NAMES, STATUS_LABELS } from './helpers'
+import {
+  DATA_NEED_NECESSITY_LABELS,
+  IDEA_FIELDS,
+  PROFILE_NAMES,
+  STAGE_NAMES,
+  STATUS_LABELS,
+  dataNeedStatusLabel,
+  pendingDataNeeds,
+  type DataNeedRecord,
+} from './helpers'
 
 const guidance: Record<string, string> = {
   idea: '请核对我们对项目的理解，先补充你能确定的内容。',
@@ -67,9 +76,13 @@ export function GuidedOverview({ data, title, onEvents }: {
   const facts = ['goals', 'target_users', 'scope', 'constraints', 'success_criteria']
     .filter((key) => brief?.fields?.[key]?.length)
   const unresolved = (state.issue_ledger || []).filter((row: JsonRecord) => row.status !== 'closed')
+  const dataNeeds = (state.data_needs || []) as DataNeedRecord[]
+  const dataInputIds = new Set(
+    (state.data_assets || []).map((asset: JsonRecord) => String(asset.input_id)),
+  )
   const active = data.stages.find((stage) => stage.active)
   const parts = (state.inputs || []).reduce((total: number, ref: JsonRecord) =>
-    total + (ref.source === 'document' ? ref.count : 0), 0)
+    total + (ref.source === 'document' && !dataInputIds.has(String(ref.input_id)) ? ref.count : 0), 0)
   const instruction = data.demo ? '只读回放，可在高级视图查看各阶段记录。'
     : data.busy ? '分析正在进行，结果会自动更新。'
     : state.stage === 'COMPLETED' ? '需求与设计均已确认，可以查看或下载规格。'
@@ -103,7 +116,8 @@ export function GuidedOverview({ data, title, onEvents }: {
           <Box key={ref.input_id} sx={{ mt: 1 }}>
             <strong>{ref.name}</strong>
             <Typography variant="body2" color="text.secondary">
-              {ref.size} 字节 · {new Date(ref.parsed_at).toLocaleString()} · SHA-256 {ref.sha256}
+              {ref.source === 'data' ? '生成的初始数据' : dataInputIds.has(String(ref.input_id)) ? '已识别的初始数据' : '需求资料'}
+              {' · '}{ref.size} 字节 · {new Date(ref.parsed_at).toLocaleString()} · SHA-256 {ref.sha256}
             </Typography>
             {(state.document_citations || []).filter((row: JsonRecord) => row.document_id === ref.input_id)
               .map((row: JsonRecord, index: number) => (
@@ -114,7 +128,8 @@ export function GuidedOverview({ data, title, onEvents }: {
           </Box>
         ))}
       </Box>}
-      {state.inputs?.some((ref: JsonRecord) => ref.source === 'document') && state.brief &&
+      {state.inputs?.some((ref: JsonRecord) => ref.source === 'document' && !dataInputIds.has(String(ref.input_id)))
+        && state.brief &&
         !state.document_citations?.length && (
           <Alert severity="warning" sx={{ mt: 1 }}>
             文档中没有提取到可核对的事实，请补充目标、用户、范围和验收条件。
@@ -140,8 +155,12 @@ export function GuidedOverview({ data, title, onEvents }: {
         ...(state.meeting?.consensus || []).filter((row: JsonRecord) => row.status === 'confirmed')
           .flatMap((row: JsonRecord) => row.assumptions || []),
       ]} />
+      <SummaryList title="初始数据" items={dataNeeds.map((need: DataNeedRecord) =>
+        `${need.name} · ${DATA_NEED_NECESSITY_LABELS[need.necessity || 'uncertain'] || need.necessity}`
+        + ` · ${dataNeedStatusLabel(need)}`)} />
       <SummaryList title="尚待确认" items={[
         ...(brief?.pending_items || []).map((row: JsonRecord) => row.summary),
+        ...pendingDataNeeds(dataNeeds).map((need: DataNeedRecord) => `运行数据：${need.name}`),
         ...(state.meeting?.open_issues || []).map((row: JsonRecord) => row.summary),
         ...unresolved.map((row: JsonRecord) => (row.status === 'blocked' ? '需先处理 · ' : '') + row.description),
       ]} />

@@ -97,7 +97,7 @@ def load_input(root, key):
 
 
 def paragraphs(data, suffix):
-    if suffix in (".txt", ".md", ".markdown"):
+    if suffix in (".txt", ".md", ".markdown", ".csv", ".tsv", ".json"):
         text = data.decode("utf-8-sig")
         if "\x00" in text:
             raise InputError("文档不是有效的 UTF-8 文本")
@@ -133,7 +133,7 @@ def paragraphs(data, suffix):
         for n, page in enumerate(pdf.pages, 1):
             yield f"第 {n} 页", "", page.extract_text()
     else:
-        raise InputError("请选择 MD、TXT、DOCX 或 PDF 文档")
+        raise InputError("请选择 MD、TXT、CSV、TSV、JSON、DOCX 或 PDF 文档")
 
 
 def import_document(root, name, data):

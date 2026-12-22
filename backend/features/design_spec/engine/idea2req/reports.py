@@ -459,10 +459,14 @@ def artifact_document(store, state, item) -> tuple[dict, str]:
     data = structured_data(source, item)
     kind, index = item.kind, item.version - 1
     if kind == "idea":
+        from .data_assets import data_need_lines
+
         brief = source.brief
         pending = list(dict.fromkeys([*brief.questions.values(), *(entry.summary for entry in brief.pending_items)]))
+        data_lines = data_need_lines(source)
         body = "\n\n".join([f"# 想法 {item.artifact_id}", source.raw_idea,
                             "## 待确认事项", bullets(pending) if pending else "本版本没有列出待确认事项。",
+                            *(["## 运行数据需求", bullets(data_lines)] if data_lines else []),
                             "## 确认事实", table(["字段", "事实", "用户原文"],
                             [(field, fact.value, fact.quote) for field, fact in brief.source_facts().values()]),
                             "## 暂用假设", bullets(list(dict.fromkeys(brief.assumptions))),
@@ -683,6 +687,28 @@ def export(state: FlowState, directory: Path, store=None) -> None:
             if store is not None:
                 _, inventory = load_input(store.path.parent, state.project_id)
                 write("ProjectInventory.json", inventory)
+    if state.data_assets:
+        from .data_assets import load_asset_content
+
+        root = store.path.parent if store is not None else None
+        assets = []
+        for asset in state.data_assets:
+            row = asset.model_dump(mode="json")
+            if root is not None:
+                content = load_asset_content(root, asset)
+                row["content"] = content
+                assets.append(row)
+            else:
+                assets.append(row)
+        write("DataAssets.json", assets)
+        if root is not None:
+            folder = directory / "data_assets"
+            folder.mkdir(parents=True, exist_ok=True)
+            for asset in state.data_assets:
+                safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", f"{asset.asset_id}-{asset.name}").strip(" .")
+                (folder / (safe or asset.asset_id)).write_text(
+                    load_asset_content(root, asset), encoding="utf-8", newline="\n",
+                )
     if state.profile_history:
         write("AnalysisProfile.json", [decision.model_dump(mode="json") for decision in state.profile_history])
     write("IssueLedger.json", [row.model_dump(mode="json") for row in state.issue_ledger])
@@ -691,6 +717,8 @@ def export(state: FlowState, directory: Path, store=None) -> None:
     write("HumanDecisions.json", [item.model_dump(mode="json") for item in state.human_decisions])
     if state.brief:
         write("IdeaBrief.json", state.brief)
+    if state.data_needs:
+        write("DataNeeds.json", [need.model_dump(mode="json") for need in state.data_needs])
     if state.meeting.agenda:
         write("MeetingRecord.json", state.meeting)
         write("MeetingRecord.md", meeting_markdown(state))

@@ -20,7 +20,10 @@ def bind_inputs(root, state):
 
 def checked_documents(root, state) -> list[tuple[str, int, dict]]:
     parts = []
+    data_ids = {asset.input_id for asset in state.data_assets}
     for key in state.document_ids:
+        if key in data_ids:
+            continue
         ref, rows = load_input(root, key)
         if ref not in state.inputs or ref.source != "document" or len(rows) != ref.count:
             raise ValueError("文档引用与原始输入不一致")

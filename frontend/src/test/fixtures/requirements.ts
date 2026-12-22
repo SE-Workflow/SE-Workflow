@@ -135,6 +135,9 @@ export const ideaGateSnapshot: RequirementsSnapshot = {
     mode: 'mock',
     error: null,
     brief,
+    data_needs: [],
+    data_assets: [],
+    data_choices: [],
     configuration: {
       workflow: {
         required_core_fields: [

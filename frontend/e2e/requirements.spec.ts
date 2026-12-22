@@ -23,7 +23,7 @@ test.describe('requirements page', () => {
     )
     await page.setViewportSize({ width: 390, height: 850 })
     await page.goto('/requirements')
-    await page.getByLabel('添加文档').setInputFiles({
+    await page.getByLabel('添加资料').setInputFiles({
       name: 'brief.md', mimeType: 'text/markdown', buffer: Buffer.from('# Change'),
     })
     await expect(page.getByText('brief.md · 32 字')).toBeVisible()
@@ -47,7 +47,7 @@ test.describe('requirements page', () => {
     )
     await page.goto('/requirements')
     await page.getByLabel(/产品想法/).fill('更新选课系统')
-    await page.getByLabel('添加文档').setInputFiles({
+    await page.getByLabel('添加资料').setInputFiles({
       name: 'locked.pdf', mimeType: 'application/pdf', buffer: Buffer.from('mock'),
     })
     await expect(page.getByText('PDF 已加密，请先解密')).toBeVisible()

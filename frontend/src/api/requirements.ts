@@ -5,7 +5,7 @@ export type AnalysisProfile = 'quick' | 'standard' | 'rigorous'
 
 export interface RequirementInput {
   input_id: string
-  source: 'document' | 'directory' | 'zip'
+  source: 'document' | 'directory' | 'zip' | 'data'
   name: string
   sha256: string
   size: number
