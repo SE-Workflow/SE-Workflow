@@ -179,6 +179,44 @@ def _compact_history(messages: list[dict]) -> None:
             message["content"] = json.dumps(envelope, ensure_ascii=False)
 
 
+def _execution_window(messages: list[dict], events: list[dict]) -> list[dict]:
+    """Keep the task and whole recent tool batches. Never trim the audit log."""
+    starts = [i for i, msg in enumerate(messages) if msg["role"] == "assistant"]
+    if len(starts) < 2:
+        return messages
+    # Each native assistant call must travel with all its tool replies. JSON
+    # mode uses the same boundary, but responds with a user message.
+    start = len(messages)
+    size = 0
+    for index in reversed(starts[-5:]):
+        batch_size = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages[index:start])
+        if size and size + batch_size > 20000:
+            break
+        start = index
+        size += batch_size
+    if start == starts[0]:
+        return messages
+    past_turns = starts.index(start)
+    notes = []
+    for event in reversed(events):
+        if event["turn"] > past_turns:
+            continue
+        args, result = event["args"], event["result"]
+        target = (args.get("path") or args.get("command") or "") if isinstance(args, dict) else ""
+        outcome = "成功" if event["ok"] else "失败"
+        if not event["ok"]:
+            outcome += " " + _truncate(str(result.get("error") or result.get("output") or ""), 180)
+        notes.append(f"{event['turn']} {event['tool']} {_truncate(str(target), 120)} {outcome}")
+        if len(notes) == 10:
+            break
+    prefix = [dict(m) for m in messages[:starts[0]]]
+    prefix[-1]["content"] += (
+        f"\n早期 {past_turns} 轮已压缩，以下最近操作仅供定位，不能作为验收依据。必要时重新读取。\n"
+        + "\n".join(reversed(notes))
+    )
+    return prefix + messages[start:]
+
+
 WRITE_TOOLS = [
     _tool_schema(
         "read_context", "按字符偏移读取原始设计上下文，每次最多 4000 字符。不能作为验收证据。",
@@ -401,6 +439,10 @@ class CodingAgent:
         self.commands_run = 0
         self.tool_events: list[dict] = []
         self._design_context = ""
+        self._seen_lines: dict[str, dict[int, str]] = {}
+        self._redundant_reads = 0
+        self._command_results: dict[str, str] = {}
+        self._redundant_commands = 0
         self._native_started = False
 
         self.tools = WRITE_TOOLS + [FINISH_TOOL] if mode == "execute" else VERIFY_TOOLS + [VERIFY_FINISH_TOOL]
@@ -426,7 +468,8 @@ class CodingAgent:
                 turns += 1
                 try:
                     _compact_history(messages)
-                    result = self._call_model(messages)
+                    request = _execution_window(messages, self.tool_events) if self.mode == "execute" else messages
+                    result = self._call_model(request)
                 except LLMError as exc:
                     if (
                         self.protocol == "native"
@@ -450,6 +493,13 @@ class CodingAgent:
                     finished = self._consume_native(messages, result, turns)
                 else:
                     finished = self._consume_json(messages, result, turns)
+                if self.mode == "execute" and not finished and (
+                    self._redundant_reads >= 6 or self._redundant_commands >= 4
+                ):
+                    finished = {
+                        "summary": "重复读取或重复执行相同检查，停止空转。请独立验收当前工作区，未满足的条件须返工。",
+                        "notes": "重复工具调用保护触发，未判定验收通过。",
+                    }
                 if self.cancel_check and self.cancel_check():
                     raise AgentCancelled("用户停止了执行。")
                 if finished is not None:
@@ -613,6 +663,8 @@ class CodingAgent:
                 "\n10. 单次 write_file / append_file 的 content 尽量不超过 6000 字符；长文档或长代码必须先写骨架/前几节，再分段追加，或拆成多个文件。不要在一次模型回复里生成超过输出上限的超长文件。"
                 "\n11. 设计/文档任务以交付物覆盖验收项为准，不要为了编号连续性、措辞风格、示例数量等非验收细节反复检查或改写。"
                 "\n12. 同一条验证命令成功运行后不要通过追加打印、逐步加长脚本等方式反复执行；需要继续检查时改用稳定命令，并尽快 submit_task。"
+                "\n13. 续跑先核对已有产物。若只是上次检查命令出错，修正命令并实测即可。"
+                "不要换行号逐段复读已读文件；缺少具体信息时优先 search_files。满足验收标准后立即 submit_task。"
             )
             user = (
                 f"项目需求：\n{_truncate(requirement, 12000) or '（未提供）'}\n\n"
@@ -823,6 +875,39 @@ class CodingAgent:
             return None
         return value if isinstance(value, dict) else None
 
+    def _track_progress(self, name: str, payload: dict) -> None:
+        if self.mode != "execute":
+            return
+        if name in {"write_file", "edit_file", "append_file"} or not payload.get("ok"):
+            self._command_results.clear()
+            self._seen_lines.clear()
+            self._redundant_commands = 0
+        elif name == "run_command":
+            cmd, output = payload["command"], payload["output"]
+            if payload.get("truncated") or not output.strip():
+                self._command_results.clear()
+                self._redundant_commands = 0
+            elif self._command_results.get(cmd) == output:
+                self._redundant_commands += 1
+                payload["hint"] = "相同命令已成功且输出未变。检查完成请立即 submit_task，不要循环复查。"
+            else:
+                self._command_results[cmd] = output
+                self._redundant_commands = 0
+        if name != "read_file" or not payload.get("ok") or payload.get("truncated"):
+            self._redundant_reads = 0
+            return
+        # Compare actual returned lines, not just arguments: files can change
+        # between calls, and a partially overlapping range may contain new work.
+        seen = self._seen_lines.setdefault(payload["path"], {})
+        lines = dict(enumerate(payload["content"].splitlines(), payload["start_line"]))
+        if not lines or any(seen.get(n) != line for n, line in lines.items()):
+            seen.update(lines)
+            self._redundant_reads = 0
+            return
+        self._redundant_reads += 1
+        if self._redundant_reads >= 2:
+            payload["hint"] = "这些行已读且未变化。请执行必要修改或验证；已完成则立即 submit_task。"
+
     def _dispatch(self, name: str, args: dict, turn: int) -> tuple[dict, dict | None]:
         started = time.perf_counter()
         payload: dict[str, Any] = {
@@ -968,6 +1053,7 @@ class CodingAgent:
                 payload = {"ok": False, "error": f"工具 {name} 未实现"}
         except (WorkspaceError, OSError, ValueError, TypeError) as exc:
             payload = {"ok": False, "error": str(exc)}
+        self._track_progress(name, payload)
         self._record_tool(name, args, payload, started, turn)
         return payload, None
 

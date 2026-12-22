@@ -46,3 +46,58 @@ def test_history_only_shortens_older_successful_reads(native):
     assert len(old["content"]) < 2000
     assert "a.txt" in old["content"]
     assert failure == read(False) and latest == read(True)
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_execution_window_retains_full_recent_batches_and_task(native):
+    from backend.features.task_execution.engine.coding_agent import _execution_window
+
+    messages = [dict(role="system", content="rules"), dict(role="user", content="AC-1")]
+    events = []
+    for turn in range(1, 9):
+        calls = [{"id": str(turn) + suffix} for suffix in ("a", "b")]
+        messages.append(dict(role="assistant", content="call", tool_calls=calls if native else []))
+        if native:
+            messages.extend(dict(role="tool", tool_call_id=c["id"], content="x" * 2500) for c in calls)
+        else:
+            messages.append(dict(role="user", content="y" * 5000))
+        events.append(dict(turn=turn, tool="run_command", args={"command": "check"},
+                           ok=turn != 3, result={"error": "bad-check"}))
+    window = _execution_window(messages, events)
+    assert window[0] == messages[0]
+    assert window[1]["content"].startswith("AC-1")
+    assert "bad-check" in window[1]["content"]
+    assert messages[1]["content"] == "AC-1"
+    assert window[2]["role"] == "assistant"
+    assert window[2:] == messages[-(len(window)-2):]
+    assert len(window) < len(messages) and len(events) == 8
+
+
+def test_varying_ranges_detect_repeated_lines_but_not_edits(tmp_path):
+    agent = CodingAgent(AgentWorkspace(tmp_path, initialize_git=False), None)
+    path = tmp_path / "notes.txt"
+    path.write_text("one\ntwo\nthree", encoding="utf8")
+    for turn, start in enumerate((1, 2, 3), 1):
+        result, _ = agent._dispatch("read_file", {"path": path.name, "start_line": start}, turn)
+    assert result["hint"] and agent._redundant_reads == 2
+    path.write_text("one\nchanged\nthree", encoding="utf8")
+    agent._dispatch("read_file", {"path": path.name}, 4)
+    assert agent._redundant_reads == 0
+
+
+@pytest.mark.parametrize("mode", ["execute", "verify"])
+def test_rotating_commands_reset_on_progress_and_never_stop_verifier(tmp_path, mode):
+    agent = CodingAgent(AgentWorkspace(tmp_path, initialize_git=False), None, mode=mode)
+
+    def repeat():
+        for cmd in ["a", "b"] * 3:
+            agent._track_progress("run_command", dict(ok=True, command=cmd, output="ok"))
+
+    repeat()
+    assert agent._redundant_commands == (4 if mode == "execute" else 0)
+    agent._track_progress("run_command", dict(ok=True, command="a", output="changed"))
+    assert agent._redundant_commands == 0
+    for name, ok in [("write_file", True), ("run_command", False)]:
+        repeat()
+        agent._track_progress(name, dict(ok=ok))
+        assert not agent._command_results and agent._redundant_commands == 0
