@@ -6,15 +6,26 @@ import {
   Button,
   Card,
   CardContent,
+  Checkbox,
   Chip,
+  FormControlLabel,
   MenuItem,
+  Radio,
+  RadioGroup,
   Stack,
   TextField,
   Typography,
 } from '@mui/material'
 import {
+  createM5Workflow,
+  isM5WorkflowId,
+  looksLikeOpenSpec,
+  runM5Action,
+} from '../api/m5Workflow'
+import {
   generatePlannerPlan,
   getPlannerContext,
+  type ApprovedDesignOption,
   type PlannerForm,
   type PlannerOption,
   type RecentPlan,
@@ -43,6 +54,17 @@ const FALLBACK_INPUT_MODES: PlannerOption[] = [
   { value: 'handoff', label: '按模块 1 交接 JSON 处理' },
 ]
 
+const STATUS_LABELS: Record<string, string> = {
+  ready: '门禁通过',
+  blocked: '已阻塞',
+  running: '执行中',
+  waiting_confirmation: '待确认任务图',
+  awaiting_approval: '待发布审批',
+  published: '已发布',
+  test_approved: '仅测试审批',
+  cancelled: '已取消',
+}
+
 const MAX_CHARS_FALLBACK = 2_000_000
 const FILE_HINT = '文件只会填入输入框，不会直接提交。'
 const CODE_SX = {
@@ -59,10 +81,18 @@ function errorMessage(error: unknown): string {
 }
 
 function PlanCard({ plan }: { plan: RecentPlan }) {
+  const isV2 = plan.kind === 'm5_v2' || isM5WorkflowId(plan.plan_id)
+  const href = isV2
+    ? `/result/${plan.plan_id}`
+    : `/result/${plan.plan_id}#decompose`
+  const statusLabel = plan.status
+    ? STATUS_LABELS[plan.status] ?? plan.status
+    : ''
+
   return (
     <Box
       component="a"
-      href={`/result/${plan.plan_id}#decompose`}
+      href={href}
       sx={{
         display: 'block',
         height: '100%',
@@ -83,12 +113,34 @@ function PlanCard({ plan }: { plan: RecentPlan }) {
         }}
       >
         <CardContent>
-          <Typography variant="h6" component="h3" sx={{ fontWeight: 650 }}>
-            {plan.title}
-          </Typography>
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}
+          >
+            <Typography variant="h6" component="h3" sx={{ fontWeight: 650 }}>
+              {plan.title}
+            </Typography>
+            {isV2 && (
+              <Chip
+                label={statusLabel ? `M5 V2 · ${statusLabel}` : 'M5 V2'}
+                size="small"
+                color={
+                  plan.status === 'published'
+                    ? 'success'
+                    : plan.status === 'awaiting_approval'
+                      ? 'primary'
+                      : plan.status === 'blocked'
+                        ? 'warning'
+                        : 'default'
+                }
+                variant="outlined"
+              />
+            )}
+          </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
             计划号 {plan.plan_id.slice(0, 8)}
-            {plan.demo ? ' · 演示计划' : ''}
+            {plan.demo ? ' · 演示计划' : isV2 ? ' · 正式任务图工作流' : ''}
           </Typography>
           <Typography
             variant="body2"
@@ -108,13 +160,31 @@ export function PlannerPage() {
   const [inputModes, setInputModes] = useState(FALLBACK_INPUT_MODES)
   const [maxChars, setMaxChars] = useState(MAX_CHARS_FALLBACK)
   const [plans, setPlans] = useState<RecentPlan[]>([])
+  const [approvedDesigns, setApprovedDesigns] = useState<ApprovedDesignOption[]>([])
+  const [m5Model, setM5Model] = useState<string>('')
   const [plansLoading, setPlansLoading] = useState(true)
   const [contextError, setContextError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [progressText, setProgressText] = useState(
+    '正在解析输入并生成任务计划，请稍候…',
+  )
   const [fileHint, setFileHint] = useState(FILE_HINT)
+
+  // M5 V2 正式工作流专用状态
+  const [upstreamValue, setUpstreamValue] = useState('')
+  const [dirFiles, setDirFiles] = useState<Record<string, string>>({})
+  const [activeDirFile, setActiveDirFile] = useState('')
+  const [granularityMode, setGranularityMode] = useState<'advisory' | 'auto' | 'strict'>('advisory')
+  const [autoRevise, setAutoRevise] = useState(false)
+  const [skillSharing, setSkillSharing] = useState(false)
+  const [startDate, setStartDate] = useState('')
+  const [resourcesJson, setResourcesJson] = useState('')
+  const [calendarJson, setCalendarJson] = useState('')
+
   const formTouched = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const dirInputRef = useRef<HTMLInputElement | null>(null)
   const specTextRef = useRef<HTMLTextAreaElement | null>(null)
 
   useEffect(() => {
@@ -135,6 +205,8 @@ export function PlannerPage() {
         setInputModes(payload.input_modes)
         setMaxChars(payload.max_chars)
         setPlans(payload.plans)
+        setApprovedDesigns(payload.approved_designs ?? [])
+        setM5Model(payload.m5_model ?? '')
         setContextError(null)
       })
       .catch((reason: unknown) => {
@@ -152,6 +224,9 @@ export function PlannerPage() {
   const updateField = (key: keyof PlannerForm, value: string) => {
     formTouched.current = true
     setForm((previous) => ({ ...previous, [key]: value }))
+    if (key === 'spec_text' && activeDirFile) {
+      setDirFiles((prev) => ({ ...prev, [activeDirFile]: value }))
+    }
   }
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -166,6 +241,8 @@ export function PlannerPage() {
         text = new TextDecoder('gb18030').decode(buffer)
       }
       formTouched.current = true
+      setDirFiles({})
+      setActiveDirFile('')
       setForm((previous) => ({
         ...previous,
         spec_text: text,
@@ -182,19 +259,157 @@ export function PlannerPage() {
     }
   }
 
+  const handleDirectoryChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (!fileList.length) return
+    try {
+      const filtered = fileList.filter((f) => {
+        const rel = (f.webkitRelativePath || f.name).split('/').slice(1).join('/')
+        return (
+          !rel.includes('/archive/') &&
+          /\.(md|ya?ml)$/i.test(f.name) &&
+          /^(?:changes\/[^/]+\/|specs\/|schemas\/|config\.yaml$|(?:proposal|design|tasks|orchestration)\.md$|\.openspec\.yaml$)/.test(
+            rel,
+          )
+        )
+      })
+      if (
+        filtered.length > 200 ||
+        filtered.reduce((sum, f) => sum + f.size, 0) > 8_000_000
+      ) {
+        throw new Error('目录过大，请选择单个 change 及所需基线。')
+      }
+      if (!filtered.length) {
+        throw new Error('所选目录中没有找到 OpenSpec 文件（proposal.md / design.md / specs/...）。')
+      }
+      const loaded: Record<string, string> = {}
+      for (const f of filtered) {
+        loaded[f.webkitRelativePath || f.name] = await f.text()
+      }
+      const keys = Object.keys(loaded).sort()
+      const firstKey = keys[0] ?? ''
+      formTouched.current = true
+      setDirFiles(loaded)
+      setActiveDirFile(firstKey)
+      setForm((prev) => ({ ...prev, spec_text: loaded[firstKey] ?? '' }))
+      setFileHint(`已载入 OpenSpec 目录（${keys.length} 个文件，可切换查看和修改）`)
+      setError(null)
+    } catch (reason) {
+      setError(errorMessage(reason))
+    }
+  }
+
+  const handleDirFileSwitch = (nextKey: string) => {
+    setActiveDirFile(nextKey)
+    setForm((prev) => ({ ...prev, spec_text: dirFiles[nextKey] ?? '' }))
+  }
+
   const handleClear = () => {
     formTouched.current = true
+    setDirFiles({})
+    setActiveDirFile('')
+    setUpstreamValue('')
     setForm((previous) => ({ ...previous, spec_text: '' }))
     setFileHint(FILE_HINT)
     if (fileInputRef.current) fileInputRef.current.value = ''
     specTextRef.current?.focus()
   }
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const buildM5Payload = (): Record<string, unknown> => {
+    const input: Record<string, unknown> = {
+      project_name: form.project_name.trim(),
+      granularity: form.granularity,
+      granularity_mode: granularityMode,
+      auto_revise: autoRevise,
+      enable_skill_sharing: skillSharing,
+    }
+    if (upstreamValue) {
+      const [runId, version] = upstreamValue.split(':')
+      const found = approvedDesigns.find((d) => d.value === upstreamValue)
+      input.run_id = runId
+      input.version = version
+      if (found?.design != null) input.design_version = String(found.design)
+    } else if (Object.keys(dirFiles).length > 0) {
+      const snapshot = { ...dirFiles }
+      if (activeDirFile) snapshot[activeDirFile] = form.spec_text
+      input.files = snapshot
+    } else {
+      input.source_name = form.source_name.trim() || 'design.md'
+      input.spec_text = form.spec_text
+    }
+
+    const jsonFields: Array<[string, string, string]> = [
+      ['acceptance_contract', form.acceptance_contract, '人工验收契约'],
+      ['verification_plan', form.verification_plan, '人工验证计划'],
+      ['scope_map', form.scope_map, '写域映射'],
+      ['resources', resourcesJson, 'Agent 并发容量与效率'],
+      ['calendar', calendarJson, '工作日与假期'],
+    ]
+    for (const [key, raw, label] of jsonFields) {
+      if (raw.trim()) {
+        try {
+          input[key] = JSON.parse(raw)
+        } catch {
+          throw new Error(`${label} JSON 格式错误，请检查括号与引号。`)
+        }
+      }
+    }
+    if (startDate) {
+      const prevCal =
+        typeof input.calendar === 'object' && input.calendar !== null
+          ? (input.calendar as Record<string, unknown>)
+          : {}
+      input.calendar = { ...prevCal, start_date: startDate }
+    }
+    return input
+  }
+
+  const runM5Submit = async (alsoGenerate: boolean) => {
     if (submitting) return
     setError(null)
     setSubmitting(true)
+    setProgressText(
+      alsoGenerate
+        ? '正在通过 M5 V2 正式工作流验证规格并调用大模型生成任务图，请稍候…'
+        : '正在通过 M5 V2 正式工作流验证 OpenSpec 与语义审查，请稍候…',
+    )
+    try {
+      const payload = buildM5Payload()
+      let row = await createM5Workflow(payload)
+      if (alsoGenerate && row.status === 'ready') {
+        setProgressText('规格验证通过，正在调用大模型生成任务图与独立审查，请稍候…')
+        row = await runM5Action(row.id, {
+          action: 'generate',
+          sequence: row.sequence,
+        })
+      }
+      window.location.assign(`/result/${row.id}`)
+    } catch (reason) {
+      setError(errorMessage(reason))
+      setSubmitting(false)
+    }
+  }
+
+  const shouldUseM5Formal = (): boolean => {
+    if (upstreamValue) return true
+    if (Object.keys(dirFiles).length > 0) return true
+    if (looksLikeOpenSpec(form.spec_text)) return true
+    return false
+  }
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (submitting) return
+
+    if (shouldUseM5Formal()) {
+      await runM5Submit(true)
+      return
+    }
+
+    setError(null)
+    setSubmitting(true)
+    setProgressText('正在解析输入并生成任务计划，请稍候…')
     const payload = new FormData()
     for (const [key, value] of Object.entries(form)) {
       payload.append(key, value)
@@ -207,6 +422,9 @@ export function PlannerPage() {
       setSubmitting(false)
     }
   }
+
+  const dirFileKeys = Object.keys(dirFiles).sort()
+  const detectedOpenSpec = looksLikeOpenSpec(form.spec_text)
 
   return (
     <Box>
@@ -251,7 +469,7 @@ export function PlannerPage() {
               lineHeight: 1.9,
             }}
           >
-            粘贴模块 1 输出的设计规格，或自定义设计规格 / 交接 JSON，生成任务分解与编排；生成后直接进入任务工作台，继续编辑任务图、查看排期并下载文档。
+            支持 OpenSpec 目录、独立 design.md、模块 1 审批设计与交接 JSON；提交 OpenSpec 或使用 M5 V2 正式工作流将由大模型生成多层业务任务图、15 阶段全生命周期视图与独立审查报告。
           </Typography>
         </Box>
         <Button component="a" href="/requirements" variant="outlined">
@@ -285,7 +503,7 @@ export function PlannerPage() {
               输入
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              上限 {maxChars} 字符 · 支持 .md / .txt / .json
+              {m5Model ? `任务图模型 · ${m5Model} · ` : ''}上限 {maxChars} 字符 · 支持 .md / .txt / .json / OpenSpec 目录
             </Typography>
           </Stack>
 
@@ -293,18 +511,63 @@ export function PlannerPage() {
             <Stack
               direction="row"
               spacing={1}
-              sx={{ mb: 2, flexWrap: 'wrap' }}
+              sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}
             >
+              <Chip
+                label="OpenSpec 目录 / design.md（M5 V2 大模型）"
+                size="small"
+                color={detectedOpenSpec || dirFileKeys.length > 0 ? 'primary' : 'default'}
+                variant={detectedOpenSpec || dirFileKeys.length > 0 ? 'filled' : 'outlined'}
+              />
               <Chip label="模块 1 SDD（自动识别）" size="small" variant="outlined" />
               <Chip label="自定义设计规格 Markdown" size="small" variant="outlined" />
               <Chip label="模块 1 交接 JSON" size="small" variant="outlined" />
             </Stack>
+
+            {approvedDesigns.length > 0 && (
+              <TextField
+                select
+                label="需求与设计的审批版本（可选，走 M5 V2 正式工作流）"
+                value={upstreamValue}
+                onChange={(event) => setUpstreamValue(event.target.value)}
+                fullWidth
+                size="small"
+                sx={{ mb: 2 }}
+              >
+                <MenuItem value="">导入本地规格</MenuItem>
+                {approvedDesigns.map((item) => (
+                  <MenuItem key={item.value} value={item.value}>
+                    {item.name} · 需求 v{item.version}
+                    {item.design != null ? ` / 设计 v${item.design}` : ''}（{item.count} 条需求）
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+
+            {dirFileKeys.length > 0 && (
+              <TextField
+                select
+                label="已载入的 OpenSpec 文件（可切换编辑）"
+                value={activeDirFile}
+                onChange={(event) => handleDirFileSwitch(event.target.value)}
+                fullWidth
+                size="small"
+                sx={{ mb: 1.5 }}
+              >
+                {dirFileKeys.map((fileKey) => (
+                  <MenuItem key={fileKey} value={fileKey}>
+                    {fileKey}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
 
             <TextField
               id="planner-spec-text"
               label="设计规格或交接 JSON"
               value={form.spec_text}
               onChange={(event) => updateField('spec_text', event.target.value)}
+              disabled={Boolean(upstreamValue)}
               placeholder={
                 '# 软件设计规格 SDD-001\n\n## 模块划分\n\n### DES-001 ……\n\n**关联需求**\n\n- FR-001\n\n**验收**\n\n- ……'
               }
@@ -327,12 +590,13 @@ export function PlannerPage() {
               color="text.secondary"
               sx={{ mt: 1, lineHeight: 1.8 }}
             >
-              模块 1 的 SDD（<Box component="code" sx={CODE_SX}>### DES-###</Box> +{' '}
+              粘贴 OpenSpec 设计文档（如 <Box component="code" sx={CODE_SX}>design4.md</Box>）或导入 OpenSpec 目录时，会自动走{' '}
+              <Box component="strong">M5 V2 正式工作流</Box>（OpenSpec 严格验证 → 大模型任务图生成与审查 → 15 阶段全生命周期视图）。模块 1 的 SDD（
+              <Box component="code" sx={CODE_SX}>### DES-###</Box> +{' '}
               <Box component="code" sx={CODE_SX}>**关联需求**</Box> +{' '}
               <Box component="code" sx={CODE_SX}>**验收**</Box>
-              ）会自动识别；普通规格按需求条目解析。结构化交接 JSON 需同时包含
-              <Box component="code" sx={CODE_SX}>handoff</Box> 与{' '}
-              <Box component="code" sx={CODE_SX}>spec</Box>。
+              ）及交接 JSON（<Box component="code" sx={CODE_SX}>handoff</Box> +{' '}
+              <Box component="code" sx={CODE_SX}>spec</Box>）同样支持。
             </Typography>
 
             <Stack
@@ -344,6 +608,22 @@ export function PlannerPage() {
                 flexWrap: 'wrap',
               }}
             >
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => dirInputRef.current?.click()}
+              >
+                导入 OpenSpec 目录
+              </Button>
+              <input
+                ref={dirInputRef}
+                type="file"
+                multiple
+                webkitdirectory=""
+                hidden
+                aria-label="导入 OpenSpec 目录"
+                onChange={(event) => void handleDirectoryChange(event)}
+              />
               <Button
                 variant="outlined"
                 size="small"
@@ -432,6 +712,81 @@ export function PlannerPage() {
             </Box>
 
             <Box
+              sx={{
+                mt: 2,
+                p: 2,
+                borderRadius: 2,
+                border: 1,
+                borderColor: 'divider',
+                bgcolor: 'action.hover',
+              }}
+            >
+              <Typography variant="subtitle2" sx={{ fontWeight: 650, mb: 1 }}>
+                M5 V2 正式工作流选项（大模型分解、粒度与排期）
+              </Typography>
+              <Stack
+                direction={{ xs: 'column', md: 'row' }}
+                spacing={2}
+                sx={{ alignItems: { md: 'center' }, flexWrap: 'wrap' }}
+              >
+                <RadioGroup
+                  row
+                  value={granularityMode}
+                  onChange={(event) =>
+                    setGranularityMode(
+                      event.target.value as 'advisory' | 'auto' | 'strict',
+                    )
+                  }
+                >
+                  <FormControlLabel
+                    value="advisory"
+                    control={<Radio size="small" />}
+                    label="仅提示超限（advisory）"
+                  />
+                  <FormControlLabel
+                    value="auto"
+                    control={<Radio size="small" />}
+                    label="自动拆分超限（auto）"
+                  />
+                  <FormControlLabel
+                    value="strict"
+                    control={<Radio size="small" />}
+                    label="严格门禁（strict）"
+                  />
+                </RadioGroup>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={autoRevise}
+                      onChange={(e) => setAutoRevise(e.target.checked)}
+                    />
+                  }
+                  label="根据诊断与审查证据自动修订一次"
+                />
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={skillSharing}
+                      onChange={(e) => setSkillSharing(e.target.checked)}
+                    />
+                  }
+                  label="启用技能分担排期"
+                />
+                <TextField
+                  type="date"
+                  label="排期起点"
+                  size="small"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  sx={{ minWidth: 165 }}
+                />
+              </Stack>
+            </Box>
+
+            <Box
               component="details"
               sx={{
                 mt: 2.5,
@@ -446,7 +801,7 @@ export function PlannerPage() {
                 component="summary"
                 sx={{ cursor: 'pointer', fontWeight: 600, lineHeight: 1.6 }}
               >
-                可选：人工验收契约 / 验证计划 / 写域映射（JSON）
+                可选：日历、资源容量、人工验收契约 / 验证计划 / 写域映射（JSON）
               </Box>
               <Typography
                 variant="body2"
@@ -520,12 +875,42 @@ export function PlannerPage() {
                     },
                   }}
                 />
+                <TextField
+                  label="Agent 并发容量与效率（M5 V2）"
+                  value={resourcesJson}
+                  onChange={(event) => setResourcesJson(event.target.value)}
+                  placeholder='{"core-engineer":{"capacity":2,"efficiency":1}}'
+                  multiline
+                  minRows={4}
+                  fullWidth
+                  sx={{
+                    '& textarea': {
+                      fontFamily:
+                        'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                    },
+                  }}
+                />
+                <TextField
+                  label="工作日与假期（周一为 0，M5 V2）"
+                  value={calendarJson}
+                  onChange={(event) => setCalendarJson(event.target.value)}
+                  placeholder='{"workdays":[0,1,2,3,4],"holidays":[]}'
+                  multiline
+                  minRows={4}
+                  fullWidth
+                  sx={{
+                    '& textarea': {
+                      fontFamily:
+                        'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                    },
+                  }}
+                />
               </Box>
             </Box>
 
             <Stack
               direction={{ xs: 'column', sm: 'row' }}
-              spacing={2}
+              spacing={1.5}
               sx={{
                 mt: 3,
                 alignItems: { xs: 'flex-start', sm: 'center' },
@@ -535,9 +920,26 @@ export function PlannerPage() {
               <Button type="submit" variant="contained" disabled={submitting}>
                 生成并进入任务工作台
               </Button>
+              <Button
+                type="button"
+                variant="outlined"
+                disabled={submitting}
+                onClick={() => void runM5Submit(false)}
+              >
+                仅验证规格（M5 V2）
+              </Button>
+              <Button
+                type="button"
+                variant="outlined"
+                color="secondary"
+                disabled={submitting}
+                onClick={() => void runM5Submit(true)}
+              >
+                M5 V2 大模型生成任务图
+              </Button>
               {submitting && (
                 <Typography role="status" variant="body2" color="text.secondary">
-                  正在解析输入并生成任务计划，请稍候…
+                  {progressText}
                 </Typography>
               )}
             </Stack>
