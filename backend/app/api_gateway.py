@@ -711,17 +711,34 @@ def task_plans_import():
 @bp.get("/task-plans")
 def task_plans_catalog():
     from backend.app.main import store
+    import backend.features.task_planning.adapter  # noqa: F401
+    from taskplan_service import graph_api
 
+    try:
+        v2_rows = graph_api.versions().recent()
+    except Exception:
+        v2_rows = []
     return jsonify(
         [
-            {"plan_id": row["id"], "title": row.get("title"), "demo": row.get("demo")}
-            for row in store.recent()
+            {
+                "plan_id": row["id"],
+                "title": row.get("title"),
+                "demo": bool(row.get("demo")),
+                **({"status": row["status"]} if row.get("status") else {}),
+            }
+            for row in v2_rows + store.recent()
         ]
     )
 
 
 @bp.get("/task-plans/<plan_id>")
 def task_plans_read(plan_id: str):
+    import backend.features.task_planning.adapter  # noqa: F401
+    from taskplan_service import graph_api
+
+    formal = graph_api.read_plan(plan_id)
+    if formal:
+        return jsonify(formal)
     try:
         task_plan = _plan_or_404(plan_id).get("task_decomposition")
     except TaskServiceError as exc:
@@ -735,8 +752,15 @@ def task_plans_read(plan_id: str):
 def task_plans_document(plan_id: str, fmt: str):
     if fmt not in {"json", "md"}:
         return jsonify({"error": "格式只支持 json / md"}), 400
+    import backend.features.task_planning.adapter  # noqa: F401
+    from taskplan_service import graph_api
+
     try:
-        task_plan = _plan_or_404(plan_id).get("task_decomposition") or {}
+        task_plan = (
+            graph_api.read_plan(plan_id)
+            or _plan_or_404(plan_id).get("task_decomposition")
+            or {}
+        )
     except TaskServiceError as exc:
         return jsonify({"error": exc.message}), exc.status
     documents = task_plan.get("documents") or {}

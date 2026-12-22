@@ -16,10 +16,20 @@ export interface PlannerOption {
   label: string
 }
 
+export interface ApprovedDesignOption {
+  value: string
+  name: string
+  version: number
+  count: number
+  design?: number | null
+}
+
 export interface RecentPlan {
   plan_id: string
   title: string
   demo: boolean
+  kind?: 'm5_v2' | 'studio'
+  status?: string
 }
 
 export interface PlannerContext {
@@ -28,6 +38,8 @@ export interface PlannerContext {
   input_modes: PlannerOption[]
   max_chars: number
   plans: RecentPlan[]
+  approved_designs?: ApprovedDesignOption[]
+  m5_model?: string
 }
 
 export interface PlannerGenerationResult {
