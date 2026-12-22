@@ -20,14 +20,14 @@
 
 ## 文件
 
-| 文件 | 内容 |
-| --- | --- |
-| `requirements_state.json` / `requirements_meta.json` | 真实需求流程的最终状态与元信息 |
-| `mvp_spec.md` | 首版 MVP 规格（代码执行范围） |
-| `plan.json` / `plan_meta.json` | M5 生成并人工放行的任务计划 |
-| `verification_plan.json` | 首版 6 条需求的验证方法、命令与环境 |
-| `execution.json` | 内置 Agent 的工具调用、命令、独立验收、返工和最终交付验收记录 |
-| `case.json` | 首页入口、页面导航和只读案例元信息 |
+| 文件                                                   | 内容                                 |
+| ---------------------------------------------------- | ---------------------------------- |
+| `requirements_state.json` / `requirements_meta.json` | 真实需求流程的最终状态与元信息                    |
+| `mvp_spec.md`                                        | 首版 MVP 规格（代码执行范围）                  |
+| `plan.json` / `plan_meta.json`                       | M5 生成并人工放行的任务计划                    |
+| `verification_plan.json`                             | 首版 6 条需求的验证方法、命令与环境                |
+| `execution.json`                                     | 内置 Agent 的工具调用、命令、独立验收、返工和最终交付验收记录 |
+| `case.json`                                          | 首页入口、页面导航和只读案例元信息                  |
 
 讨论与执行的范围说明会显示在需求回放和结果页的演示提示中；这里没有改写原始讨论内容，也没有
 把模型扩展出的额外需求伪装成已执行范围。
