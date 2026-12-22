@@ -33,6 +33,9 @@ import json
 import logging
 import os
 import re
+import subprocess
+import sys
+import threading
 from datetime import datetime
 from html import escape as html_escape
 
@@ -113,6 +116,7 @@ app.config["JSON_SORT_KEYS"] = False
 store = PlanStore()
 FRONTEND_DIST = ROOT / "frontend" / "dist"
 QUALITY_SUMMARY_FILE = ROOT / "data" / "quality_gate" / "latest.json"
+GATE_HISTORY_DIR = ROOT / "data" / "quality_gate" / "history"
 
 
 def _frontend_index():
@@ -625,6 +629,178 @@ def testing_page():
 @app.get("/api/testing/summary")
 def api_testing_summary():
     return jsonify(_quality_summary())
+
+
+_GATE_RUN_LOCK = threading.Lock()
+_GATE_RUN_STATE = {
+    "running": False,
+    "started_at": None,
+    "finished_at": None,
+    "exit_code": None,
+    "log": "",
+}
+
+
+def _gate_state_payload(state: dict) -> dict:
+    return {
+        "running": state["running"],
+        "started_at": state["started_at"],
+        "finished_at": state["finished_at"],
+        "exit_code": state["exit_code"],
+        "log_tail": state["log"][-4000:],
+        "command": "python tests/quality_gate/run_all.py",
+    }
+
+
+def _gate_run_payload() -> dict:
+    with _GATE_RUN_LOCK:
+        state = dict(_GATE_RUN_STATE)
+    return _gate_state_payload(state)
+
+
+def _archive_gate_run(log: str, code: int, started_at: str | None, finished_at: str) -> None:
+    try:
+        GATE_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = finished_at.replace("-", "").replace(":", "").replace("+", "-")
+        (GATE_HISTORY_DIR / f"gate-{stamp}.log").write_text(log, encoding="utf-8")
+        record = {
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "exit_code": code,
+            "log_file": f"gate-{stamp}.log",
+            "log_tail": log[-4000:],
+        }
+        (GATE_HISTORY_DIR / f"gate-{stamp}.json").write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        for stale in sorted(GATE_HISTORY_DIR.glob("gate-*.json"))[:-20]:
+            stale.unlink(missing_ok=True)
+            stale.with_suffix(".log").unlink(missing_ok=True)
+    except OSError:
+        LOGGER.warning("门禁历史归档写入失败", exc_info=True)
+
+
+def _latest_gate_log() -> str:
+    logs = sorted(GATE_HISTORY_DIR.glob("gate-*.log"))
+    if not logs:
+        return ""
+    try:
+        return logs[-1].read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _gate_run_worker() -> None:
+    try:
+        completed = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "quality_gate" / "run_all.py")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1800,
+            check=False,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
+        )
+        log = (completed.stdout or "") + (completed.stderr or "")
+        code = completed.returncode
+    except subprocess.TimeoutExpired as exc:
+        log = "门禁运行超过 30 分钟，已终止。\n" + str(exc)
+        code = -1
+    except OSError as exc:
+        log = f"门禁无法启动：{exc}"
+        code = -1
+    finished_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    with _GATE_RUN_LOCK:
+        started_at = _GATE_RUN_STATE["started_at"]
+    # 先落盘归档再标记结束，轮询方看到 finished 时文件一定已就绪。
+    _archive_gate_run(log, code, started_at, finished_at)
+    with _GATE_RUN_LOCK:
+        _GATE_RUN_STATE.update(
+            running=False,
+            finished_at=finished_at,
+            exit_code=code,
+            log=log[-20000:],
+        )
+
+
+@app.post("/api/testing/run")
+def api_testing_run():
+    with _GATE_RUN_LOCK:
+        busy = _GATE_RUN_STATE["running"]
+        if not busy:
+            _GATE_RUN_STATE.update(
+                running=True,
+                started_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                finished_at=None,
+                exit_code=None,
+                log="",
+            )
+            started_state = dict(_GATE_RUN_STATE)
+    if busy:
+        return jsonify(error="门禁正在运行，请等待本次结束。", **_gate_run_payload()), 409
+    # 先固定「刚启动」的快照再拉起线程，避免极快的运行让响应里 running 已是 False。
+    threading.Thread(target=_gate_run_worker, daemon=True, name="quality-gate").start()
+    return jsonify(_gate_state_payload(started_state)), 202
+
+
+@app.get("/api/testing/status")
+def api_testing_status():
+    return jsonify(_gate_run_payload())
+
+
+@app.get("/api/testing/report")
+def api_testing_report():
+    summary = _quality_summary()
+    generated = str(summary.get("generated_at") or "未知")
+    if not summary.get("available"):
+        verdict = "尚无完整门禁统计"
+    else:
+        verdict = "存在失败" if summary.get("failed") else "全部通过"
+    lines = [
+        "# 质量门禁报告",
+        "",
+        f"- 统计时间：{generated}",
+        f"- 结论：{verdict}",
+        "",
+    ]
+    suites = summary.get("suites") or []
+    if suites:
+        lines += ["| 套件 | 收集 | 通过 | 失败 | 跳过 |", "| --- | --- | --- | --- | --- |"]
+        for suite in suites:
+            lines.append(
+                "| {label} | {collected} | {passed} | {failed} | {skipped} |".format(
+                    label=suite.get("label") or suite.get("name"),
+                    collected=suite.get("collected", "—"),
+                    passed=suite.get("passed", "—"),
+                    failed=suite.get("failed", "—"),
+                    skipped=suite.get("skipped", "—"),
+                )
+            )
+        lines += [
+            "",
+            (
+                "合计：收集 {c}，通过 {p}，失败 {f}，跳过 {s}。".format(
+                    c=summary.get("total_collected", "—"),
+                    p=summary.get("total_passed", "—"),
+                    f=summary.get("total_failed", "—"),
+                    s=summary.get("total_skipped", "—"),
+                )
+            ),
+            "",
+        ]
+    log = _latest_gate_log()
+    lines += ["## 最近一次网页触发输出", ""]
+    if log.strip():
+        lines += ["```text", log.rstrip(), "```", ""]
+    else:
+        lines += ["（暂无网页触发的运行记录；命令行运行请保留终端输出。）", ""]
+    stamp = re.sub(r"\D", "", generated)[:14] or datetime.now().strftime("%Y%m%d%H%M%S")
+    response: Response = make_response("\n".join(lines))
+    response.mimetype = "text/markdown"
+    response.headers["Content-Disposition"] = f'attachment; filename="quality-gate-{stamp}.md"'
+    return response
 
 
 @app.get("/api/demo-cases")

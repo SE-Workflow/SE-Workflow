@@ -1,16 +1,24 @@
 import type { ReactNode } from 'react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Box,
+  Button,
   Card,
   CardContent,
   Chip,
   CircularProgress,
+  LinearProgress,
   Stack,
   Typography,
 } from '@mui/material'
-import { getTestingSummary, type QualitySummary } from '../api/testing'
+import {
+  getTestingRunStatus,
+  getTestingSummary,
+  startTestingRun,
+  type QualitySummary,
+  type TestingRunStatus,
+} from '../api/testing'
 import { CodeBlock } from '../components/CodeBlock'
 import { InlineCode } from '../components/InlineCode'
 
@@ -138,6 +146,9 @@ export function TestingPage() {
   const [summary, setSummary] = useState<QualitySummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [runStatus, setRunStatus] = useState<TestingRunStatus | null>(null)
+  const [runBusy, setRunBusy] = useState(false)
+  const [runError, setRunError] = useState<string | null>(null)
 
   useEffect(() => {
     const previousTitle = document.title
@@ -145,6 +156,16 @@ export function TestingPage() {
     return () => {
       document.title = previousTitle
     }
+  }, [])
+
+  const loadSummary = useCallback((showSpinner = false) => {
+    if (showSpinner) setLoading(true)
+    return getTestingSummary()
+      .then((nextSummary) => setSummary(nextSummary))
+      .catch((error: unknown) => {
+        setLoadError(error instanceof Error ? error.message : '未知错误')
+      })
+      .finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
@@ -165,6 +186,52 @@ export function TestingPage() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    getTestingRunStatus()
+      .then((status) => {
+        if (cancelled) return
+        setRunStatus(status)
+        setRunBusy(status.running)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!runBusy) return
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      getTestingRunStatus()
+        .then((status) => {
+          if (cancelled) return
+          setRunStatus(status)
+          if (!status.running) {
+            setRunBusy(false)
+            void loadSummary(true)
+          }
+        })
+        .catch(() => undefined)
+    }, 2000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [runBusy, loadSummary])
+
+  async function handleRun() {
+    setRunError(null)
+    setRunBusy(true)
+    try {
+      setRunStatus(await startTestingRun())
+    } catch (error: unknown) {
+      setRunBusy(false)
+      setRunError(error instanceof Error ? error.message : '未知错误')
+    }
+  }
 
   const available = Boolean(summary?.available)
   const total = available ? summary?.total_collected : null
@@ -204,13 +271,51 @@ export function TestingPage() {
             运行一遍，以终端输出的实际结果为准。
           </Typography>
         </Box>
-        <Chip
-          label="最近一次门禁收集值"
-          color="primary"
-          variant="outlined"
-          sx={{ flexShrink: 0 }}
-        />
+        <Stack
+          direction="row"
+          spacing={1.5}
+          sx={{ alignItems: 'center', flexShrink: 0, flexWrap: 'wrap' }}
+        >
+          <Chip label="最近一次门禁收集值" color="primary" variant="outlined" />
+          <Button variant="contained" onClick={handleRun} disabled={runBusy}>
+            {runBusy ? '测试运行中…' : '运行全部测试'}
+          </Button>
+          <Button
+            component="a"
+            href="/api/testing/report"
+            variant="outlined"
+            download
+          >
+            下载测试报告
+          </Button>
+        </Stack>
       </Stack>
+
+      {runBusy && <LinearProgress sx={{ mt: 2, borderRadius: 1 }} />}
+      {runError && (
+        <Alert severity="error" sx={{ mt: 2 }}>
+          启动测试失败：{runError}
+        </Alert>
+      )}
+      {!runBusy && runStatus?.finished_at && (
+        <Alert
+          severity={runStatus.exit_code === 0 ? 'success' : 'error'}
+          sx={{ mt: 2 }}
+        >
+          网页触发的最近一次门禁：
+          {runStatus.exit_code === 0
+            ? '全部通过'
+            : `存在失败（退出码 ${runStatus.exit_code ?? '未知'}）`}
+          {' · '}完成于 {formatDateTime(runStatus.finished_at)}
+        </Alert>
+      )}
+      {(runBusy || runStatus?.log_tail) && (
+        <Box sx={{ mt: 2, maxHeight: 260, overflow: 'auto' }}>
+          <CodeBlock>
+            {runStatus?.log_tail?.trim() || '门禁正在执行，输出稍后显示…'}
+          </CodeBlock>
+        </Box>
+      )}
 
       <Box sx={{ mt: 2 }}>
         {loading ? (
