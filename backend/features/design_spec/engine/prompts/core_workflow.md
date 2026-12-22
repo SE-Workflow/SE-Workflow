@@ -132,6 +132,7 @@ data.resolved_issues 按已解决的意见编号索引当前相关章节，从 d
 ## core_design_module
 
 详细设计 data.module 指定的一个模块。依据分配给它的冻结需求和既定架构，分别填写 responsibilities、interfaces、acceptance。说明主要职责、接口的输入输出和可验证的验收方式。引用已提供的需求和验收编号，保留模块边界与依赖关系。
+acceptance 中以 AC 编号开头的验收定义必须逐字使用 requirements[].tests 中对应 test_id 的 criterion，不得改写验收口径；同一 AC 被多个模块引用时，定义文本必须完全一致。模块特有的检查另写一条，以“AC-…（模块验收补充）：”开头，不要改写成第二个验收定义。
 
 ## core_design_section
 

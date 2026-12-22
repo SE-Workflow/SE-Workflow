@@ -8,7 +8,7 @@ from idea2req.approval import frozen_spec_errors
 from idea2req.artifacts import handoff_data, latest, require_current
 from idea2req.config import Settings
 from idea2req.core_human import actions, editable
-from idea2req.design import design_errors
+from idea2req.design import canonical_module_acceptance, design_errors
 from idea2req.reports import artifact_document, design_markdown, export, srs_markdown
 from idea2req.schemas import DesignHandoffV2, DesignSpecV2, FlowState, RequirementsSpecV2, Stage
 from idea2req.store import StateStore
@@ -68,6 +68,45 @@ def test_v2_snapshot_render_and_handoff(run, tmp_path):
     restored.design_reviews.clear()
     with pytest.raises(ValueError):
         require_current(restored, "handoff")
+
+
+def test_module_acceptance_uses_frozen_criterion_and_keeps_supplement():
+    criteria = {"AC-FR-001-01": "按姓名查询时只显示当前未归还的物品。"}
+    first = canonical_module_acceptance(
+        ["AC-FR-001-01：模块一改写口径", "模块专属检查"],
+        criteria,
+    )
+    second = canonical_module_acceptance(["AC-FR-001-01：模块二改写口径"], criteria)
+
+    assert first[0] == second[0] == "AC-FR-001-01：按姓名查询时只显示当前未归还的物品。"
+    assert "模块专属检查" in first
+    assert "AC-FR-001-01（模块验收补充）：模块一改写口径" in first
+    assert "AC-FR-001-01（模块验收补充）：模块二改写口径" in second
+    assert first.count("AC-FR-001-01：按姓名查询时只显示当前未归还的物品。") == 1
+
+
+def test_build_design_normalizes_module_acceptance(run):
+    store, start = run
+    injected = []
+
+    def adapt(task, result):
+        if task["job"] == "core_design_module":
+            test = task["data"]["requirements"][0]["tests"][0]
+            injected.append((test["test_id"], test["criterion"]))
+            result["acceptance"] = [
+                *result["acceptance"],
+                f"{test['test_id']}：模型改写的模块验收口径",
+            ]
+        return result
+
+    state = reach(store, start, Stage.DESIGN_APPROVAL, EditedMock(adapt))
+    test_id, criterion = injected[0]
+    module = next(
+        module
+        for module in state.designs[-1].modules
+        if f"{test_id}（模块验收补充）：模型改写的模块验收口径" in module.acceptance
+    )
+    assert f"{test_id}：{criterion}" in module.acceptance
 
 
 def test_v2_invalid_structure_and_mutated_references(run):
