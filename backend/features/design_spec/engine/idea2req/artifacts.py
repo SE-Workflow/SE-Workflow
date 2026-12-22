@@ -6,8 +6,9 @@ from typing import Any, cast
 
 from .approval import approval_record, frozen_spec_errors, spec_digest
 from .schemas import (
-    ArtifactKind, ArtifactRecord, ArtifactRef, ArtifactStatus, DesignHandoff, DesignHandoffV2, DesignModule,
-    DesignSpec, DesignSpecV2, FlowState, HumanDecision, RequirementsSpec, RequirementsSpecV2,
+    ArtifactKind, ArtifactRecord, ArtifactRef, ArtifactStatus, DesignHandoff, DesignHandoffV2,
+    DesignHandoffV2WithData, DesignHandoffWithData, DesignModule, DesignSpec, DesignSpecV2, FlowState,
+    HumanDecision, IncrementalHandoff, IncrementalHandoffWithData, RequirementsSpec, RequirementsSpecV2,
 )
 
 PREFIXES = {
@@ -67,8 +68,6 @@ def handoff_data(state: FlowState) -> DesignHandoff:
     cls: type[DesignHandoff] = DesignHandoff
     extra: dict[str, Any] = {}
     if state.project_kind == "existing":
-        from .schemas import IncrementalHandoff
-
         impact = state.project_impact
         if not impact or impact.status != "assessed" or not state.project_id:
             raise ValueError("设计与项目基线或影响分析不一致")
@@ -96,6 +95,14 @@ def handoff_data(state: FlowState) -> DesignHandoff:
                      risks_and_open_items=sdd.concerns,
                      requirement_acceptance={req.requirement_id: [t.test_id for t in req.tests] for req in spec.requirements},
                      evidence_refs={req.requirement_id: req.details.source_ids for req in spec.requirements})
+    if state.data_assets:
+        if cls is DesignHandoffV2:
+            cls = DesignHandoffV2WithData
+        elif cls is IncrementalHandoff:
+            cls = IncrementalHandoffWithData
+        else:
+            cls = DesignHandoffWithData
+        extra["data_assets"] = list(state.data_assets)
     return cls(
         **extra,
         workflow_id=state.run_id, run_mode=state.mode,
@@ -118,12 +125,17 @@ def structured_data(state: FlowState, item: ArtifactRecord) -> dict:
         inputs = {"inputs": [i.model_dump(mode="json") for i in state.inputs],
                   "document_sources": evidence(state),
                   "project_impact": state.project_impact.model_dump(mode="json") if state.project_impact else None}
-        return (inputs if state.inputs else {}) | {
+        card = (inputs if state.inputs else {}) | {
             "raw_idea": state.raw_idea,
             "brief": state.brief.model_dump(mode="json") if state.brief is not None else None,
             "supplements": [d.note for d in state.human_decisions if d.action == "clarify"],
             "ruling": state.idea_ruling.model_dump(mode="json") if state.idea_ruling else None,
         }
+        if state.data_needs:
+            card["data_needs"] = [need.model_dump(mode="json") for need in state.data_needs]
+        if state.data_assets:
+            card["data_assets"] = [asset.model_dump(mode="json") for asset in state.data_assets]
+        return card
     if kind == "discussion":
         return state.meeting.model_dump(mode="json") | {"decisions": decision_ledger(state.meeting)}
     if kind == "review":

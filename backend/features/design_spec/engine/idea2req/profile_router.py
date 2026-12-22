@@ -17,17 +17,20 @@ RISKS = {
 
 def select_profile(state, limits, suggestion=None):
     text = "\n".join([state.raw_idea, *(d.note for d in state.human_decisions if d.action == "clarify")])
+    data_ids = {asset.input_id for asset in state.data_assets}
     risks = list(dict.fromkeys([label for label, pattern in RISKS.items() if re.search(pattern, text, re.I)]
-                               + [risk for item in state.inputs for risk in item.risks]))
+                               + [risk for item in state.inputs if item.input_id not in data_ids
+                                  for risk in item.risks]))
     reasons = []
     if risks:
         reasons.append("涉及" + "、".join(risks))
-    length = len(text) + sum(item.characters for item in state.inputs)
-    if any(item.count >= limits.rigorous_min_files for item in state.inputs if item.source != "document"):
+    length = len(text) + sum(item.characters for item in state.inputs if item.input_id not in data_ids)
+    if any(item.count >= limits.rigorous_min_files for item in state.inputs
+           if item.source in {"directory", "zip"}):
         reasons.append("已有项目涉及较多文件")
     if length >= limits.rigorous_min_chars:
         reasons.append("输入内容较长")
-    if len(state.document_ids) >= limits.rigorous_min_documents:
+    if len([key for key in state.document_ids if key not in data_ids]) >= limits.rigorous_min_documents:
         reasons.append("需要交叉核对多份文档")
     if re.search(r"严格分析|深入分析|严谨分析|严格评审|\brigorous\b", text, re.I):
         reasons.append("已要求严格分析")

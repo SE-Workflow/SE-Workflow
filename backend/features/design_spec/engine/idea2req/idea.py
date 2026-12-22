@@ -4,8 +4,8 @@ from collections.abc import Sequence
 from .clarification import normalize_pending, normalize_summary
 from .config import WorkflowSettings
 from .schemas import (
-    AgendaDraft, AgendaItem, ClarificationAnswer, FlowState, IdeaBrief, IdeaDraft, IdeaFact, IdeaField,
-    PendingIdeaItem, Topic,
+    AgendaDraft, AgendaItem, ClarificationAnswer, DataNeed, FlowState, IdeaBrief, IdeaDraft, IdeaFact,
+    IdeaField, PendingIdeaItem, Topic,
 )
 
 QUESTIONS = {
@@ -136,9 +136,11 @@ def build_brief(
     )
 
 
-def complete(brief: IdeaBrief, settings: WorkflowSettings) -> bool:
+def complete(brief: IdeaBrief, settings: WorkflowSettings, data_needs: Sequence[DataNeed] = ()) -> bool:
     if settings.mode != "legacy":
-        return (not set(settings.required_core_fields).intersection(brief.missing_fields)
+        return (not [need for need in data_needs
+                     if need.status == "pending" and need.necessity in {"required", "uncertain"}]
+                and not set(settings.required_core_fields).intersection(brief.missing_fields)
                 and not any(item.blocking_reason for item in brief.pending_items))
     return brief.completeness >= settings.completeness_threshold and not REQUIRED.intersection(brief.missing_fields)
 

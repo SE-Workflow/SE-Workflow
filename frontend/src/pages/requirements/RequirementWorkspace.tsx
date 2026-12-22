@@ -22,6 +22,7 @@ import {
   getRequirementEvents,
   respondRequirementRun,
   resumeRequirementRun,
+  uploadRequirementInput,
   type JsonRecord,
   type RequirementsSnapshot,
   type RequirementArtifactDocument,
@@ -34,13 +35,19 @@ import {
   STATUS_LABELS,
   clarificationEntries,
   clarificationNote,
+  dataChoiceNote,
+  dataChoicePayload,
   decisionPanelHtml,
   ideaQuestions,
   liveDiscussionHtml,
   markdownHtml,
+  pendingDataNeeds,
   prettyHtml,
   reviewIssuesHtml,
   type ClarificationDraft,
+  type DataChoiceAction,
+  type DataChoiceDraft,
+  type DataNeedRecord,
 } from './helpers'
 import { RequirementIdeaDetail } from './RequirementIdeaDetail'
 import { GuidedOverview, GuidedSummary } from './GuidedOverview'
@@ -95,9 +102,11 @@ export function RequirementWorkspace({
   const rechecking =
     clarified && data.busy && state.stage === 'IDEA_CLARIFICATION'
   const ideaRows = ideaQuestions(state.brief)
+  const dataNeeds = (state.data_needs || []) as DataNeedRecord[]
+  const pendingData = pendingDataNeeds(dataNeeds)
   const pending =
     clarified && !rechecking
-      ? ideaRows.reduce((total, row) => total + row.questions.length, 0)
+      ? ideaRows.reduce((total, row) => total + row.questions.length, 0) + pendingData.length
       : 0
 
   const [selectedTab, setSelectedTab] = useState(
@@ -128,6 +137,7 @@ export function RequirementWorkspace({
   const [resumeLimit, setResumeLimit] = useState('')
   const [clarification, setClarification] =
     useState<ClarificationDraft | null>(null)
+  const [uploadingData, setUploadingData] = useState<string | null>(null)
   const [openQuestions, setOpenQuestions] = useState<Set<string>>(new Set())
   const [finalTab, setFinalTab] = useState('design')
   const completed = state.stage === 'COMPLETED'
@@ -221,8 +231,8 @@ export function RequirementWorkspace({
   const needsRead = core && Boolean(data.gate) && Boolean(action) && action !== 'cancel'
   const answering = action === 'clarify' && Boolean(validClarification)
   const entered = validClarification
-    ? [...validClarification.answers.values()].filter((answer) => answer.trim())
-        .length
+    ? [...validClarification.answers.values()].filter((answer) => answer.trim()).length +
+      dataChoicePayload(validClarification).length
     : 0
   const hint: Record<string, string> = {
     clarify: answering
@@ -320,20 +330,22 @@ export function RequirementWorkspace({
   ])
 
   useEffect(() => {
-    if (!clarificationKey || !ideaRows.length) return
+    if (!clarificationKey) return
+    if (!ideaRows.length && !pendingData.length) return
     if (clarificationRef.current?.key === clarificationKey) return
     if (!ideaCanClarify) return
     const draft: ClarificationDraft = {
       key: clarificationKey,
       rows: ideaRows,
       answers: new Map(),
+      dataChoices: {},
     }
     clarificationRef.current = draft
     // The draft is local state keyed to the current gate and its saved record.
     // oxlint-disable-next-line react/set-state-in-effect
     setClarification(draft)
     setOpenQuestions(new Set())
-  }, [clarificationKey, ideaRows, ideaCanClarify])
+  }, [clarificationKey, ideaRows, ideaCanClarify, pendingData])
 
   useEffect(() => {
     if (!editing || draftReady || !read || !currentPreview?.editable) return
@@ -369,6 +381,37 @@ export function RequirementWorkspace({
     setClarification(next)
   }
 
+  function updateDataChoice(needId: string, choice: DataChoiceDraft) {
+    const current = clarificationRef.current
+    if (!current) return
+    const next = {
+      ...current,
+      dataChoices: { ...current.dataChoices, [needId]: choice },
+    }
+    clarificationRef.current = next
+    setClarification(next)
+  }
+
+  function chooseDataAction(needId: string, action: DataChoiceAction) {
+    updateDataChoice(needId, { action })
+  }
+
+  async function uploadDataForNeed(needId: string, file: File) {
+    if (!clarificationRef.current || uploadingData) return
+    setUploadingData(needId)
+    setPageError('')
+    try {
+      const body = new FormData()
+      body.append('file', file)
+      const ref = await uploadRequirementInput('documents', body)
+      updateDataChoice(needId, { action: 'provide', input_id: ref.input_id, name: ref.name })
+    } catch (reason) {
+      setPageError(errorMessage(reason))
+    } finally {
+      setUploadingData(null)
+    }
+  }
+
   function openQuestion(id: string) {
     setOpenQuestions((previous) => {
       const next = new Set(previous)
@@ -385,8 +428,10 @@ export function RequirementWorkspace({
     const answeringNow = Boolean(reply)
     const extra = note.trim()
     const entries = reply ? clarificationEntries(reply) : []
+    const dataChoices = reply ? dataChoicePayload(reply) : []
+    const dataNote = reply ? dataChoiceNote(dataNeeds, reply.dataChoices) : ''
     const combinedNote = reply
-      ? clarificationNote(entries, extra)
+      ? clarificationNote(entries, [extra, dataNote].filter(Boolean).join('\n'))
       : extra
     if ([...combinedNote].length > 20_000) {
       setPageError('汇总补充超过 20,000 字，请先缩短内容再提交。')
@@ -436,6 +481,9 @@ export function RequirementWorkspace({
         question,
         answer,
       }))
+    }
+    if (effectiveAction === 'clarify' && dataChoices.length) {
+      body.data_choices = dataChoices
     }
     if (effectiveAction === 'decide-review') body.issue_id = effectiveIssueValue
     if (effectiveAction === 'return-discussion') {
@@ -710,6 +758,9 @@ export function RequirementWorkspace({
               openQuestions={openQuestions}
               onOpenQuestion={openQuestion}
               onAnswer={updateClarificationAnswer}
+              onDataChoice={chooseDataAction}
+              onDataUpload={uploadDataForNeed}
+              uploadingData={uploadingData}
               onSubmit={() => {
                 setSelectedAction('clarify')
                 void submitResponse('clarify')
@@ -750,6 +801,8 @@ export function RequirementWorkspace({
             supplements: (state.human_decisions || []).filter(
               (entry: any) => entry.action === 'clarify',
             ),
+            data_needs: state.data_needs || [],
+            data_assets: state.data_assets || [],
           }}
           canClarify={Boolean(clarificationKey)}
           core={core}
@@ -757,6 +810,9 @@ export function RequirementWorkspace({
           openQuestions={openQuestions}
           onOpenQuestion={openQuestion}
           onAnswer={updateClarificationAnswer}
+          onDataChoice={chooseDataAction}
+          onDataUpload={uploadDataForNeed}
+          uploadingData={uploadingData}
           onSubmit={() => {
             setSelectedAction('clarify')
             void submitResponse('clarify')

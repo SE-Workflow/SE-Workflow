@@ -28,13 +28,48 @@ describe('RequirementsPage', () => {
   const captured: {
     create?: JsonRecord
     respond?: JsonRecord
+    upload?: FormData
   } = {}
+
+  const pendingDataNeed = {
+    need_id: 'DN-001',
+    name: '图书目录',
+    purpose: '支持按书名和作者搜索已有图书',
+    fields: ['书名', '作者'],
+    necessity: 'required',
+    status: 'pending',
+    evidence: '想法提到搜索图书',
+  }
+
+  function snapshotWithDataNeed(): RequirementsSnapshot {
+    return {
+      ...ideaGateSnapshot,
+      state: {
+        ...ideaGateSnapshot.state,
+        data_needs: [pendingDataNeed],
+        data_assets: [],
+      },
+    }
+  }
+
+  function artifactWithDataNeed(): RequirementArtifactDocument {
+    const snapshot = snapshotWithDataNeed()
+    return {
+      ...ideaArtifactDocument,
+      structured_data: {
+        ...ideaArtifactDocument.structured_data,
+        data_needs: snapshot.state.data_needs,
+        data_assets: snapshot.state.data_assets,
+      },
+    }
+  }
 
   beforeEach(() => {
     window.localStorage.clear()
     window.history.replaceState(null, '', '/')
     captured.create = undefined
     captured.respond = undefined
+    captured.upload = undefined
     fetchMock.mockReset()
     vi.stubGlobal('fetch', fetchMock)
   })
@@ -62,6 +97,19 @@ describe('RequirementsPage', () => {
       const method = init?.method || 'GET'
       if (input === '/api/requirements/example') {
         return jsonResponse({ text: courseExampleFixture })
+      }
+      if (input === '/api/requirements/documents' && method === 'POST') {
+        captured.upload = init?.body as FormData
+        return jsonResponse({
+          document_id: 'uploaded-book-list',
+          input_id: 'uploaded-book-list',
+          source: 'document',
+          name: 'books.txt',
+          sha256: 'f'.repeat(64),
+          size: 128,
+          count: 3,
+          characters: 64,
+        }, 201)
       }
       if (input === '/api/requirements/runs' && method === 'GET') {
         return jsonResponse({ runs })
@@ -269,6 +317,52 @@ describe('RequirementsPage', () => {
     expect(captured.respond?.artifact_id).toBe('IDEA-001')
     expect(captured.respond?.revision).toBe(3)
     expect(captured.respond?.version).toBe(1)
+  })
+
+  it('submits a generated sample-data choice without free-text answers', async () => {
+    mockRequirementsApi({ snapshot: snapshotWithDataNeed(), artifact: artifactWithDataNeed() })
+    const user = userEvent.setup()
+    openRun()
+
+    expect(await screen.findByText('运行数据需求')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '生成示例数据' }))
+    await user.type(screen.getByLabelText(/操作者姓名/), '验收人')
+    const submitButtons = screen.getAllByRole('button', { name: '汇总提交补充' })
+    await user.click(submitButtons[submitButtons.length - 1])
+
+    await waitFor(() => expect(captured.respond).toBeDefined())
+    expect(captured.respond?.action).toBe('clarify')
+    expect(captured.respond?.data_choices).toEqual([
+      { need_id: 'DN-001', action: 'generate' },
+    ])
+    expect(captured.respond?.answers).toBeUndefined()
+    expect(captured.respond?.note).toContain('运行数据「图书目录」')
+    expect(captured.respond?.note).toContain('生成示例数据')
+  })
+
+  it('uploads a real data file and sends its input binding', async () => {
+    mockRequirementsApi({ snapshot: snapshotWithDataNeed(), artifact: artifactWithDataNeed() })
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', `/requirements#${requirementsRunId}`)
+    const { container } = renderApp('/requirements')
+
+    expect(await screen.findByText('运行数据需求')).toBeVisible()
+    const uploadInput = container.querySelector('input[type="file"]')
+    expect(uploadInput).not.toBeNull()
+    await user.upload(
+      uploadInput as HTMLInputElement,
+      new File(['书名\t作者\n三体\t刘慈欣\n'], 'books.txt', { type: 'text/plain' }),
+    )
+    await waitFor(() => expect(captured.upload).toBeInstanceOf(FormData))
+    expect(await screen.findByText(/已选择：上传真实数据：books.txt/)).toBeVisible()
+
+    await user.type(screen.getByLabelText(/操作者姓名/), '验收人')
+    const submitButtons = screen.getAllByRole('button', { name: '汇总提交补充' })
+    await user.click(submitButtons[submitButtons.length - 1])
+    await waitFor(() => expect(captured.respond).toBeDefined())
+    expect(captured.respond?.data_choices).toEqual([
+      { need_id: 'DN-001', action: 'provide', input_id: 'uploaded-book-list' },
+    ])
   })
 
   it('shows event usage and recent events in the events tab', async () => {

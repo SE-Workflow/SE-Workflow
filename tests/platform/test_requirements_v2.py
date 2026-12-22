@@ -125,3 +125,39 @@ def test_v2_workflow_handoff_to_planner(tmp_path, monkeypatch, existing):
     assert any(node["design_ids"] for node in plan["nodes"])
     validation = plan["task_decomposition"]["validation_result"]
     assert validation["acceptance_total"] == validation["acceptance_covered"] > 0
+
+
+def test_idea_data_choice_generation_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "DATA_ROOT", tmp_path)
+    client = app.test_client()
+    endpoint = "/api/v1/requirements/runs"
+    response = client.post(endpoint, json={
+        "idea": "名称：校园图书\n目标：管理图书并支持按书名和作者搜索\n用户：学生\n"
+                "范围：查询和搜索图书\n验收：能按书名和作者找到图书",
+        "mode": "mock", "schema_version": 2, "profile": "standard", "request_id": uuid4().hex,
+    })
+    assert response.status_code == 202
+    url = f"/api/requirements/runs/{response.get_json()['data']['run_id']}"
+
+    def wait_for(predicate):
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            payload = client.get(url).get_json()
+            if not payload["busy"] and predicate(payload):
+                return payload
+            time.sleep(0.05)
+        raise AssertionError("想法数据选择接口在限定时间内未到达预期状态")
+
+    waiting = wait_for(lambda payload: payload["state"]["stage"] == "WAITING_FOR_USER")
+    need = waiting["state"]["data_needs"][0]
+    assert need["status"] == "pending"
+    result = client.post(f"{url}/respond", json=waiting["gate"] | {
+        "action": "clarify", "actor": "测试", "note": "生成示例数据",
+        "data_choices": [{"need_id": need["need_id"], "action": "generate"}],
+    })
+    assert result.status_code == 200, result.get_json()
+    done = wait_for(lambda payload: payload["state"]["stage"] != "WAITING_FOR_USER")
+    final = done["state"]
+    assert final["data_needs"][0]["status"] == "generated"
+    asset = next(row for row in final["data_assets"] if row["need_id"] == need["need_id"])
+    assert asset["origin"] == "generated" and asset["input_id"]

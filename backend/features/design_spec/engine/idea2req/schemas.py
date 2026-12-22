@@ -44,7 +44,7 @@ class DocumentFacts(Model):
 class InputReference(Model):
     input_id: Text
     name: Text
-    source: Literal["document", "directory", "zip"]
+    source: Literal["document", "directory", "zip", "data"]
     size: int
     sha256: Text
     parsed_at: datetime
@@ -86,6 +86,48 @@ class IdeaCorrection(Model):
     quote: Text
 
 
+DataNeedNecessity = Literal["required", "optional", "runtime", "uncertain"]
+DataNeedStatus = Literal["pending", "provided", "generated", "skipped", "not_needed"]
+
+
+class DataNeedDraft(Model):
+    name: Text
+    purpose: Text
+    fields: list[Text] = Field(default_factory=list)
+    necessity: DataNeedNecessity = "uncertain"
+    evidence: Text | None = None
+    provided_file: Text | None = None
+
+
+class DataNeed(DataNeedDraft):
+    need_id: Text
+    status: DataNeedStatus = "pending"
+    asset_id: Text | None = None
+
+
+class DataAsset(Model):
+    asset_id: Text
+    input_id: Text
+    name: Text
+    origin: Literal["user", "generated"]
+    need_id: Text | None = None
+    fields: list[Text] = Field(default_factory=list)
+    rows: int = 1
+    sample: list[Text] = Field(default_factory=list)
+    sha256: Text | None = None
+
+
+class DataChoice(Model):
+    need_id: Text
+    action: Literal["provide", "generate", "skip", "not_needed"]
+    input_id: Text | None = None
+    decision_id: Text | None = None
+
+
+class SampleDataDraft(Model):
+    rows: list[dict[Text, Text]]
+
+
 class IdeaDraft(Model):
     fields: dict[IdeaField, list[IdeaFact]]
     questions: dict[IdeaField, Text] = Field(default_factory=dict)
@@ -107,6 +149,14 @@ AnalysisProfile = Literal["quick", "standard", "rigorous"]
 
 
 class RoutedIdeaDraft(IdeaDraft):
+    suggested_profile: AnalysisProfile | None = Field(default=None, description="只在需要更深入的分析时建议升级。")
+
+
+class IdeaAnalysisDraft(IdeaDraft):
+    data_needs: list[DataNeedDraft] = Field(default_factory=list)
+
+
+class RoutedIdeaAnalysisDraft(IdeaAnalysisDraft):
     suggested_profile: AnalysisProfile | None = Field(default=None, description="只在需要更深入的分析时建议升级。")
 
 
@@ -1421,6 +1471,22 @@ class DesignHandoffV2(DesignHandoff):
     risks_and_open_items: list[DesignConcern]
 
 
+class DataHandoffMixin(Model):
+    data_assets: list[DataAsset] = Field(default_factory=list)
+
+
+class DesignHandoffWithData(DesignHandoff, DataHandoffMixin):
+    pass
+
+
+class IncrementalHandoffWithData(IncrementalHandoff, DataHandoffMixin):
+    pass
+
+
+class DesignHandoffV2WithData(DesignHandoffV2, DataHandoffMixin):
+    pass
+
+
 class LedgerIssue(Model):
     issue_id: Text
     stage: Text
@@ -1462,6 +1528,9 @@ class FlowState(Model):
     inputs: list[InputReference] = Field(default_factory=list)
     document_cursor: int = 0
     document_citations: list[DocumentCitation] = Field(default_factory=list)
+    data_needs: list[DataNeed] = Field(default_factory=list)
+    data_assets: list[DataAsset] = Field(default_factory=list)
+    data_choices: list[DataChoice] = Field(default_factory=list)
     project_impact: ProjectImpact | None = None
     issue_ledger: list[LedgerIssue] = Field(default_factory=list)
     loop_usage: LoopUsage = Field(default_factory=LoopUsage)

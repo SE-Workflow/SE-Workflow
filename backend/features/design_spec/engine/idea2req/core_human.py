@@ -5,6 +5,7 @@ from .artifacts import invalidate, latest, publish, require_current
 from .clarification import record_clarification_answers
 from .design import build_design, design_errors
 from .config import Settings
+from .data_assets import mark_pending_as_skipped, record_data_choices
 from .issue_ledger import accept_feedback, blocked, observe
 from .loop_budget import REOPEN, reopen
 from .evaluation import BLOCKING_SEVERITIES, passed_current_review
@@ -148,7 +149,8 @@ def _rewind_discussion(state, decision_id: str | None, note: str) -> None:
 
 
 def respond(store, state, action, actor, note, version=None, *, artifact_id=None, revision=None,
-            decision_id=None, content=None, answers: list[dict] | None = None) -> HumanDecision:
+            decision_id=None, content=None, answers: list[dict] | None = None,
+            data_choices: list[dict] | None = None) -> HumanDecision:
     from . import core
     from .human import discussion_transcript, finish_agenda
 
@@ -173,9 +175,11 @@ def respond(store, state, action, actor, note, version=None, *, artifact_id=None
     original = record
     if action == "clarify":
         record_clarification_answers(state, record, answers)
+        record_data_choices(state, record, data_choices, store.path.parent)
         state.idea_ruling = None
         target = Stage.IDEA_CLARIFICATION
     elif action == "accept-idea":
+        mark_pending_as_skipped(state)
         state.idea_ruling = record
         state.brief.questions = {}
         state.brief.pending_items = [entry.model_copy(update={"blocking_reason": None})

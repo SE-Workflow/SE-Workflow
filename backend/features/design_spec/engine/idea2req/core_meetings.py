@@ -3,6 +3,7 @@
 import asyncio
 
 from .artifacts import fingerprint, publish, require_current
+from .data_assets import data_input_context, data_need_context
 from .discussion import AgendaBudget, check_speech, is_objection
 from .evaluation import (
     aggregate_issues, bind_issue_evidence, check_issue_review, check_issue_review_context, check_run_solution,
@@ -55,6 +56,7 @@ async def discussion(flow) -> None:
         agenda = await flow._ask("chair", "core_agenda", {
             "facts": source_facts, "topic_checklist": ["goals", "user_needs", "scope", "feasibility",
                                                         "constraints", "cost", "risks", "acceptance"],
+            "data_needs": data_need_context(state), "data_inputs": data_input_context(state),
             "topic_range": [low, high],
             "risk_signals": state.profile_history[-1].risks if state.profile_history else [],
             "allow_expansion": limits.allow_topic_expansion,

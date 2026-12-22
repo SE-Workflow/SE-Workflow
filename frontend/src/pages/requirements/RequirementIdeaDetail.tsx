@@ -9,11 +9,16 @@ import {
 } from '@mui/material'
 import {
   IDEA_FIELDS,
+  dataChoicePayload,
   ideaQuestions,
   prettyHtml,
   questionId,
   type ClarificationDraft,
+  type DataAssetRecord,
+  type DataChoiceAction,
+  type DataNeedRecord,
 } from './helpers'
+import { DataNeedsPanel } from './DataNeedsPanel'
 
 interface Props {
   article: any
@@ -23,6 +28,9 @@ interface Props {
   openQuestions: Set<string>
   onOpenQuestion: (id: string) => void
   onAnswer: (id: string, value: string) => void
+  onDataChoice: (needId: string, action: DataChoiceAction) => void
+  onDataUpload: (needId: string, file: File) => void
+  uploadingData: string | null
   onSubmit: () => void
   submitting: boolean
 }
@@ -34,10 +42,15 @@ export function RequirementIdeaDetail({
   openQuestions,
   onOpenQuestion,
   onAnswer,
+  onDataChoice,
+  onDataUpload,
+  uploadingData,
   onSubmit,
   submitting,
 }: Props) {
   const brief = article.brief || {}
+  const dataNeeds = (article.data_needs || []) as DataNeedRecord[]
+  const dataAssets = (article.data_assets || []) as DataAssetRecord[]
   const rows = ideaQuestions(brief)
   const focusRef = useRef<string | null>(null)
   const facts = Object.entries(brief.fields || {}).filter(
@@ -56,6 +69,8 @@ export function RequirementIdeaDetail({
   const total = draft
     ? draft.rows.reduce((sum, row) => sum + row.questions.length, 0)
     : 0
+  const dataChoiceCount = draft ? dataChoicePayload(draft).length : 0
+  const canSubmit = answered > 0 || dataChoiceCount > 0
 
   useEffect(() => {
     if (!focusRef.current) return
@@ -70,6 +85,16 @@ export function RequirementIdeaDetail({
         {title}
         {rows.length ? `（${rows.length} 类）` : ''}
       </Typography>
+
+      <DataNeedsPanel
+        needs={dataNeeds}
+        assets={dataAssets}
+        draft={draft}
+        canClarify={canClarify}
+        uploading={uploadingData}
+        onChoose={onDataChoice}
+        onUpload={onDataUpload}
+      />
 
       {rows.length ? (
         <Box
@@ -176,11 +201,11 @@ export function RequirementIdeaDetail({
             </Box>
           ))}
         </Box>
-      ) : (
+      ) : !dataNeeds.length ? (
         <Typography color="text.secondary" sx={{ mt: 1.5 }}>
           这一版没有列出待确认事项。
         </Typography>
-      )}
+      ) : null}
 
       {draft && (
         <Stack
@@ -189,12 +214,14 @@ export function RequirementIdeaDetail({
           sx={{ mt: 2, alignItems: 'center', flexWrap: 'wrap' }}
         >
           <Typography variant="body2" color="text.secondary" role="status">
-            已填写 {answered} / {total} 项
+            {total > 0 && `已填写 ${answered} / ${total} 项`}
+            {total > 0 && dataChoiceCount > 0 && '；'}
+            {dataChoiceCount > 0 && `已选择 ${dataChoiceCount} 项数据来源`}
           </Typography>
           <Button
             variant="contained"
             onClick={onSubmit}
-            disabled={submitting || !answered}
+            disabled={submitting || !canSubmit}
           >
             汇总提交补充
           </Button>

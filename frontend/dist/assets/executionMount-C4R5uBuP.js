@@ -1,0 +1,1 @@
+import{n as e}from"./rolldown-runtime-Dl_DZoUm.js";import{K as t,V as n,d as r,l as i,n as a}from"./index-D9V6fuh2.js";import{t as o}from"./ExecutionIsland-B0LGUt7R.js";var s=e(t(),1),c=i(),l=n();function u(e){c.createRoot(e).render(l.jsx(s.StrictMode,{children:l.jsx(r,{theme:a,children:l.jsx(o,{planId:e.dataset.planId||``})})}))}export{u as mountExecutionIsland};
