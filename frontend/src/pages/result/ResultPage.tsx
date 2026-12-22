@@ -11,6 +11,8 @@ import {
   getGraphContext,
   type GraphContextPayload,
 } from '../../api/graphContext'
+import { isM5WorkflowId } from '../../api/m5Workflow'
+import { M5WorkbenchPage } from '../m5/M5WorkbenchPage'
 import { ResultView } from './ResultView'
 
 interface LoadState {
@@ -21,10 +23,12 @@ interface LoadState {
 
 export function ResultPage() {
   const { planId = '' } = useParams()
+  const isM5 = isM5WorkflowId(planId)
   const [state, setState] = useState<LoadState | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
+    if (isM5) return
     let active = true
     getGraphContext(planId)
       .then((context) => {
@@ -44,7 +48,11 @@ export function ResultPage() {
     return () => {
       active = false
     }
-  }, [planId, reloadKey])
+  }, [planId, reloadKey, isM5])
+
+  if (isM5) {
+    return <M5WorkbenchPage key={planId} workflowId={planId} />
+  }
 
   const current = state?.planId === planId ? state : null
 

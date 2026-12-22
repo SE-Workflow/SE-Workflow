@@ -65,6 +65,9 @@ def spec_options():
                         "name": spec.overview.product_name,
                         "version": spec.version,
                         "count": len(spec.requirements),
+                        "design": design_bundle(state, str(spec.version)).design_version
+                        if modules()["state_machine"].is_core(state)
+                        else None,
                     }
                 )
     return specs

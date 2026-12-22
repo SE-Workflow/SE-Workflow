@@ -331,6 +331,22 @@ install_task_decomposition(
     frontend_index=_frontend_index,
 )
 
+import backend.features.task_planning.adapter  # noqa: E402, F401
+from taskplan_service import graph_api as m5_graph_api  # noqa: E402
+from backend.integrations.se_workflow_studio import spec_options as m5_spec_options  # noqa: E402
+from backend.integrations.se_workflow_studio.m5_archive import course_view as m5_course_view  # noqa: E402
+from backend.integrations.se_workflow_studio.m5_execution import bp as m5_execution_bp  # noqa: E402
+from backend.integrations.se_workflow_studio.source import workflow_source as m5_workflow_source  # noqa: E402
+
+m5_graph_api.install(
+    app,
+    lambda: store.directory,
+    agents=AGENTS,
+    upstream=m5_workflow_source,
+    archive=lambda pid: m5_course_view(pid, store.get(pid)),
+)
+app.register_blueprint(m5_execution_bp)
+
 
 @app.get("/tools/taskplan/<task_plan_id>/import")
 def taskplan_import(task_plan_id: str):
@@ -462,6 +478,44 @@ def _planner_home(*, form: dict | None = None, error: str = ""):
 
 def _planner_context_payload() -> dict:
     from backend.integrations.se_workflow_studio import taskplan_console as console
+    from taskplan_service.graph_model import GraphModel
+
+    m5_model = ""
+    try:
+        route = GraphModel(None).routing.resolve("task_graph_generation")
+        m5_model = str(route.get("model") or "")
+    except Exception:
+        m5_model = ""
+
+    try:
+        m5_recent = [
+            {
+                "plan_id": row["id"],
+                "title": row.get("title") or "未命名任务",
+                "demo": False,
+                "kind": "m5_v2",
+                "status": str(row.get("status") or ""),
+            }
+            for row in m5_graph_api.versions().recent()[:8]
+        ]
+    except Exception:
+        m5_recent = []
+
+    legacy_recent = [
+        {
+            "plan_id": row["id"],
+            "title": row.get("title") or "未命名任务",
+            "demo": bool(row.get("demo")),
+            "kind": "studio",
+            "status": "",
+        }
+        for row in store.recent()[:12]
+    ]
+
+    try:
+        approved_designs = m5_spec_options()
+    except Exception:
+        approved_designs = []
 
     return {
         "form": console.default_form(),
@@ -476,14 +530,9 @@ def _planner_context_payload() -> dict:
             {"value": "handoff", "label": "按模块 1 交接 JSON 处理"},
         ],
         "max_chars": console.MAX_INPUT_CHARS,
-        "plans": [
-            {
-                "plan_id": row["id"],
-                "title": row.get("title") or "未命名任务",
-                "demo": bool(row.get("demo")),
-            }
-            for row in store.recent()[:12]
-        ],
+        "plans": m5_recent + legacy_recent,
+        "approved_designs": approved_designs,
+        "m5_model": m5_model,
     }
 
 
@@ -647,6 +696,10 @@ def analyze_route():
 
 @app.get("/result/<plan_id>")
 def result(plan_id: str):
+    if m5_graph_api.snapshot(plan_id):
+        response = make_response(_frontend_index())
+        response.set_cookie('last_task_plan', plan_id, max_age=30*24*3600, httponly=True, samesite='Lax')
+        return response
     plan, _demo_case = _prepare_result_plan(plan_id)
     if plan is None:
         return (
