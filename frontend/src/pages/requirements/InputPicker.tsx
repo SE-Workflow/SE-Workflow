@@ -47,7 +47,7 @@ export function InputPicker({ inputs, onChange, setUploading, disabled, model }:
   const [progress, setProgress] = useState('')
   const [error, setError] = useState('')
   const [commit, setCommit] = useState('')
-  const project = inputs.find((item) => item.source !== 'document')
+  const project = inputs.find((item) => item.source === 'directory' || item.source === 'zip')
   const documents = inputs.filter((item) => item.source === 'document')
 
   async function upload(kind: RequirementInput['source'], files: File[]) {
@@ -99,11 +99,11 @@ export function InputPicker({ inputs, onChange, setUploading, disabled, model }:
         {(['document', 'directory', 'zip'] as const).map((kind) => (
           <Button key={kind} variant="outlined" size="small" component="label"
             disabled={disabled || (kind !== 'document' && !!project)}>
-            {{ document: '添加文档', directory: '选择项目目录', zip: '导入项目 ZIP' }[kind]}
+            {{ document: '添加资料', directory: '选择项目目录', zip: '导入项目 ZIP' }[kind]}
             <input type="file" hidden multiple={kind !== 'zip'}
               disabled={disabled || (kind !== 'document' && !!project)}
               ref={(node) => { if (node && kind === 'directory') node.webkitdirectory = true }}
-              accept={kind === 'document' ? '.md,.markdown,.txt,.docx,.pdf' : kind === 'zip' ? '.zip' : undefined}
+              accept={kind === 'document' ? '.md,.markdown,.txt,.csv,.tsv,.json,.docx,.pdf' : kind === 'zip' ? '.zip' : undefined}
               onChange={(event) => {
                 const files = Array.from(event.target.files || [])
                 event.target.value = ''
@@ -113,8 +113,9 @@ export function InputPicker({ inputs, onChange, setUploading, disabled, model }:
         ))}
       </Stack>
       <Typography variant="body2" color="text.secondary">
-        支持 MD、TXT、DOCX、PDF，每份最多 4 MiB。目录分批读取，ZIP 请求上限 8 MiB。只分析项目结构，不运行代码。请先移除敏感资料。
-        {model && '真实模型将收到文档片段、提取的事实和项目结构摘要。'}
+        支持 MD、TXT、CSV、TSV、JSON、DOCX、PDF，每份最多 4 MiB。工作流会根据想法和文件内容区分需求资料与初始数据。
+        目录分批读取，ZIP 请求上限 8 MiB。只分析项目结构，不运行代码。请先移除敏感资料。
+        {model && '真实模型将收到需求资料片段、提取的事实、数据摘要和项目结构摘要。'}
       </Typography>
       {!project && <Box component="details">
         <summary>指定项目基线提交（可选）</summary>

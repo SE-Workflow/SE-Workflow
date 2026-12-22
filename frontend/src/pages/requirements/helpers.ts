@@ -139,10 +139,71 @@ export interface ClarificationEntry {
   answer?: string
 }
 
+export type DataChoiceAction = 'provide' | 'generate' | 'skip' | 'not_needed'
+
+export interface DataChoiceDraft {
+  action: DataChoiceAction
+  input_id?: string
+  name?: string
+}
+
+export interface DataNeedRecord {
+  need_id: string
+  name: string
+  purpose?: string
+  fields?: string[]
+  necessity?: string
+  status?: string
+  evidence?: string | null
+  provided_file?: string | null
+  asset_id?: string | null
+}
+
+export interface DataAssetRecord {
+  asset_id: string
+  input_id?: string
+  name: string
+  origin?: string
+  need_id?: string | null
+  fields?: string[]
+  rows?: number
+  sample?: string[]
+}
+
 export interface ClarificationDraft {
   key: string
   rows: IdeaQuestionRow[]
   answers: Map<string, string>
+  dataChoices: Record<string, DataChoiceDraft>
+}
+
+export const DATA_CHOICE_LABELS: Record<DataChoiceAction, string> = {
+  provide: '上传真实数据',
+  generate: '生成示例数据',
+  skip: '暂不提供',
+  not_needed: '不需要初始数据',
+}
+
+export const DATA_NEED_NECESSITY_LABELS: Record<string, string> = {
+  required: '核心场景必需',
+  optional: '可选',
+  runtime: '运行时数据',
+  uncertain: '需要确认',
+}
+
+export const DATA_NEED_STATUS_LABELS: Record<string, string> = {
+  pending: '待处理',
+  provided: '真实数据已提供',
+  generated: '示例数据已生成',
+  skipped: '用户暂不提供',
+  not_needed: '无需导入',
+}
+
+export function dataNeedStatusLabel(need: DataNeedRecord): string {
+  if ((need.status || 'pending') === 'pending' && need.necessity === 'optional') {
+    return '可选，不阻塞'
+  }
+  return DATA_NEED_STATUS_LABELS[need.status || 'pending'] || need.status || '待处理'
 }
 
 export function esc(value: unknown): string {
@@ -412,6 +473,40 @@ export function clarificationNote(
     return [`${label}：${value}`]
   })
   return [...lines, extra].filter(Boolean).join('\n')
+}
+
+export function pendingDataNeeds(needs: DataNeedRecord[]): DataNeedRecord[] {
+  return (needs || []).filter(
+    (need) =>
+      (need.status || 'pending') === 'pending' &&
+      ['required', 'uncertain'].includes(need.necessity || 'uncertain'),
+  )
+}
+
+export function dataChoicePayload(
+  draft: ClarificationDraft,
+): Array<{ need_id: string; action: DataChoiceAction; input_id?: string }> {
+  return Object.entries(draft.dataChoices || {}).flatMap(([need_id, choice]) => {
+    if (!choice?.action) return []
+    if (choice.action === 'provide' && !choice.input_id) return []
+    return [{
+      need_id,
+      action: choice.action,
+      ...(choice.action === 'provide' ? { input_id: choice.input_id } : {}),
+    }]
+  })
+}
+
+export function dataChoiceNote(
+  needs: DataNeedRecord[],
+  choices: Record<string, DataChoiceDraft>,
+): string {
+  return (needs || []).flatMap((need) => {
+    const choice = choices?.[need.need_id]
+    if (!choice) return []
+    const file = choice.action === 'provide' && choice.name ? `：${choice.name}` : ''
+    return [`运行数据「${need.name}」：${DATA_CHOICE_LABELS[choice.action]}${file}`]
+  }).join('\n')
 }
 
 function decisionReadable(value: unknown): string {

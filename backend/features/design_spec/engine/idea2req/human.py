@@ -165,12 +165,14 @@ def confirm_review_change(state: FlowState, response: HumanDecision, issue: Revi
 def respond(store: StateStore, state: FlowState, action: str, actor: str,
             note: str, version: int | None = None, *, issue_id: str | None = None,
             artifact_id: str | None = None, revision: int | None = None, decision_id: str | None = None,
-            content: dict | None = None, answers: list[dict] | None = None) -> HumanDecision:
+            content: dict | None = None, answers: list[dict] | None = None,
+            data_choices: list[dict] | None = None) -> HumanDecision:
     if is_core(state):
         from .core_human import respond as core_respond
 
         return core_respond(store, state, action, actor, note, version, artifact_id=artifact_id,
-                            revision=revision, decision_id=decision_id, content=content, answers=answers)
+                            revision=revision, decision_id=decision_id, content=content, answers=answers,
+                            data_choices=data_choices)
     if action not in actions(state):
         raise ValueError(f"{state.stage} 不接受 {action}")
     previous = state.stage

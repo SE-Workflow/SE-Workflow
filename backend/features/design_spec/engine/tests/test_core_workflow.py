@@ -1236,3 +1236,32 @@ def test_old_database_state_can_load_and_keep_legacy_semantics(test_store, setti
     prior = StateStore(test_store.path).load(state.run_id)
     assert prior.artifacts == [] and prior.designs == []
     assert Settings.for_run(prior.configuration).workflow.mode == "legacy"
+
+
+def test_v1_design_module_acceptance_is_aligned_to_frozen_srs(test_store, settings):
+    settings.workflow.spec_schema_version = 1
+    injected = []
+
+    def adapt(task, result):
+        if task["job"] == "core_design_module":
+            test = task["data"]["requirements"][0]["tests"][0]
+            injected.append((test["test_id"], test["criterion"]))
+            result["acceptance"] = [
+                *result["acceptance"],
+                f"{test['test_id']}：模型改写的模块验收",
+            ]
+        return result
+
+    state = reach(
+        test_store,
+        create_run(test_store, SIMPLE, "mock", settings),
+        Stage.DESIGN_APPROVAL,
+        EditedMock(adapt),
+    )
+    test_id, criterion = injected[0]
+    module = next(
+        module
+        for module in state.designs[-1].modules
+        if f"{test_id}（模块验收补充）：模型改写的模块验收" in module.acceptance
+    )
+    assert f"{test_id}：{criterion}" in module.acceptance

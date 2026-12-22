@@ -93,10 +93,12 @@ def create_run(
                    ("autogen-agentchat", "autogen-core", "autogen-ext", "openai", "pydantic")},
     )
     if is_core(state):
+        from .data_assets import detect_initial_data
         from .input_analysis import bind_inputs
         from .profile_router import select_profile
 
         bind_inputs(store.path.parent, state)
+        detect_initial_data(store.path.parent, state)
         select_profile(state, settings.workflow)
     store.create(state)
     return state

@@ -1,9 +1,11 @@
 """Build and validate a design against a frozen requirements version."""
 
+import re
 from collections.abc import Sequence
 from graphlib import CycleError, TopologicalSorter
 
 from .approval import frozen_spec_errors
+from .data_assets import data_input_context, data_need_context
 from .spec_v2 import build_v2, contract_inputs, design_v2_errors
 from .schemas import (
     DesignDraftV2, DesignSpecV2, FixedDesignPlan, ModuleContracts, RequirementsSpecV2, V2_SECTIONS,
@@ -13,6 +15,32 @@ from .schemas import (
 
 
 REQUIRED_DESIGN_SECTIONS = ("process", "logic", "errors", "testing")
+_AC_DEFINITION = re.compile(r"^\s*(AC-[A-Z]{2,5}-\d{1,4}-\d+)\s*[:：]\s*(.*)$", re.DOTALL)
+
+
+def canonical_module_acceptance(acceptance: Sequence[str], criteria: dict[str, str]) -> list[str]:
+    """Align module acceptance definitions with frozen SRS criteria.
+
+    M1's design output is also consumed as M5's SDD input. When a requirement is
+    owned by several modules, each module may restate the same AC ID. Keep the
+    frozen criterion as the shared definition and retain module-specific wording
+    as a clearly marked supplement so the design loses no verification detail.
+    """
+    result: list[str] = []
+    for item in acceptance:
+        match = _AC_DEFINITION.match(item)
+        if not match:
+            result.append(item)
+            continue
+        test_id, detail = match.group(1), match.group(2).strip()
+        criterion = criteria.get(test_id)
+        if criterion is None:
+            result.append(item)
+            continue
+        result.append(f"{test_id}：{criterion}")
+        if detail and detail != criterion:
+            result.append(f"{test_id}（模块验收补充）：{detail}")
+    return list(dict.fromkeys(result))
 
 
 def eligible_design_exemptions(spec: RequirementsSpec) -> set[str]:
@@ -113,6 +141,7 @@ async def draft_design(flow, requirements_digest: str) -> DesignDraft:
 
     context = {
         **({"schema_version": 2} if state.schema_version == 2 else {}),
+        "data_needs": data_need_context(state), "data_inputs": data_input_context(state),
         "requirements_version": spec.version, "scope": spec.overview.model_dump(mode="json"),
         "constraints": spec.constraints, "business_rules": spec.business_rules,
         "data_requirements": spec.data_requirements, "external_interfaces": spec.external_interfaces,
@@ -196,6 +225,19 @@ def build_design(state: FlowState, draft: DesignDraft) -> DesignSpec:
     spec = state.specs[-1]
     if frozen_spec_errors(spec, state.run_id, allow_mock=True):
         raise ValueError("设计只能基于内容一致的冻结需求规格")
+    criteria = {
+        test.test_id: test.criterion
+        for requirement in spec.requirements
+        for test in requirement.tests
+    }
+    draft = draft.model_copy(update={
+        "modules": [
+            module.model_copy(update={
+                "acceptance": canonical_module_acceptance(module.acceptance, criteria),
+            })
+            for module in draft.modules
+        ],
+    })
     check_design_draft(draft, spec)
     prior_ids = {module.key: module.design_id for design in state.designs for module in design.modules}
     next_id = max((int(identifier[4:]) for identifier in prior_ids.values()), default=0) + 1
