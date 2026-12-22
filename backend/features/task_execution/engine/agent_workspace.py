@@ -502,6 +502,18 @@ class AgentWorkspace:
         except OSError as exc:
             return {"ok": False, "error": f"git checkpoint 失败：{exc}"}
 
+    def matches_checkpoints(self, checkpoints: set[str]) -> bool:
+        """Allow unfinished untracked files, never silently reuse changed tracked outputs."""
+        if not self.git_available or self.head() not in checkpoints:
+            return False
+        if self._git("diff", "--quiet", "HEAD", "--").returncode != 0:
+            return False
+        return all(
+            re.fullmatch(r"[0-9a-f]{4,64}", commit)
+            and self._git("merge-base", "--is-ancestor", commit, "HEAD").returncode == 0
+            for commit in checkpoints
+        )
+
     def head(self) -> str:
         if not self.git_available:
             return ""

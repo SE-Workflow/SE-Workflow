@@ -272,3 +272,72 @@ def test_interrupted_process_record_and_partial_bundle(tmp_path, monkeypatch):
     assert report["artifacts"]["source"] == "workspace"
     _assert_bundle(client, report, "partial result")
     assert reopened.get(plan_id) is None
+
+    # Restart from the interrupted verification: a partial attempt is not a pass.
+    model = FixtureModel("partial result")
+    reopened.set_llm_factory(lambda _: model)
+    resumed = client.post(report["resume_url"])
+    assert resumed.status_code == 202, resumed.json
+    assert resumed.json["run_id"] == run_id
+    assert resumed.json["resumes"][-1]["retained"] == []
+    done = _wait_completed(reopened, plan_id)
+    assert done["tasks"]["T01"]["attempts"] == 2
+    assert done["delivery"]["passed"] and not model.calls
+    assert client.post(report["resume_url"]).status_code == 409
+
+
+def _wait_completed(manager, plan_id):
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        state = manager.get(plan_id)
+        if state["status"] != "running":
+            assert state["status"] == "completed", state.get("human")
+            return state
+        time.sleep(0.05)
+    raise AssertionError("续跑超时")
+
+
+def test_resume_failed_delivery_rechecks_checkpoint_plan_and_evidence(tmp_path, monkeypatch):
+    settings = Settings(api_key="fixture", execution_backend="agent")
+    plan_id = "resume-delivery"
+    plan = _plan()
+    root = tmp_path / "workspaces"
+    model = FixtureModel("valid")
+    model.calls[-1][1]["passed"] = False
+    manager = AgentExecutionManager(settings=settings, workspace_root=root, llm_factory=lambda _: model)
+    client = _client(monkeypatch, settings, manager, plan_id, plan)
+    url, report = _run(client, plan_id, "failed")
+    run_id = report["run_id"]
+    retry = report["resume_url"]
+    original = manager.get(plan_id)["tasks"]["T01"]
+    verification_only = FixtureModel("valid")
+    verification_only.calls = deque(list(verification_only.calls)[-2:])
+    reopened = AgentExecutionManager(settings=settings, workspace_root=root,
+                                     llm_factory=lambda _: verification_only)
+    client = _client(monkeypatch, settings, reopened, plan_id, plan)
+    tp = plan["task_decomposition"]
+    tp["revision"] += 1
+    assert client.post(retry).status_code == 409
+    tp["revision"] -= 1
+    tp["validation_result"]["execution_ready"] = False
+    assert client.post(retry).status_code == 409
+    tp["validation_result"]["execution_ready"] = True
+    record = root / plan_id / (run_id + ".execution.json")
+    clean = record.read_bytes()
+    altered = json.loads(clean)
+    task = altered["tasks"]["T01"]
+    for verification in (task["verification"], task["history"][-1]["verification"]):
+        verification["checks"][0]["tool_evidence"] = []
+    record.write_text(json.dumps(altered), encoding="utf8")
+    assert client.post(retry).status_code == 409
+    record.write_bytes(clean)
+    artifact = root / plan_id / run_id / "dist/result.txt"
+    artifact.write_text("changed", encoding="utf8")
+    assert client.post(retry).status_code == 409
+    artifact.write_text("valid", encoding="utf8")
+    assert reopened.get(plan_id) is None
+    assert client.post(retry).status_code == 202
+    done = _wait_completed(reopened, plan_id)
+    assert done["tasks"]["T01"] == original
+    assert done["delivery"]["passed"] and not verification_only.calls
+    assert client.get(url).json["resumes"][-1]["retained"] == ["T01"]

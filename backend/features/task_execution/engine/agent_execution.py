@@ -302,7 +302,40 @@ class AgentExecutionManager:
         return ROOT / "deliverables"
 
     # ------------------------------------------------------------------ 启动
-    def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
+    def resume(self, run_id: str, plan: dict) -> dict:
+        """Restart only the unfinished tasks, using the same gate as a new run."""
+        with self._lock:
+            found = self.get_run(run_id, self._settings)
+            if not found:
+                raise ExecutionGateError("找不到原执行记录。")
+            saved, source = found
+            plan_id = saved["plan_id"]
+            active = self._sessions.get(plan_id)
+            thread = self._runtimes.get(plan_id, {}).get("thread")
+            if (thread and thread.is_alive()) or (active and active["status"] == "running"):
+                raise ExecutionGateError("当前计划正在执行，请勿重复续跑。")
+            if active and active["run_id"] != run_id and active["status"] == "waiting_human":
+                raise ExecutionGateError("另一次执行正在等待人工决定。")
+            if not self.can_resume(saved, source):
+                raise ExecutionGateError("此状态不允许续跑；归档失败请单独重试归档。")
+            try:
+                return self.start(plan_id, plan, _resume=saved)
+            except ExecutionError:
+                raise
+            except (KeyError, TypeError, ValueError, AttributeError, OSError, WorkspaceError) as exc:
+                raise ExecutionGateError("无法验证执行记录或工作区，请检查原始文件。") from exc
+
+    @staticmethod
+    def can_resume(session: dict, source: str) -> bool:
+        status = session.get("status")
+        if session.get("execution_mode") != "agent" or (session.get("delivery") or {}).get("passed"):
+            return False
+        return status in {"failed", "cancelled", "waiting_human", "completed_with_issues"} or (
+            source == "saved" and status == "running"
+        )
+
+    def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False,
+              _resume: dict | None = None) -> dict:
         with self._lock:
             settings = self._settings
             existing = self._sessions.get(plan_id)
@@ -413,7 +446,14 @@ class AgentExecutionManager:
         project_name = _deliverable_project_name(plan, plan_id)
         run_id = f"{plan_id}-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4]}"
         workspace_root = self._workspace_root_for(settings)
-        workspace_dir = workspace_for_run(workspace_root, plan_id, run_id)
+        if _resume is None:
+            workspace_dir = workspace_for_run(workspace_root, plan_id, run_id)
+        else:
+            run_id = _resume["run_id"]
+            workspace_dir = workspace_root.expanduser().resolve() / safe_path_segment(plan_id) / run_id
+            git_dir = workspace_dir / ".git"
+            if not git_dir.is_dir() or git_dir.resolve() != git_dir:
+                raise ExecutionGateError("原工作区不存在或 Git 检查点目录异常。")
         max_retries = (
             int(self._max_retries_override)
             if self._max_retries_override is not None
@@ -421,6 +461,7 @@ class AgentExecutionManager:
         )
         workspace = AgentWorkspace(
             workspace_dir,
+            initialize_git=_resume is None,
             allow_install=bool(getattr(settings, "agent_allow_install", False)),
             command_timeout=float(getattr(settings, "agent_command_timeout", 120.0)),
         )
@@ -483,19 +524,26 @@ class AgentExecutionManager:
                 workspace_dir.parent / f"{workspace_dir.name}.execution.json"
             ),
         }
+        if _resume is not None:
+            self._restore_tasks(session, _resume, workspace)
+            self._refresh_summary(session)
         self._event(
             session,
-            "执行开始",
+            "断点续跑" if _resume else "执行开始",
             f"内置代码 Agent 真实执行：共 {len(tasks)} 个任务；模型 {session['model']}；"
             f"工作区 {session['workspace']}；自动返工上限 {max_retries} 次。",
             kind="status",
         )
         with self._lock:
+            if self._sessions.get(plan_id, {}).get("status") == "running":
+                raise ExecutionGateError("当前计划正在执行。")
             if plan_id in self._runtimes:
                 old = self._runtimes[plan_id]
                 old_cancel = old.get("cancel")
                 if old_cancel is not None:
                     old_cancel.set()
+            if _resume is not None:
+                self._persist_session(session, required=True)
             self._sessions[plan_id] = session
             self._plan_settings[plan_id] = settings
             self._runtimes[plan_id] = {
@@ -504,9 +552,61 @@ class AgentExecutionManager:
                 "thread": None,
                 "epoch": 0,
             }
-            self._persist_session(session)
+            if _resume is None:
+                self._persist_session(session)
         self._spawn_worker(plan_id)
         return self.get(plan_id) or copy.deepcopy(session)
+
+    @staticmethod
+    def _restore_tasks(session: dict, saved: dict, workspace: AgentWorkspace) -> None:
+        for key in ("plan_version", "order", "predecessors", "requirement", "design_context"):
+            if session[key] != saved[key]:
+                raise ExecutionGateError("计划版本、依赖或设计已变化，请重新执行。")
+        if saved["tasks"].keys() != session["tasks"].keys():
+            raise ExecutionGateError("任务集合发生变化。")
+        runtime = {"status", "attempts", "retries", "failure_count", "result", "conflicts",
+                   "history", "verification", "started_at", "finished_at", "checkpoint"}
+        completed = set()
+        checkpoints = set()
+        for tid in session["order"]:
+            task = session["tasks"][tid]
+            old = saved["tasks"][tid]
+            if any(old[k] != v for k, v in task.items() if k not in runtime):
+                raise ExecutionGateError(f"{tid} 任务定义或验收标准已变化。")
+            if old["status"] != "completed":
+                for key in ("attempts", "retries", "history", "conflicts", "last_feedback"):
+                    if key in old:
+                        task[key] = old[key]
+                continue
+            if not completed.issuperset(session["predecessors"][tid]):
+                raise ExecutionGateError(f"{tid} 的前置任务未完成。")
+            verification = old.get("verification") or {}
+            last = (old.get("history") or [{}])[-1]
+            checks = verification.get("checks") or []
+            if not (old.get("result", {}).get("verified") is True and last.get("passed") is True
+                    and last.get("attempt") == old["attempts"] and last.get("verification") == verification
+                    and verification.get("passed") is True and old.get("checkpoint")
+                    and old["result"].get("checkpoint") == old["checkpoint"]):
+                raise ExecutionGateError(f"{tid} 缺少已通过的验收记录或检查点。")
+            for criterion in task["acceptance_checks"]:
+                rows = [r for r in checks if r["acceptance_id"] == criterion["id"]]
+                if len(rows) != 1 or not normalize_verification(
+                    {"passed": verification["raw_passed"], "checks": rows},
+                    [criterion], rows[0]["tool_evidence"],
+                )["passed"]:
+                    raise ExecutionGateError(f"{tid} 验收证据不完整，不能跳过。")
+            completed.add(tid)
+            checkpoints.add(old["checkpoint"])
+            session["tasks"][tid] = old
+        if completed and not workspace.matches_checkpoints(checkpoints):
+            raise ExecutionGateError("已验收的工作区文件或 Git 检查点已变化，请核对后重试。")
+        for key in ("started_at", "events", "stats", "usage"):
+            session[key] = saved[key]
+        session["resumes"] = [*saved.get("resumes", []), {
+            "at": _now(), "from_phase": saved["phase"], "from_task": saved.get("current_task"),
+            "retained": [tid for tid in session["order"] if tid in completed],
+            "previous_delivery": saved.get("delivery"),
+        }]
 
     # ------------------------------------------------------------------ 查询 / 控制
     def get(self, plan_id: str) -> dict | None:
@@ -1797,7 +1897,7 @@ class AgentExecutionManager:
             path = ROOT / path
         return path.parent / f"{path.name}.execution.json"
 
-    def _persist_session(self, session: dict) -> None:
+    def _persist_session(self, session: dict, *, required: bool = False) -> None:
         try:
             record_path = self._record_path(session)
             record_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1819,6 +1919,8 @@ class AgentExecutionManager:
                     except OSError:
                         pass
         except OSError as exc:
+            if required:
+                raise ExecutionGateError("续跑记录无法保存，未启动执行。") from exc
             LOGGER.warning("无法写入执行记录：%s", exc)
 
 
