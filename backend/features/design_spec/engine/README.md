@@ -42,17 +42,21 @@ python -m venv .venv
 
 | POST 路径 | 输入 | 结果 |
 | --- | --- | --- |
-| `/api/requirements/documents` | 表单 `file`，每次一份 MD、TXT、DOCX 或 PDF | `document_id`、文件名、大小、SHA-256、解析时间、分段数 |
+| `/api/requirements/documents` | 表单 `file`，每次一份 MD、TXT、CSV、TSV、JSON、DOCX 或 PDF | `document_id`、文件名、大小、SHA-256、解析时间、分段数 |
 | `/api/requirements/projects` | 表单 `file` 为 ZIP，或多个 `files`，文件名包含同一根目录下的相对路径 | `project_id`、基线摘要、清单指纹、处理数量 |
 | `/api/requirements/runs` | 原 JSON 参数可增加 `document_ids`、`project_id` 和 `project_kind` | 仍返回 `run_id`。提供文档时可以省略想法。项目编号会自动选择 `existing` |
 
-一次最多绑定 10 份不同文档。单份最多 4 MiB、40 万字，PDF 不超过 300 页。MD 和 TXT 使用 UTF-8。只有图片的 PDF 需要先做文字识别。每段最多 4000 字，按标题、行、段落或页码记录位置。提取调用计入现有阶段预算，恢复时按 `document_cursor` 继续。离线模式识别按名称、目标、用户、范围、约束、验收等标签分行填写的事实。未提取到的内容需要人工澄清。
+一次最多绑定 10 份不同文档。单份最多 4 MiB、40 万字，PDF 不超过 300 页。MD、TXT、CSV、TSV、JSON 等文本资料使用 UTF-8。只有图片的 PDF 需要先做文字识别。每段最多 4000 字，按标题、行、段落或页码记录位置。提取调用计入现有阶段预算，恢复时按 `document_cursor` 继续。离线模式识别按名称、目标、用户、范围、约束、验收等标签分行填写的事实。未提取到的内容需要人工澄清。
 
 平台单请求上限为 8 MiB，包含表单开销。目录分批时带上上一批的 `previous_id`（即返回的 `project_id`），使用最后一批的编号创建运行。可传入 `commit` 记录完整提交哈希，ZIP 也接受 Git 归档注释中的提交哈希。未提供时记录为未知。浏览器只传项目目录名和相对路径。提交信息来自导入者或归档，未连接 Git 仓库验证。实际基线由纳入的相对路径和文件内容哈希确定。
 
 静态分析每批处理 100 个文件，最多 5000 个条目、64 MiB 展开内容，跳过超过 1 MiB 的单个项目文件。仅纳入支持的源码、测试、说明和部分依赖清单。跳过隐藏目录、凭据、依赖、缓存和构建产物。ZIP 在内存中读取，拒绝路径穿越、特殊文件、重复路径、加密和异常压缩比。不会运行项目或安装项目依赖。分析按路径、路由、模型名及直接导入关系推断影响范围，需要人工确认动态依赖和回归范围。
 
-输入资料保存在 `data/idea2req_platform/inputs/`。文档保存解析后的文本，项目保存清单与结构线索。上传前请移除敏感资料，自动筛查无法识别所有秘密。选择真实模型时，文档分段用于事实提取，项目只提供有限的结构摘要。快照与规格包含已引用的原文。导出包增加 `Inputs.json`、`DocumentSources.json`，已有项目另含 `ProjectInventory.json` 和 `ProjectImpact.json`。v1、v2 设计与交接均携带已有项目的变更建议。
+输入资料保存在 `data/idea2req_platform/inputs/`。文档保存解析后的文本，项目保存清单与结构线索。上传前请移除敏感资料，自动筛查无法识别所有秘密。选择真实模型时，文档分段用于事实提取，项目只提供有限的结构摘要。快照与规格包含已引用的原文。导出包增加 `Inputs.json`、`DocumentSources.json`，已有项目另含 `ProjectInventory.json` 和 `ProjectImpact.json`；存在数据需求时另含 `DataNeeds.json`，存在初始数据时另含 `DataAssets.json` 与 `data_assets/` 下的数据文件。v1、v2 设计与交接均携带已有项目的变更建议。
+
+想法阶段会把需求文档和运行数据分开判断。带有明显表格/记录结构的文本或 CSV、TSV、JSON 文件会先识别为初始数据候选，不再送去做需求事实抽取；模型根据想法判断系统是否需要这类“已有数据才能成立”的核心场景，并给出字段、用途和必需程度。缺失的数据需求会要求用户上传真实数据、生成示例数据或选择暂不提供，选择会绑定到该次运行和对应数据需求。真实数据与生成数据在想法、需求、设计和交接中区分记录；生成数据明确标记为示例。文件的结构化识别和字段判断只是辅助，想法判断不确定时仍会进入人工澄清。
+
+在想法人工门处理数据需求时，`respond` 的请求体可使用 `data_choices`：每项包含 `need_id` 和 `action`（`provide`、`generate`、`skip`、`not_needed`）。选择 `provide` 时先用 `/api/requirements/documents` 上传真实数据，再把返回的 `input_id` 作为该项的 `input_id`。服务端会校验需求编号和文件引用，同一数据需求的已回答选择不会在后续轮次反复追问。
 
 ## 人工操作与结果查询
 
@@ -167,6 +171,7 @@ idea2req/
   config.py             YAML 配置与环境变量
   model.py              AgentChat 模型调用、校验与有限重试
   idea.py               原文核验、关键缺口和议程校验
+  data_assets.py        运行数据需求、数据文件识别与数据资产收敛
   discussion.py         议程调度、群聊、共识检查
   workflow.py           五阶段编排
   state_machine.py      合法状态边与人工等待状态

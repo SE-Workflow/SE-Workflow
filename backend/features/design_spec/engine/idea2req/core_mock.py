@@ -40,7 +40,32 @@ def extract(data):
             corrections.extend({"field": key, "prior_value": entry["value"], "quote": line.strip()}
                                for entry in old if entry["value"] != value)
             fields[key] = [{"value": value, "quote": line.strip()}]
-    return draft | {"corrections": corrections}
+    return draft | {"corrections": corrections, "data_needs": data_needs(data)}
+
+
+def data_needs(data):
+    source = "\n".join([data.get("raw_idea", ""), *data.get("supplements", [])])
+    inputs = [item for item in data.get("data_inputs", []) if item.get("origin") == "user"]
+    needs = []
+    if ("图书" in source or "书目" in source) and re.search(r"搜索|检索|查询", source):
+        needs.append({
+            "name": "图书目录",
+            "purpose": "支持按书名或作者搜索已有图书",
+            "fields": ["书名", "作者"],
+            "necessity": "required",
+            "evidence": "想法提到搜索图书",
+            "provided_file": inputs[0]["name"] if inputs else None,
+        })
+    if "初始数据" in source and not needs:
+        needs.append({
+            "name": "初始数据",
+            "purpose": "支撑核心使用场景",
+            "fields": ["名称", "内容"],
+            "necessity": "required",
+            "evidence": "想法提到需要初始数据",
+            "provided_file": inputs[0]["name"] if inputs else None,
+        })
+    return needs
 
 
 def values(data, field, default=None):
@@ -162,11 +187,21 @@ def patch(data):
 
 
 def requirements_body(data):
+    status = {"pending": "待提供", "provided": "已提供真实数据", "generated": "使用生成的示例数据",
+              "skipped": "用户暂不提供", "not_needed": "无需导入"}
+    requirements = []
+    for need in data.get("data_needs", []):
+        fields = "、".join(need.get("fields") or []) or "待确认"
+        requirements.append(
+            f"初始数据 {need.get('name', '数据')}：{need.get('purpose', '支撑核心场景')}；"
+            f"字段：{fields}；状态：{status.get(need.get('status', 'pending'), need.get('status', '待确认'))}"
+        )
     if course(data):
         body = requirements_sections()
         body.pop("interaction")
         body.pop("technical")
-        return body | {"business_rules": ["课程冲突时保留旧记录"], "data_requirements": ["课表、作业、考试及计划"],
+        return body | {"business_rules": ["课程冲突时保留旧记录"],
+                       "data_requirements": ["课表、作业、考试及计划", *requirements],
                        "external_interfaces": ["使用用户授权的系统通知能力"]}
     goals = values(data, "goals", ["实现已确认的目标"])
     scope = values(data, "scope", goals)
@@ -178,7 +213,7 @@ def requirements_body(data):
                            "success_criteria": values(data, "success_criteria", scope)},
             "constraints": values(data, "constraints", ["遵循已确认的首版范围"]),
             "assumptions": data["assumptions"] or ["未提供的参数待确认"], "business_rules": scope,
-            "data_requirements": [], "external_interfaces": []}
+            "data_requirements": requirements, "external_interfaces": []}
 
 
 def requirement_rows(data):
@@ -276,6 +311,12 @@ def design_section(data):
     return {"items": [sections[data["section"]]]}
 
 
+def data_sample(data):
+    need = data["need"]
+    fields = need.get("fields") or ["内容"]
+    return {"rows": [{field: f"{field}示例 {index}" for field in fields} for index in range(1, 6)]}
+
+
 def reply(task):
     if task["job"] == "core_document":
         return document_facts(task["data"])
@@ -284,6 +325,7 @@ def reply(task):
                 "core_review": review, "core_srs_body": requirements_body,
                 "core_srs_items": requirements_items, "core_srs_plan": requirements_plan,
                 "core_srs_item": requirement_item, "core_srs_check": lambda _: {"errors": []},
+                "core_data_sample": data_sample,
                 "core_design_plan": design_plan, "core_design_exemption": lambda _: {"reason": None},
                 "core_design_fixed_plan": design_plan, "core_design_contract": design_contract,
                 "core_design_review": lambda _: {"findings": []},

@@ -8,11 +8,16 @@ from .approval import spec_digest, spec_integrity_errors
 from .artifacts import latest, publish, require_current
 from .clarification import clarification_answers, clarification_rounds, compact_supplement, unresolved_blockers
 from .design import build_design, design_errors, draft_design
+from .data_assets import (
+    asset_from_input, data_input_context, data_need_context, detect_initial_data, merge_data_needs,
+    save_generated_asset, validate_sample_rows,
+)
 from .evaluation import (
     DOCUMENT_REVIEW_SECTIONS, FACT_MAPPING_FIELDS, allowed_review_ids, check_run_solution,
     index_section_evidence, issue_groups, passed_current_review,
 )
 from .idea import build_brief, complete
+from .inputs import load_input
 from .input_analysis import extract_documents, refresh_impact
 from .issue_ledger import blocked, outstanding, record_checks
 from .loop_budget import assess, schedule
@@ -24,10 +29,11 @@ from .planning import (
 from .schemas import (
     CoreNonfunctionalRequirement, CoreNonfunctionalRequirementContent, CoreProposalDraft, CoreProposalLinks,
     CoreRequirementPlanBatch, CoreRequirementsDraft, FunctionalRequirement, FunctionalRequirementBatch,
-    FunctionalRequirementContent, GateAssessment, IdeaDraft, IssueReviewResult, NonfunctionalRequirementBatch,
-    RequirementPlan, RequirementDraft, RequirementsBody, RequirementsWork, RoutedIdeaDraft, SolutionDraft,
+    FunctionalRequirementContent, GateAssessment, IdeaAnalysisDraft, IssueReviewResult,
+    NonfunctionalRequirementBatch, RequirementPlan, RequirementDraft, RequirementsBody, RequirementsWork,
+    RoutedIdeaAnalysisDraft, SolutionDraft,
     SolutionEvidenceLinks, SolutionOutline, SolutionPatch, SolutionProposal, Stage, DecisionLink, IssuePlan,
-    SourceLink,
+    SampleDataDraft, SourceLink,
 )
 from .specification import RequirementLink, index_requirement_links, resolve_requirement_links
 from .traceability import build_spec, trace_sections
@@ -35,34 +41,76 @@ from .spec_v2 import review_design, set_status
 from .profile_router import select_profile
 
 
+async def _prepare_data_choices(flow) -> None:
+    state = flow.state
+    if not state.data_choices or not state.data_needs:
+        return
+    root = flow.store.path.parent
+    latest = {choice.need_id: choice for choice in state.data_choices}
+    needs = {need.need_id: need for need in state.data_needs}
+    for need_id, choice in latest.items():
+        need = needs.get(need_id)
+        if need is None:
+            continue
+        current_need = need
+        existing = next((asset for asset in state.data_assets if asset.need_id == need_id), None)
+        if existing is not None:
+            continue
+        if choice.action == "provide":
+            if not choice.input_id:
+                raise ValueError("上传数据时缺少文件编号")
+            ref, rows = load_input(root, choice.input_id)
+            if ref.source != "document":
+                raise ValueError("只能使用上传的文档作为数据文件")
+            asset_from_input(state, ref, rows, origin="user", need_id=need_id, fields=current_need.fields)
+        elif choice.action == "generate":
+            if not current_need.fields:
+                raise ValueError(f"数据需求“{current_need.name}”缺少字段，无法生成示例数据")
+            def check_sample(sample: SampleDataDraft) -> None:
+                validate_sample_rows(sample.rows, current_need)
+
+            sample = await flow._ask("idea_clarifier", "core_data_sample", {
+                "raw_idea": state.raw_idea,
+                "need": current_need.model_dump(mode="json"),
+            }, SampleDataDraft, check=check_sample)
+            save_generated_asset(root, state, current_need, sample.rows)
+
+
 async def idea(flow) -> None:
     state, limits = flow.state, flow.settings.workflow
     previous = state.brief
+    if state.schema_version == 2 and previous is None:
+        detect_initial_data(flow.store.path.parent, state)
     if state.document_ids:
         await extract_documents(flow)
+    await _prepare_data_choices(flow)
     supplements = [compact_supplement(entry.note) for entry in state.human_decisions if entry.action == "clarify"]
     answers = clarification_answers(state)
     answered = {answer.field for answer in answers}
     rounds = clarification_rounds(state)
+    previous_needs = merge_data_needs([], state.data_needs, state.data_assets, state.data_choices)
     draft = await flow._ask("idea_clarifier", "core_idea", {
         **({"analysis_profile": state.profile} if state.profile_history else {}),
         "raw_idea": state.raw_idea, "supplements": supplements, "required_core_fields": limits.required_core_fields,
         "previous_fields": previous.model_dump(mode="json")["fields"] if previous else {},
         "previous_pending": [item.model_dump(mode="json") for item in unresolved_blockers(previous, answered)],
         "clarification_answers": [answer.model_dump(mode="json") for answer in answers],
-    }, RoutedIdeaDraft if state.profile_history else IdeaDraft)
+        "data_inputs": data_input_context(state),
+        "previous_data_needs": [need.model_dump(mode="json") for need in previous_needs],
+    }, RoutedIdeaAnalysisDraft if state.profile_history else IdeaAnalysisDraft)
     if previous is None:
         for citation in state.document_citations:
             if citation.fact not in draft.fields.setdefault(citation.field, []):
                 draft.fields[citation.field].append(citation.fact)
     quotes = [entry.fact.quote for entry in state.document_citations]
+    state.data_needs = merge_data_needs(draft.data_needs, previous_needs, state.data_assets, state.data_choices)
     state.brief = build_brief(draft, [state.raw_idea, *supplements], previous=previous,
                               settings=limits, document_quotes=quotes,
                               clarification_answers=answers, clarification_rounds=rounds)
     refresh_impact(flow.store.path.parent, state, supplements)
     if state.profile_history:
         select_profile(state, limits, draft.suggested_profile)
-    ready = complete(state.brief, limits)
+    ready = complete(state.brief, limits, state.data_needs)
     publish(state, "idea", status="approved" if ready else "draft")
     flow._move(Stage.DISCUSSION if ready else Stage.WAITING_FOR_USER, questions=list(state.brief.questions.values()))
 
@@ -103,6 +151,7 @@ async def proposal(flow) -> None:
     required_fields = FACT_MAPPING_FIELDS.union(flow.settings.workflow.required_core_fields)
     context = {
         "facts": facts, "decisions": decisions, "open_issues": pending,
+        "data_needs": data_need_context(state), "data_inputs": data_input_context(state),
         "required_source_ids": [key for key, fact in facts.items() if fact["field"] in required_fields],
         "feedback": state.proposal_feedback, "remediation": list(remediation.values()),
     }
@@ -411,6 +460,7 @@ async def requirements(flow) -> None:
 
     context = {
         "facts": core_meetings.facts(state), "decisions": core_meetings.decisions(state),
+        "data_needs": data_need_context(state), "data_inputs": data_input_context(state),
         "proposal": sections, "proposal_version": proposal.version,
         "open_issues": [item.model_dump(mode="json") for item in state.meeting.open_issues],
         "resolved_issues": resolved_issues,
@@ -468,6 +518,7 @@ async def validate_requirements(flow) -> None:
     if semantic_checked:
         result = await flow._ask("requirements_validator", "core_srs_check", {
             "decisions": core_meetings.decisions(state), "facts": core_meetings.facts(state),
+            "data_needs": data_need_context(state), "data_inputs": data_input_context(state),
             "requirements": [entry.model_dump(mode="json") for entry in spec.requirements],
             "body": spec.model_dump(mode="json", include=set(RequirementsBody.model_fields)),
         }, GateAssessment)
