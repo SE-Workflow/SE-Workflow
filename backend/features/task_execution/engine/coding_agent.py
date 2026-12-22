@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from backend.shared.config import AGENTS
-from .agent_workspace import AgentWorkspace, WorkspaceError
+from .agent_workspace import AgentWorkspace, WorkspaceError, windows_retry_commands
 from backend.shared.engine.llm_client import ChatResult, LLMClient, LLMError
 
 
@@ -526,6 +526,11 @@ class CodingAgent:
             guidance.append("关联需求：" + "、".join(str(item) for item in task["requirement_ids"][:30]))
         if task.get("design_ids"):
             guidance.append("关联设计：" + "、".join(str(item) for item in task["design_ids"][:30]))
+        if platform.system() == "Windows":
+            guidance.append(
+                "run_command 使用 Windows cmd.exe。每次只运行一条命令，不用分号拼接、$? 或 Bash 语法。"
+                "退出码由工具返回。收到 retry_commands 时逐条原样重试，逐条保留原 acceptance_ids。"
+            )
         guidance_text = "\n".join(guidance) or "（任务只给出了简要说明和验收标准）"
 
         if self.mode == "execute":
@@ -997,7 +1002,9 @@ def normalize_verification(
         else:
             unknown_ids.append(identifier)
 
+    history: dict[str, list[dict]] = {identifier: [] for identifier in reports}
     observed: dict[str, dict[tuple, dict]] = {identifier: {} for identifier in reports}
+    pending: dict[str, set[str]] = {identifier: set() for identifier in reports}
     for event in tool_events:
         tool = event["tool"]
         if tool not in {"run_command", "read_file"}:
@@ -1018,8 +1025,19 @@ def normalize_verification(
             passed = event["ok"] and bool(str(result.get("content") or "").strip())
         for identifier in identifiers:
             if isinstance(identifier, str) and identifier in observed:
-                # 同一检查成功重试可替代失败记录，其他检查的失败仍保留。
-                observed[identifier][key] = {**event, "passed": passed}
+                record = {**event, "passed": passed}
+                history[identifier].append(record)
+                if tool == "run_command":
+                    # Only a preflight rejection can be retried as separate scripts.
+                    # An actual exit code, timeout or policy rejection remains binding.
+                    retry = result.get("retry_commands")
+                    if (retry and not event["ok"] and result.get("exit_code") is None
+                            and not result.get("timed_out") and retry == windows_retry_commands(key[1])):
+                        pending[identifier].update(retry)
+                        continue
+                    if passed:
+                        pending[identifier].discard(key[1])
+                observed[identifier][key] = record
 
     checks = []
     for criterion in acceptance_checks:
@@ -1039,6 +1057,8 @@ def normalize_verification(
                 reason = "未提交该 ID 的验收结果。"
             elif len(reports_for_id) > 1:
                 reason = "同一验收 ID 被重复提交。"
+            elif pending[identifier]:
+                reason = "以下命令尚未逐条复测通过：" + "、".join(sorted(pending[identifier]))
             elif not relevant:
                 reason = "没有绑定到该 ID 的实际检查。"
             elif any(not event["passed"] for event in relevant):
@@ -1052,7 +1072,7 @@ def normalize_verification(
             "item": criterion["text"] or identifier,
             "passed": not reason,
             "evidence": str(report.get("evidence") or ""),
-            "tool_evidence": evidence,
+            "tool_evidence": history[identifier],
             "error": reason,
         })
 

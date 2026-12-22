@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -78,6 +79,21 @@ def _decode_output(raw: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
+
+
+def windows_retry_commands(command: str) -> list[str]:
+    """Recognize only simple script chains, never split quoted code or execute it."""
+    if platform.system() != "Windows" or ";" not in command:
+        return []
+    scripts = []
+    for part in command.strip().rstrip(";").split(";"):
+        part = part.strip()
+        if scripts and re.fullmatch(r'echo "(?:EXIT=)?\$\?"', part):
+            continue
+        if not re.fullmatch(r"(?:python(?:3|\.exe)?|py|node) [\w./\\-]+\.(?:py|js|cjs|mjs)", part):
+            return []
+        scripts.append(part)
+    return scripts
 
 
 class AgentWorkspace:
@@ -380,6 +396,13 @@ class AgentWorkspace:
         reason = self._dangerous_reason(command, allow_install=self.allow_install)
         if reason:
             raise WorkspaceError(reason)
+        retry = windows_retry_commands(command)
+        if retry:
+            return {
+                "ok": False, "command": command, "exit_code": None, "timed_out": False,
+                "error": "Windows cmd.exe 不支持用分号串联命令。未执行，请逐条调用 run_command，保留原验收 ID。",
+                "retry_commands": retry,
+            }
         limit = float(timeout or self.command_timeout)
         limit = max(1.0, min(limit, 1800.0))
         started = time.perf_counter()
