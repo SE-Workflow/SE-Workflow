@@ -145,6 +145,58 @@ def _redact_text(text: str, secrets: list[str]) -> str:
     return value
 
 
+def _redact_failed_tool(tool: Any, secrets: list[str]) -> dict | None:
+    if not isinstance(tool, dict):
+        return None
+    return {
+        **tool,
+        "command": _redact_text(str(tool.get("command") or ""), secrets),
+        "path": _redact_text(str(tool.get("path") or ""), secrets),
+        "output_preview": _redact_text(str(tool.get("output_preview") or ""), secrets),
+    }
+
+
+def _downstream_tasks(session: dict, task_id: str) -> list[str]:
+    """All direct/indirect dependents of task_id, in execution order."""
+    children: dict[str, list[str]] = {}
+    for child, parents in (session.get("predecessors") or {}).items():
+        for parent in parents or []:
+            children.setdefault(parent, []).append(child)
+    visited = {task_id}
+    queue = list(children.get(task_id, []))
+    while queue:
+        current = queue.pop(0)
+        if current in visited:
+            continue
+        visited.add(current)
+        queue.extend(children.get(current, []))
+    order = session.get("order") or []
+    return [item for item in order if item in visited and item != task_id]
+
+
+def _human_options(blocked_downstream: list[str]) -> list[dict]:
+    skip_description = "跳过当前任务，后续依赖它的任务将标记为阻塞。"
+    if blocked_downstream:
+        skip_description += "具体阻塞任务：" + "、".join(blocked_downstream) + "。"
+    return [
+        {
+            "id": "retry",
+            "label": "重试当前任务",
+            "description": "重新创建一个执行 Agent 会话，带着上次验收反馈继续尝试。",
+        },
+        {
+            "id": "skip",
+            "label": "跳过并继续",
+            "description": skip_description,
+        },
+        {
+            "id": "abort",
+            "label": "终止执行",
+            "description": "停止本次执行，保留已经完成的任务结果。",
+        },
+    ]
+
+
 def _plan_design_context(plan: dict) -> str:
     """从 TaskPlan 的来源上下文提取设计规格，供代码 Agent 参考架构与约束。"""
     decomposition = plan.get("task_decomposition") if isinstance(plan, dict) else None
@@ -641,6 +693,35 @@ class AgentExecutionManager:
             return session, "saved"
         return None
 
+    def latest_resumable_run(self, plan_id: str, settings) -> str | None:
+        """Find the newest saved run eligible for resume (including after a restart)."""
+        root = self._workspace_root_for(settings).expanduser().resolve() / safe_path_segment(plan_id)
+        if not root.is_dir():
+            return None
+        candidates: list[tuple[float, str]] = []
+        try:
+            for path in root.glob("*.execution.json"):
+                run_id = path.name[: -len(".execution.json")]
+                if not RUN_ID_PATTERN.fullmatch(run_id):
+                    continue
+                try:
+                    if path.resolve() != path:
+                        continue
+                    session = json.loads(path.read_text(encoding="utf-8"))
+                    mtime = path.stat().st_mtime
+                except (OSError, ValueError, RuntimeError):
+                    continue
+                if (
+                    isinstance(session, dict)
+                    and session.get("run_id") == run_id
+                    and session.get("plan_id") == plan_id
+                    and self.can_resume(session, "saved")
+                ):
+                    candidates.append((mtime, run_id))
+        except OSError:
+            return None
+        return max(candidates)[1] if candidates else None
+
     @staticmethod
     def can_retry_archive(session: dict, record_source: str) -> bool:
         status = (session.get("deliverable") or {}).get("status")
@@ -958,6 +1039,8 @@ class AgentExecutionManager:
             return
 
         local_retries = 0
+        evidence_failure_streak = 0
+        previous_failed_ids: set[str] = set()
         while True:
             if cancel.is_set():
                 return
@@ -1153,6 +1236,25 @@ class AgentExecutionManager:
             if cancel.is_set():
                 return
             passed = bool(verification and verification.get("passed"))
+            failed_ids = {
+                str(check.get("acceptance_id") or "")
+                for check in (verification or {}).get("checks") or []
+                if not check.get("passed")
+            }
+            evidence_mismatch = bool(
+                (verification or {}).get("raw_passed")
+                and not passed
+                and not verification_error
+                and failed_ids
+            )
+            if evidence_mismatch and failed_ids == previous_failed_ids:
+                evidence_failure_streak += 1
+            elif evidence_mismatch:
+                evidence_failure_streak = 1
+            else:
+                evidence_failure_streak = 0
+            previous_failed_ids = failed_ids
+            evidence_breaker = evidence_failure_streak >= 2
             duration_ms = int((time.perf_counter() - started_perf) * 1000)
             self._record_attempt(
                 plan_id,
@@ -1174,7 +1276,7 @@ class AgentExecutionManager:
                 if cancel.is_set():
                     return
                 max_retries = int(getattr(settings, "agent_max_retries", 2))
-                if local_retries < max_retries:
+                if local_retries < max_retries and not evidence_breaker:
                     local_retries += 1
                     with self._lock:
                         session = self._sessions.get(plan_id)
@@ -1209,6 +1311,7 @@ class AgentExecutionManager:
                     verification,
                     attempt_no,
                     local_retries,
+                    evidence_breaker=evidence_breaker,
                 )
                 return
 
@@ -1283,6 +1386,8 @@ class AgentExecutionManager:
         verification: dict | None,
         attempt_no: int,
         local_retries: int,
+        *,
+        evidence_breaker: bool = False,
     ) -> None:
         with self._lock:
             session = self._sessions.get(plan_id)
@@ -1291,9 +1396,53 @@ class AgentExecutionManager:
             task = session["tasks"][task_id]
             checks = list((verification or {}).get("checks") or [])
             failed = [check for check in checks if not check.get("passed")]
-            problem = " / ".join(
-                f"{check.get('item')}: {check.get('error') or '未通过'}" for check in failed
-            ) or (verification or {}).get("summary") or "验收未通过"
+            secrets = self._secrets(self._plan_settings_for(plan_id) or object())
+            raw_passed = bool((verification or {}).get("raw_passed"))
+            summary = str((verification or {}).get("summary") or "").strip()
+            problem = (
+                summary
+                or " / ".join(
+                    str(check.get("error") or check.get("item") or "未通过")[:120]
+                    for check in failed[:3]
+                )
+                or "验收未通过"
+            )[:240]
+            problem = _redact_text(problem, secrets)
+            if evidence_breaker:
+                headline = (
+                    "独立验收已判定通过，但证据校验连续失败，"
+                    "已停止自动返工避免继续消耗 Token"
+                )
+                category = "evidence_validation_breaker"
+                detail = (
+                    "连续 2 次独立验收均判定通过，但同一批验收项未通过平台证据校验；"
+                    "已提前停止自动返工。请检查下方失败命令与证据，或选择重试。"
+                )
+            elif raw_passed and failed:
+                headline = f"独立验收已判定通过，但 {len(failed)} 条验收项未通过证据校验"
+                category = "evidence_validation_failed"
+                detail = "自动返工未解决证据校验冲突，请查看下方具体失败命令与退出码。"
+            elif failed:
+                headline = f"独立验收未通过（{len(failed)} 条验收项失败）"
+                category = "verification_failed"
+                detail = "自动返工未通过独立验收，请查看下方失败项与工具证据。"
+            else:
+                headline = "执行或验收未能完成"
+                category = "verification_failed"
+                detail = "自动返工仍未得到有效验收结果。"
+            detail += (
+                f" 自动返工 {local_retries} 次，任务累计尝试 {attempt_no} 次。"
+            )
+            failed_checks = [
+                {
+                    "acceptance_id": check.get("acceptance_id"),
+                    "item": _redact_text(str(check.get("item") or ""), secrets),
+                    "error": _redact_text(str(check.get("error") or "未通过"), secrets),
+                    "failed_tool": _redact_failed_tool(check.get("failed_tool"), secrets),
+                }
+                for check in failed
+            ]
+            blocked_downstream = _downstream_tasks(session, task_id)
             task["status"] = "waiting_human"
             task["failure_count"] = local_retries
             task["verification"] = verification
@@ -1302,7 +1451,7 @@ class AgentExecutionManager:
                 "output": str((agent_result.final or {}).get("notes") or "") if agent_result is not None else "",
                 "artifacts": [],
                 "checks": checks,
-                "error": _redact_text(problem, self._secrets(self._plan_settings_for(plan_id) or object())),
+                "error": problem,
                 "needs_human": True,
                 "agent": task["agent_name"],
                 "mode": "agent",
@@ -1314,36 +1463,21 @@ class AgentExecutionManager:
             session["human"] = {
                 "task_id": task_id,
                 "task_name": task["name"],
-                "problem": _redact_text(str(problem), self._secrets(self._plan_settings_for(plan_id) or object())),
-                "detail": "自动返工 "
-                + str(local_retries)
-                + " 次后仍未通过独立验收（任务累计尝试 "
-                + str(attempt_no)
-                + " 次）。",
+                "headline": headline,
+                "category": category,
+                "raw_passed": raw_passed,
+                "problem": problem,
+                "detail": detail,
+                "failed_checks": failed_checks,
+                "blocked_downstream": blocked_downstream,
                 "attempts": attempt_no,
-                "options": [
-                    {
-                        "id": "retry",
-                        "label": "重试当前任务",
-                        "description": "重新创建一个执行 Agent 会话，带着上次验收反馈继续尝试。",
-                    },
-                    {
-                        "id": "skip",
-                        "label": "跳过并继续",
-                        "description": "跳过当前任务，后续依赖它的任务将标记为阻塞。",
-                    },
-                    {
-                        "id": "abort",
-                        "label": "终止执行",
-                        "description": "停止本次执行，保留已经完成的任务结果。",
-                    },
-                ],
+                "options": _human_options(blocked_downstream),
                 "created_at": _now(),
             }
             self._event(
                 session,
                 "需要人工干预",
-                f"{task_id} 自动返工 {local_retries} 次仍未通过独立验收。",
+                f"{task_id} {headline}。",
                 kind="status",
                 task_id=task_id,
                 attempt=attempt_no,
@@ -1369,6 +1503,15 @@ class AgentExecutionManager:
             settings = self._plan_settings_for(plan_id)
             secrets = self._secrets(settings) if settings is not None else []
             detail = _redact_text(str(detail), secrets)
+            status_match = re.search(r"HTTP\s*(\d{3})|\b(40[0-9]|429|50[0-9])\b", detail)
+            http_code = next((group for group in status_match.groups() if group), "") if status_match else ""
+            short_problem = _redact_text(str(problem), secrets)[:240]
+            headline = (
+                f"模型接口调用失败（HTTP {http_code}）"
+                if http_code
+                else (short_problem or "执行 Agent 调用失败")
+            )
+            blocked_downstream = _downstream_tasks(session, task_id)
             task["status"] = "waiting_human"
             task["result"] = {
                 "summary": "执行 Agent 调用失败，需要人工处理。",
@@ -1387,14 +1530,15 @@ class AgentExecutionManager:
             session["human"] = {
                 "task_id": task_id,
                 "task_name": task["name"],
-                "problem": problem,
+                "headline": headline,
+                "category": "llm_error",
+                "raw_passed": False,
+                "problem": short_problem,
                 "detail": detail,
+                "failed_checks": [],
+                "blocked_downstream": blocked_downstream,
                 "attempts": attempt or task["attempts"],
-                "options": [
-                    {"id": "retry", "label": "重试当前任务", "description": "重新创建执行 Agent 会话再试。"},
-                    {"id": "skip", "label": "跳过并继续", "description": "跳过当前任务，后续依赖任务将阻塞。"},
-                    {"id": "abort", "label": "终止执行", "description": "停止本次执行。"},
-                ],
+                "options": _human_options(blocked_downstream),
                 "created_at": _now(),
             }
             self._event(
@@ -1431,17 +1575,19 @@ class AgentExecutionManager:
                         "mode": "agent",
                         "verified": False,
                     }
+                    blocked_downstream = _downstream_tasks(session, current)
                     session["human"] = {
                         "task_id": current,
                         "task_name": task["name"],
+                        "headline": "Agent 执行运行时异常",
+                        "category": "runtime_error",
+                        "raw_passed": False,
                         "problem": "Agent 执行运行时异常",
                         "detail": message,
+                        "failed_checks": [],
+                        "blocked_downstream": blocked_downstream,
                         "attempts": task.get("attempts", 0),
-                        "options": [
-                            {"id": "retry", "label": "重试当前任务", "description": "重新执行当前任务。"},
-                            {"id": "skip", "label": "跳过并继续", "description": "跳过当前任务。"},
-                            {"id": "abort", "label": "终止执行", "description": "停止本次执行。"},
-                        ],
+                        "options": _human_options(blocked_downstream),
                         "created_at": _now(),
                     }
                     session["status"] = "waiting_human"

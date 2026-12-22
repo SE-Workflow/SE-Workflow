@@ -7,6 +7,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExecutionIsland } from './ExecutionIsland'
+import type { ExecutionState } from '../api/execution'
 import { theme } from '../theme'
 import {
   agentExecutionFixture,
@@ -42,6 +43,7 @@ interface TestWindow extends Window {
     startExecution: ReturnType<typeof vi.fn>
     stopExecution: ReturnType<typeof vi.fn>
     decideHuman: ReturnType<typeof vi.fn>
+    resumeExecution: ReturnType<typeof vi.fn>
   }
 }
 
@@ -49,6 +51,7 @@ function setBridge(execution: unknown, selectedNodeId = 'T01') {
   const startExecution = vi.fn().mockResolvedValue(undefined)
   const stopExecution = vi.fn().mockResolvedValue(undefined)
   const decideHuman = vi.fn().mockResolvedValue(undefined)
+  const resumeExecution = vi.fn().mockResolvedValue(undefined)
   ;(window as TestWindow).__SE_WORKFLOW__ = {
     state: {
       selectedNodeId,
@@ -63,8 +66,9 @@ function setBridge(execution: unknown, selectedNodeId = 'T01') {
     startExecution,
     stopExecution,
     decideHuman,
+    resumeExecution,
   }
-  return { startExecution, stopExecution, decideHuman }
+  return { startExecution, stopExecution, decideHuman, resumeExecution }
 }
 
 function renderIsland() {
@@ -193,5 +197,76 @@ describe('ExecutionIsland', () => {
     await userEvent.setup().click(approve)
 
     expect(screen.getByText('请填写 reviewer 和 scope')).toBeInTheDocument()
+  })
+
+  it('shows structured evidence failure details and blocked downstream tasks', async () => {
+    const evidenceHuman: ExecutionState = {
+      ...agentExecutionFixture,
+      status: 'waiting_human',
+      human: {
+        task_id: 'T09',
+        task_name: '性能验收',
+        headline: '独立验收已判定通过，但证据校验连续失败，已停止自动返工避免继续消耗 Token',
+        category: 'evidence_validation_breaker',
+        raw_passed: true,
+        problem: '以下验收项未通过证据校验：local:T09:01。',
+        detail: '连续 2 次独立验收均判定通过，但同一批验收项未通过平台证据校验。',
+        attempts: 9,
+        failed_checks: [
+          {
+            acceptance_id: 'local:T09:01',
+            item: 'Given 计数器已启动 When 运行脚本 Then 通过',
+            error: "绑定检查失败（第 3 轮 run_command，exit_code=255）：python tools/verify_nfr001.py 2>&1 | tail -40 — 'tail' 不是内部或外部命令",
+            failed_tool: {
+              tool: 'run_command',
+              turn: 3,
+              exit_code: 255,
+              command: 'python tools/verify_nfr001.py 2>&1 | tail -40',
+              output_preview: "'tail' 不是内部或外部命令",
+            },
+          },
+        ],
+        blocked_downstream: ['T16', 'T17', 'T20'],
+        options: [
+          { id: 'retry', label: '重试当前任务' },
+          {
+            id: 'skip',
+            label: '跳过并继续',
+            description: '具体阻塞任务：T16、T17、T20。',
+          },
+        ],
+      },
+    }
+    setBridge(evidenceHuman)
+    mockApi(executionContextAgentFixture)
+    renderIsland()
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('证据校验连续失败')
+    expect(dialog).toHaveTextContent('独立验收 Agent 已判定通过，卡在平台证据校验环节')
+    expect(dialog).toHaveTextContent('local:T09:01')
+    expect(dialog).toHaveTextContent('exit_code=255')
+    expect(dialog).toHaveTextContent('查看验收标准原文')
+    expect(dialog).toHaveTextContent('若选择跳过，将会阻塞以下任务：T16、T17、T20')
+    expect(dialog).toHaveTextContent('具体阻塞任务：T16、T17、T20')
+  })
+
+  it('resumes unfinished tasks from the existing run', async () => {
+    const bridge = setBridge({
+      ...agentExecutionFixture,
+      status: 'cancelled',
+    })
+    mockApi(executionContextAgentFixture)
+    renderIsland()
+
+    const resume = await screen.findByRole('button', {
+      name: '继续执行未完成任务（保留已完成）',
+    })
+    expect(
+      screen.getByRole('button', { name: '重新开始（全量）' }),
+    ).toBeInTheDocument()
+    await userEvent.setup().click(resume)
+
+    expect(bridge.resumeExecution).toHaveBeenCalledWith('run-agent-1')
   })
 })

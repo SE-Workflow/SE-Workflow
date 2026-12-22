@@ -270,6 +270,7 @@ export function ResultView({
       stopExecution: () => executionController.stop(),
       decideHuman: (option: string, note?: string) =>
         executionController.decideHuman(option, note),
+      resumeExecution: (runId?: string) => executionController.resume(runId),
       loadDocument: () => undefined,
       showToast: (message: string, kind?: string) =>
         notify(message, kind === 'error' ? 'error' : 'success'),

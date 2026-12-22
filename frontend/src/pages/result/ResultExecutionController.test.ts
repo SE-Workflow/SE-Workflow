@@ -134,6 +134,32 @@ describe('ResultExecutionController', () => {
     )
   })
 
+  it('resumes an existing agent run without discarding completed tasks', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ ...runningState, execution_mode: 'agent', status: 'running' }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const { controller, onNotice } = createController()
+    controller.execution = {
+      ...runningState,
+      execution_mode: 'agent',
+      status: 'cancelled',
+    }
+
+    await controller.resume()
+    controller.dispose()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/execution/runs/run-1/resume')
+    expect(init.method).toBe('POST')
+    expect(controller.execution?.status).toBe('running')
+    expect(onNotice).toHaveBeenCalledWith(
+      '已续跑未完成任务，已完成的任务和验收证据会保留',
+      'success',
+    )
+  })
+
   it('advances simulated execution one step at a time', async () => {
     vi.stubGlobal(
       'fetch',

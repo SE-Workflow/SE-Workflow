@@ -2,6 +2,7 @@ import { ApiError } from '../../api/client'
 import {
   decideExecutionHuman,
   getExecution,
+  resumeExecutionRun,
   startExecution,
   stepExecution,
   stopExecution,
@@ -174,6 +175,40 @@ export class ResultExecutionController {
     } catch (error) {
       this.options.onNotice(
         `无法开始执行：${error instanceof Error ? error.message : '网络错误'}`,
+        'error',
+      )
+    }
+  }
+
+  async resume(runId?: string) {
+    if (this.options.readOnly) {
+      this.options.onNotice('演示案例为只读回放，不能续跑执行。', 'error')
+      return
+    }
+    const targetRunId = runId || this.execution?.run_id
+    if (!targetRunId) {
+      this.options.onNotice('找不到可续跑的执行记录，请先开始执行。', 'error')
+      return
+    }
+    if (
+      this.execution &&
+      ['running', 'waiting_human'].includes(this.execution.status)
+    ) {
+      this.options.onNotice('当前执行会话尚未结束，请先停止后再续跑。', 'error')
+      return
+    }
+    this.clearTimers()
+    try {
+      const payload = await resumeExecutionRun(targetRunId)
+      this.setExecution(payload)
+      this.options.onNotice(
+        '已续跑未完成任务，已完成的任务和验收证据会保留',
+        'success',
+      )
+      if (payload.status === 'running') this.schedulePoll(300)
+    } catch (error) {
+      this.options.onNotice(
+        `续跑失败：${error instanceof Error ? error.message : '网络错误'}`,
         'error',
       )
     }

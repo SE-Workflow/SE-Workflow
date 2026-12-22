@@ -81,9 +81,48 @@ def _decode_output(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+_SCRIPT_TOKEN = r"(?:python(?:3|\.exe)?|py|node)\s+[\w./\\-]+\.(?:py|js|cjs|mjs)"
+_SIMPLE_SCRIPT = _SCRIPT_TOKEN + r"(?:\s+[\w./\\:=+@%,-]+)*"
+_WINDOWS_PIPE_SUFFIX = re.compile(
+    r"\s*(?:2>&1\s*)?\|\s*(?:tail|head|select-object|out-string|more)\b.*$",
+    re.IGNORECASE,
+)
+_WINDOWS_PIPE_RETRY = re.compile(
+    r"^\s*(?P<core>" + _SIMPLE_SCRIPT + r")\s*(?:2>&1\s*)?\|\s*"
+    r"(?P<filter>tail|head|select-object|out-string|more)\b.*$",
+    re.IGNORECASE,
+)
+
+
+def core_command(command: str) -> str:
+    """Strip a read-only truncation pipe / 2>&1 suffix to get the core command."""
+    return _WINDOWS_PIPE_SUFFIX.sub("", str(command or "")).strip()
+
+
+def core_script(command: str) -> str:
+    """Extract the interpreter + script path from a command string."""
+    match = re.search(_SCRIPT_TOKEN, str(command or ""), re.IGNORECASE)
+    return match.group(0).strip() if match else ""
+
+
+def windows_pipe_retry(command: str) -> tuple[str, str] | None:
+    """Recognize Unix/PowerShell truncation pipes rejected by Windows cmd.exe."""
+    if platform.system() != "Windows":
+        return None
+    match = _WINDOWS_PIPE_RETRY.match(str(command or ""))
+    if not match:
+        return None
+    return match.group("core").strip(), match.group("filter")
+
+
 def windows_retry_commands(command: str) -> list[str]:
-    """Recognize only simple script chains, never split quoted code or execute it."""
-    if platform.system() != "Windows" or ";" not in command:
+    """Recognize only simple script chains or truncation pipes, never split quoted code."""
+    if platform.system() != "Windows":
+        return []
+    pipe = windows_pipe_retry(command)
+    if pipe:
+        return [pipe[0]]
+    if ";" not in command:
         return []
     scripts = []
     for part in command.strip().rstrip(";").split(";"):
@@ -398,9 +437,20 @@ class AgentWorkspace:
             raise WorkspaceError(reason)
         retry = windows_retry_commands(command)
         if retry:
+            pipe = windows_pipe_retry(command)
+            if pipe:
+                message = (
+                    f"Windows cmd.exe 不支持 '{pipe[1]}' 截断管道，未执行。"
+                    f"请直接运行核心命令并保留原 acceptance_ids：{pipe[0]}"
+                )
+            else:
+                message = (
+                    "Windows cmd.exe 不支持用分号串联命令。未执行，"
+                    "请逐条调用 run_command，保留原验收 ID。"
+                )
             return {
                 "ok": False, "command": command, "exit_code": None, "timed_out": False,
-                "error": "Windows cmd.exe 不支持用分号串联命令。未执行，请逐条调用 run_command，保留原验收 ID。",
+                "error": message,
                 "retry_commands": retry,
             }
         limit = float(timeout or self.command_timeout)

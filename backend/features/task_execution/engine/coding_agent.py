@@ -21,7 +21,13 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from backend.shared.config import AGENTS
-from .agent_workspace import AgentWorkspace, WorkspaceError, windows_retry_commands
+from .agent_workspace import (
+    AgentWorkspace,
+    WorkspaceError,
+    core_command,
+    core_script,
+    windows_retry_commands,
+)
 from backend.shared.engine.llm_client import ChatResult, LLMClient, LLMError
 
 
@@ -1139,6 +1145,77 @@ class CodingAgent:
         return redact_value(value, self.secrets)
 
 
+_SHELL_SYNTAX_MARKERS = (
+    "不是内部或外部命令",
+    "系统找不到指定的命令",
+    "not recognized as an internal or external command",
+    "'tail' is not recognized",
+    "'head' is not recognized",
+    "'select-object' is not recognized",
+)
+
+
+def _shell_syntax_error(result: dict) -> bool:
+    """Only shell-layer syntax/pipe errors may be superseded by a core rerun."""
+    if not isinstance(result, dict):
+        return False
+    if result.get("exit_code") == 255:
+        return True
+    text = str(result.get("output") or result.get("error") or "")
+    lowered = text.lower()
+    return any(
+        (marker in text if not marker.isascii() else marker in lowered)
+        for marker in _SHELL_SYNTAX_MARKERS
+    )
+
+
+def _failed_tool_info(event: dict) -> dict:
+    args = event.get("args") or {}
+    result = event.get("result") or {}
+    output = str(result.get("output") or result.get("error") or "").strip()
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    snippet = _preview(" | ".join(lines[-3:] or lines[:3]), 240) if lines else ""
+    return {
+        "tool": event.get("tool"),
+        "turn": event.get("turn"),
+        "exit_code": result.get("exit_code"),
+        "timed_out": bool(result.get("timed_out")),
+        "command": _preview(str(args.get("command") or ""), 240)
+        if event.get("tool") == "run_command"
+        else "",
+        "path": str(args.get("path") or ""),
+        "output_preview": snippet,
+    }
+
+
+def _failed_event_reason(event: dict) -> str:
+    tool = event.get("tool")
+    args = event.get("args") or {}
+    result = event.get("result") or {}
+    parts = []
+    if event.get("turn") is not None:
+        parts.append(f"第 {event['turn']} 轮")
+    parts.append(str(tool))
+    if tool == "run_command":
+        code = result.get("exit_code")
+        parts.append(f"exit_code={code}" if code is not None else "命令未返回退出码")
+        if result.get("timed_out"):
+            parts.append("超时")
+        if result.get("retry_commands"):
+            parts.append("预检拦截")
+        target = _preview(str(args.get("command") or "").strip(), 200)
+    else:
+        target = str(args.get("path") or "").strip()
+        if args.get("start_line") or args.get("end_line"):
+            target += f":{args.get('start_line') or 1}-{args.get('end_line') or ''}"
+        target = _preview(target, 200)
+    snippet = _failed_tool_info(event)["output_preview"]
+    return (
+        f"绑定检查失败（{' '.join(parts)}）：{target}"
+        + (f" — {snippet}" if snippet else "")
+    )
+
+
 def normalize_verification(
     final: dict,
     acceptance_checks: list[dict],
@@ -1191,7 +1268,35 @@ def normalize_verification(
                         continue
                     if passed:
                         pending[identifier].discard(key[1])
+                        script = core_script(key[1])
+                        if script:
+                            pending[identifier].discard(script)
                 observed[identifier][key] = record
+
+    # A shell-layer pipe/syntax error (e.g. cmd.exe `2>&1 | tail -40`) is not a
+    # business failure: if the same ID later passed the underlying core script,
+    # that success supersedes the stale failure while history keeps full audit.
+    notes: dict[str, list[str]] = {identifier: [] for identifier in reports}
+    for identifier, entries in history.items():
+        last_success: dict[str, int] = {}
+        for index, record in enumerate(entries):
+            if record["tool"] == "run_command" and record["passed"]:
+                script = core_script(str(record["args"].get("command") or ""))
+                if script:
+                    last_success[script] = index
+        superseded = []
+        for index, record in enumerate(entries):
+            if record["passed"] or record["tool"] != "run_command":
+                continue
+            command = str(record["args"].get("command") or "")
+            core = core_command(command)
+            script = core_script(command)
+            success_index = last_success.get(script) if core and script else None
+            if success_index is not None and success_index > index and _shell_syntax_error(record["result"]):
+                superseded.append(("run_command", command))
+                notes[identifier].append(f"壳层语法错误已由核心命令复测覆盖：{core}")
+        for key in superseded:
+            observed[identifier].pop(key, None)
 
     checks = []
     for criterion in acceptance_checks:
@@ -1214,19 +1319,27 @@ def normalize_verification(
             elif pending[identifier]:
                 reason = "以下命令尚未逐条复测通过：" + "、".join(sorted(pending[identifier]))
             elif not relevant:
-                reason = "没有绑定到该 ID 的实际检查。"
+                reason = (
+                    "没有绑定到该 ID 的实际命令检查（该验收标准要求 run_command 证据）。"
+                    if criterion.get("requires_command")
+                    else "没有绑定到该 ID 的实际检查。"
+                )
             elif any(not event["passed"] for event in relevant):
-                reason = "绑定到该 ID 的检查未通过，请查看工具结果。"
+                first_failed = next(event for event in relevant if not event["passed"])
+                reason = _failed_event_reason(first_failed)
             elif report.get("passed") is not True:
                 reason = str(report.get("error") or "验收未通过。")
             elif not str(report.get("evidence") or "").strip():
                 reason = "验收缺少实际观察结果说明。"
+        failed_events = [event for event in relevant if not event["passed"]]
         checks.append({
             "acceptance_id": identifier,
             "item": criterion["text"] or identifier,
             "passed": not reason,
             "evidence": str(report.get("evidence") or ""),
             "tool_evidence": history[identifier],
+            "failed_tool": _failed_tool_info(failed_events[0]) if failed_events else None,
+            "note": "；".join(notes[identifier]),
             "error": reason,
         })
 
@@ -1237,9 +1350,14 @@ def normalize_verification(
     elif not checks:
         summary = summary or "缺少验收标准，无法验收。"
     elif raw_passed:
-        failed = [check["acceptance_id"] for check in checks if not check["passed"]]
-        if failed:
-            summary = f"以下验收项未通过证据校验：{', '.join(failed)}。"
+        failed_checks = [check for check in checks if not check["passed"]]
+        if failed_checks:
+            first_error = next((check["error"] for check in failed_checks if check["error"]), "")
+            summary = (
+                "以下验收项未通过证据校验："
+                + ", ".join(check["acceptance_id"] for check in failed_checks)
+                + ("。" + first_error[:300] if first_error else "。")
+            )
     return {
         "passed": raw_passed and bool(checks) and not unknown_ids and all(check["passed"] for check in checks),
         "summary": summary,

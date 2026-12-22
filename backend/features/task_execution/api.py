@@ -247,6 +247,11 @@ def create_blueprint(
                     and not demo_locked
                 ),
                 "approval": (plan.get("meta") or {}).get("approval"),
+                "resumable_run_id": (
+                    AGENT_EXECUTION_MANAGER.latest_resumable_run(plan_id, settings)
+                    if settings.execution_backend == "agent" and not demo_locked
+                    else None
+                ),
             }
         )
 

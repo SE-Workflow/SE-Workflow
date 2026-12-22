@@ -53,6 +53,7 @@ interface WorkflowBridge {
   ) => Promise<unknown> | unknown
   stopExecution?: () => Promise<unknown> | unknown
   decideHuman?: (option: string, note?: string) => Promise<unknown> | unknown
+  resumeExecution?: (runId?: string) => Promise<unknown> | unknown
 }
 
 interface WorkflowWindow extends Window {
@@ -85,10 +86,20 @@ function backendLabel(backend: string) {
 
 function humanAttemptsText(execution: ExecutionState, human: {
   attempts?: number
+  category?: string
 }) {
-  return isAgentExecution(execution)
-    ? `当前任务已累计尝试 ${human.attempts || 1} 次，仍未通过独立验收。请选择下一步：`
-    : `系统已连续自我调整 ${human.attempts || 3} 次，仍未解决。请选择下一步：`
+  if (isAgentExecution(execution)) {
+    if (human.category === 'llm_error' || human.category === 'runtime_error') {
+      return `当前任务已累计尝试 ${human.attempts || 1} 次，执行调用失败。请选择下一步：`
+    }
+    return `当前任务已累计尝试 ${human.attempts || 1} 次，仍未通过独立验收。请选择下一步：`
+  }
+  return `系统已连续自我调整 ${human.attempts || 3} 次，仍未解决。请选择下一步：`
+}
+
+function shortText(value: string | undefined, limit = 160) {
+  const text = (value || '').trim()
+  return text.length > limit ? `${text.slice(0, limit)}…` : text
 }
 
 export function ExecutionIsland({
@@ -211,6 +222,17 @@ export function ExecutionIsland({
 
   const executionAgent = isAgentExecution(execution)
   const executionRunId = execution?.run_id
+  const resumableRunId = executionRunId || context?.resumable_run_id || ''
+  const resumableStatus =
+    execution?.status || (context?.resumable_run_id ? 'interrupted' : '')
+  const resumable = Boolean(
+    executionAgent &&
+      resumableRunId &&
+      !context?.demo_locked &&
+      ['cancelled', 'failed', 'completed_with_issues', 'interrupted'].includes(
+        resumableStatus,
+      ),
+  )
   const executionActive =
     execution?.status === 'running' ||
     execution?.status === 'waiting_human'
@@ -293,6 +315,18 @@ export function ExecutionIsland({
     },
     [humanNote],
   )
+
+  const handleResume = useCallback(async () => {
+    if (actionBusy) return
+    const bridge = getBridge()
+    if (!bridge?.resumeExecution) return
+    setActionBusy(true)
+    try {
+      await bridge.resumeExecution(resumableRunId || undefined)
+    } finally {
+      setActionBusy(false)
+    }
+  }, [actionBusy, resumableRunId])
 
   const handleApprove = useCallback(async () => {
     if (approving) return
@@ -483,13 +517,26 @@ export function ExecutionIsland({
               useFlexGap
               sx={{ mt: 2, alignItems: 'center', flexWrap: 'wrap' }}
             >
-              {!startHidden && (
+              {resumable && (
                 <Button
                   variant="contained"
+                  onClick={() => void handleResume()}
+                  disabled={actionBusy || Boolean(context?.execution_block) || Boolean(context?.execution_gate)}
+                >
+                  继续执行未完成任务（保留已完成）
+                </Button>
+              )}
+              {!startHidden && (
+                <Button
+                  variant={resumable ? 'outlined' : 'contained'}
                   onClick={() => void handleStart()}
                   disabled={startDisabled}
                 >
-                  {execution ? '▶ 再次执行' : '▶ 开始执行'}
+                  {execution
+                    ? resumable
+                      ? '重新开始（全量）'
+                      : '▶ 再次执行'
+                    : '▶ 开始执行'}
                 </Button>
               )}
               {!stopHidden && (
@@ -588,27 +635,127 @@ export function ExecutionIsland({
       <Dialog
         open={humanModalOpen && Boolean(human)}
         onClose={() => setHumanModalOpen(false)}
-        maxWidth="sm"
+        maxWidth="md"
         fullWidth
       >
         {human && (
           <>
             <DialogTitle>需要人工干预</DialogTitle>
-            <DialogContent>
+            <DialogContent dividers>
               <Typography variant="overline" color="primary" component="p">
                 {human.task_id || ''} · {human.task_name || ''}
               </Typography>
               <Typography variant="h6" component="h3" sx={{ fontWeight: 650 }}>
-                {human.problem || '执行遇到无法自动解决的冲突'}
+                {human.headline || shortText(human.problem, 120) || '执行遇到无法自动解决的冲突'}
               </Typography>
+              {human.raw_passed === true && (
+                <Alert severity="warning" sx={{ mt: 1.5 }}>
+                  独立验收 Agent 已判定通过，卡在平台证据校验环节
+                  {human.category === 'evidence_validation_breaker'
+                    ? '，已停止自动返工以避免继续消耗 Token'
+                    : ''}
+                  。
+                </Alert>
+              )}
               {human.detail && (
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1.25 }}>
                   {human.detail}
                 </Typography>
               )}
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
                 {humanAttemptsText(execution || { status: 'waiting_human' }, human)}
               </Typography>
+
+              {human.failed_checks && human.failed_checks.length > 0 ? (
+                <Stack spacing={1.25} sx={{ mt: 2 }}>
+                  {human.failed_checks.map((check, index) => {
+                    const tool = check.failed_tool
+                    const toolSummary = tool
+                      ? [
+                          tool.tool && `工具：${tool.tool}`,
+                          tool.turn != null && `第 ${tool.turn} 轮`,
+                          tool.exit_code != null && `exit_code=${tool.exit_code}`,
+                          tool.timed_out && '超时',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : ''
+                    return (
+                      <Box
+                        key={`${check.acceptance_id || 'check'}-${index}`}
+                        sx={{
+                          p: 1.5,
+                          borderRadius: 1.5,
+                          border: 1,
+                          borderColor: 'divider',
+                          bgcolor: 'background.default',
+                        }}
+                      >
+                        <Typography
+                          component="span"
+                          sx={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 700 }}
+                        >
+                          {check.acceptance_id || `验收项 ${index + 1}`}
+                        </Typography>
+                        <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 600 }}>
+                          {check.error || '未通过'}
+                        </Typography>
+                        {tool && (tool.command || tool.path || tool.output_preview) && (
+                          <Box
+                            component="pre"
+                            sx={{
+                              m: 0,
+                              mt: 1,
+                              p: 1,
+                              borderRadius: 1,
+                              bgcolor: 'grey.100',
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              whiteSpace: 'pre-wrap',
+                              wordBreak: 'break-word',
+                            }}
+                          >
+                            {toolSummary ? `${toolSummary}\n` : ''}
+                            {tool.command || tool.path || ''}
+                            {tool.output_preview ? `\n${tool.output_preview}` : ''}
+                          </Box>
+                        )}
+                        {check.item && (
+                          <Box component="details" sx={{ mt: 1 }}>
+                            <Typography
+                              component="summary"
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ cursor: 'pointer' }}
+                            >
+                              查看验收标准原文
+                            </Typography>
+                            <Typography
+                              variant="body2"
+                              color="text.secondary"
+                              sx={{ mt: 0.5, whiteSpace: 'pre-wrap' }}
+                            >
+                              {check.item}
+                            </Typography>
+                          </Box>
+                        )}
+                      </Box>
+                    )
+                  })}
+                </Stack>
+              ) : (
+                <Typography variant="body2" sx={{ mt: 2 }}>
+                  {human.problem || '执行遇到无法自动解决的冲突'}
+                </Typography>
+              )}
+
+              {human.blocked_downstream && human.blocked_downstream.length > 0 && (
+                <Alert severity="info" sx={{ mt: 2 }}>
+                  若选择跳过，将会阻塞以下任务：
+                  {human.blocked_downstream.join('、')}
+                </Alert>
+              )}
+
               <Stack spacing={1} sx={{ mt: 2 }}>
                 {humanOptions.map((option) => (
                   <Button
