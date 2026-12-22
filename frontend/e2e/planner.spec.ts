@@ -19,7 +19,7 @@ test.describe('planner page', () => {
       '自动识别 Markdown / 交接 JSON',
     )
     await page
-      .getByText('可选：人工验收契约 / 验证计划 / 写域映射（JSON）')
+      .getByText('可选：日历、资源容量、人工验收契约 / 验证计划 / 写域映射（JSON）')
       .click()
     await expect(page.getByLabel('人工验收契约')).toBeVisible()
     await expect(page.getByText('2 个 · 打开后进入任务工作台')).toBeVisible()
@@ -38,7 +38,7 @@ test.describe('planner page', () => {
     await mockPlannerApi(page)
     await page.goto('/tools/planner')
 
-    await page.locator('input[type="file"]').setInputFiles({
+    await page.locator('input[type="file"][aria-label="载入文件"]').setInputFiles({
       name: 'SDD-001.md',
       mimeType: 'text/markdown',
       buffer: Buffer.from('# 软件设计规格 SDD-001\n\n正文'),
