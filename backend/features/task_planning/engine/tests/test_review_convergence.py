@@ -171,7 +171,7 @@ def test_incremental_request(action):
 
 def test_legacy_compatibility():
     assert not parse(Review, REVIEW)["items"]
-    old = json.loads((Path(__file__).parent / "fixtures/legacy-taskplan-v2.json").read_text())
+    old = json.loads((Path(__file__).parent / "fixtures/legacy-taskplan-v2.json").read_text(encoding="utf-8"))
     parse(TaskPlan, old)
     verify(old)
     raw = dict(

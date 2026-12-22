@@ -23,6 +23,27 @@ SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 CAP = rf"{SLUG}(?:/{SLUG})*"
 RID = r"(?:[A-Z][A-Za-z0-9]*-)+\d+(?:-\d+)*"
 
+# Node 在 Windows 上初始化依赖这些系统变量（缺 SystemRoot 会直接 abort）。
+# 只保留非敏感项，避免在调用方清空 os.environ 的测试中泄露密钥给子进程。
+_NODE_SYSTEM_ENV = {
+    key: os.environ[key]
+    for key in (
+        "SystemRoot",
+        "SystemDrive",
+        "windir",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ComSpec",
+        "PATHEXT",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+    )
+    if key in os.environ
+}
+
 
 def digest(value):
     raw = json.dumps(
@@ -526,10 +547,13 @@ def _cli(tree, change):
             )
             dest.parent.mkdir(exist_ok=True, parents=True)
             dest.write_bytes(body.encode())
+        # 在 os.environ 基础上覆盖，而不是整体替换：Windows 上 Node 启动
+        # 依赖 SystemRoot/TEMP 等系统变量，缺失会让 CSPRNG 初始化断言崩溃。
         env = {
+            **_NODE_SYSTEM_ENV,
+            **os.environ,
             "HOME": folder,
             "XDG_CONFIG_HOME": folder,
-            "PATH": os.environ["PATH"],
             "OPENSPEC_TELEMETRY": "0",
             "NO_COLOR": "1",
             "CI": "1",

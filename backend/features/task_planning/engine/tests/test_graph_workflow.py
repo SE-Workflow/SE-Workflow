@@ -387,7 +387,7 @@ def test_same_finish_prefers_less_wait_only_in_new_version():
 
 
 def test_verify_historical_strategy_modes():
-    plan = json.loads((Path(__file__).parent / "fixtures/legacy-taskplan-v2.json").read_text())
+    plan = json.loads((Path(__file__).parent / "fixtures/legacy-taskplan-v2.json").read_text(encoding="utf-8"))
     assert plan["metadata"]["generator_version"] == "spec2plan-model/2.0.0"
     assert "scheduler_strategy" not in plan["schedule"]
     assert "bottleneck_simulations" not in plan["resource_plan"]
