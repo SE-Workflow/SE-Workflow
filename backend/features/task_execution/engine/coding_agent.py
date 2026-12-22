@@ -127,7 +127,63 @@ def _tool_schema(name: str, description: str, properties: dict, required: list[s
     }
 
 
+def _task_design(text: str, task: dict) -> str:
+    """Keep global rules and the relevant requirement/design rows of an M5 handoff."""
+    if len(text) <= 5000:
+        return text
+    refs = set(task.get("requirement_ids") or []) | set(task.get("design_ids") or [])
+    lines = []
+    current = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            current = None
+        req = re.match(r"^- ((?:N?FR)-\d+)\b", line)
+        design = re.match(r"^\|\s*(DES-\d+)\s*\|", line)
+        if req:
+            current = req[1]
+        if line.startswith("  - 验收：") and current and current not in refs:
+            continue
+        if design and design[1] not in refs:
+            line = " | ".join(line.split("|")[1:3]).strip()[:100]
+        elif req and current not in refs:
+            line = line.split("：", 1)[0][:100]
+        lines.append(line)
+    selected = "\n".join(lines)
+    if len(selected) > 9000:
+        selected = selected[:5400] + "\n…\n" + selected[-3600:]
+    if selected != text:
+        selected += f"\n以上为任务摘要。原文共 {len(text)} 字符，可用 read_context 按偏移读取。"
+    return selected
+
+
+def _compact_history(messages: list[dict]) -> None:
+    """Compress older successful reads in the model conversation only."""
+    # Keep the latest batch complete, including parallel native tool results.
+    last = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=0)
+    for message in messages[:last]:
+        text = message.get("content") or ""
+        if message["role"] not in ("user", "tool") or len(text) < 2400:
+            continue
+        if message["role"] == "user" and not text.startswith('{"tool_result":'):
+            continue
+        try:
+            envelope = json.loads(text)
+        except ValueError:
+            continue
+        payload = envelope.get("tool_result") if message["role"] == "user" else envelope
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            continue
+        content = payload.get("content")
+        if isinstance(content, str) and len(content) > 2000:
+            payload["content"] = content[:850] + "\n…（历史摘录，需要时重新读取）…\n" + content[-450:]
+            message["content"] = json.dumps(envelope, ensure_ascii=False)
+
+
 WRITE_TOOLS = [
+    _tool_schema(
+        "read_context", "按字符偏移读取原始设计上下文，每次最多 4000 字符。不能作为验收证据。",
+        {"offset": {"type": "integer", "minimum": 0}}, ["offset"],
+    ),
     _tool_schema(
         "list_files",
         "列出工作区内的文件（相对路径）。先了解已有代码和交付物，再动手。",
@@ -200,7 +256,7 @@ WRITE_TOOLS = [
 VERIFY_TOOLS = []
 for tool in WRITE_TOOLS:
     function = tool["function"]
-    if function["name"] in {"list_files", "search_files"}:
+    if function["name"] in {"list_files", "search_files", "read_context"}:
         VERIFY_TOOLS.append(tool)
     elif function["name"] in {"run_command", "read_file"}:
         parameters = function["parameters"]
@@ -344,6 +400,7 @@ class CodingAgent:
         self._similar_count = 0
         self.commands_run = 0
         self.tool_events: list[dict] = []
+        self._design_context = ""
         self._native_started = False
 
         self.tools = WRITE_TOOLS + [FINISH_TOOL] if mode == "execute" else VERIFY_TOOLS + [VERIFY_FINISH_TOOL]
@@ -368,6 +425,7 @@ class CodingAgent:
                     raise AgentCancelled("用户停止了执行。")
                 turns += 1
                 try:
+                    _compact_history(messages)
                     result = self._call_model(messages)
                 except LLMError as exc:
                     if (
@@ -448,8 +506,9 @@ class CodingAgent:
     def _build_messages(self, task: dict, context: dict, *, feedback: list[dict] | None) -> list[dict]:
         requirement = str(context.get("requirement") or "").strip()
         design_context = str(context.get("design_context") or "").strip()
+        self._design_context = design_context
         design_text = (
-            f"\n项目设计/编排上下文：\n{_truncate(design_context, 14000)}\n"
+            f"\n项目设计/编排上下文：\n{_task_design(design_context, task)}\n"
             if design_context
             else ""
         )
@@ -461,11 +520,14 @@ class CodingAgent:
         workspace_files = self.workspace.list_files(".", max_depth=3, limit=200).get("entries", [])
         files_text = "\n".join(f"- {item}" for item in workspace_files[:200]) or "（工作区为空）"
         plan_lines = []
-        for node in plan if isinstance(plan, list) else []:
-            if not isinstance(node, dict):
-                continue
+        nodes = [n for n in plan if isinstance(n, dict)] if isinstance(plan, list) else []
+        current = next((n for n in nodes if (n.get("id") or n.get("task_id")) == task_id), None)
+        parents = set(current.get("depends_on") or current.get("deps") or []) if current else set()
+        for node in nodes:
             node_id = node.get("id") or node.get("task_id")
             deps = node.get("depends_on") or node.get("deps") or []
+            if current and node_id != task_id and node_id not in parents and task_id not in deps:
+                continue
             plan_lines.append(
                 f"- {node_id}｜{node.get('name') or ''}｜"
                 f"{(node.get('agent_name') or node.get('agent') or '未指派')}｜"
@@ -832,7 +894,13 @@ class CodingAgent:
                 )
             return payload, None
         try:
-            if name == "list_files":
+            if name == "read_context":
+                offset = args.get("offset")
+                if type(offset) is not int or not 0 <= offset < len(self._design_context):
+                    raise WorkspaceError("设计上下文偏移超出范围。")
+                payload = {"ok": True, "offset": offset, "total": len(self._design_context),
+                           "content": self._design_context[offset:offset + 4000]}
+            elif name == "list_files":
                 payload = {"ok": True, **self.workspace.list_files(
                     str(args.get("path") or "."), int(args.get("max_depth") or 2)
                 )}
