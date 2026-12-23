@@ -192,9 +192,10 @@ def _no_artifact_verification(task: dict, agent_result: Any = None) -> dict:
         str(item) for item in (task.get("deliverables") or [])[:6] if str(item).strip()
     ) or "任务要求的交付物"
     next_action = (
-        "下一轮直接使用上方已提供的设计原文摘录、完整验收标准和交付物要求，"
-        f"先把「{deliverables}」写入工作区（长文档先写骨架再分段追加），"
-        "再针对具体缺口补读原文；不要靠切换 read_context 偏移反复翻页，完成后调用 submit_task。"
+        "下一轮禁止先反复读取已有设计文档或切换 read_context 偏移；"
+        "直接使用上方已提供的设计原文摘录、完整验收标准和交付物要求，"
+        f"先落盘「{deliverables}」的入口文件/骨架（长文档或代码先写核心部分再分段补齐），"
+        "再针对具体缺口补读原文，完成后调用 submit_task。"
     )
     return {
         "passed": False,

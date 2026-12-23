@@ -153,6 +153,23 @@ def _task_refs(task: dict) -> set[str]:
 
 _LEADING_ID = re.compile(r"^\s*(?:[-*]\s+((?:N?FR)-\d+)\b|\|\s*(DES-\d+)\s*\|)")
 _CONSTRAINT_LINE = re.compile(r"^\|\s*约束\s*C\d+")
+_COMMAND_FILE = re.compile(r"[\w./\\-]+\.(?:md|py|js|json|html|css|txt|csv|yml|yaml)\b", re.I)
+_READ_ONLY_TOOLS = {"read_file", "run_command", "search_files", "list_files", "read_context"}
+_WRITE_TOOLS_EXEC = {"write_file", "edit_file", "append_file"}
+
+
+def _read_target(name: str, payload: dict) -> str:
+    """Normalize a read-only call target so rotating slices map to one file."""
+    if name == "run_command":
+        command = str(payload.get("command") or "")
+        files = list(dict.fromkeys(_COMMAND_FILE.findall(command)))
+        if files:
+            return "file:" + files[0].replace("\\", "/").lower()
+        return "cmd:" + (core_script(command) or command.strip()[:120].lower())
+    path = payload.get("path")
+    if path:
+        return "file:" + str(path).replace("\\", "/").lower()
+    return name
 
 
 def _leading_id(line: str) -> str:
@@ -525,6 +542,13 @@ class CodingAgent:
         self._context_reads = 0
         self._recent_tools: list[str] = []
         self._context_loop_detected = False
+        self._has_write = False
+        self._pre_write_reads = 0
+        self._pre_write_targets: dict[str, int] = {}
+        self._pre_write_loop_detected = False
+        self._post_write_reads = 0
+        self._post_write_targets: dict[str, int] = {}
+        self._post_write_loop_detected = False
         self._native_started = False
 
         self.tools = WRITE_TOOLS + [FINISH_TOOL] if mode == "execute" else VERIFY_TOOLS + [VERIFY_FINISH_TOOL]
@@ -575,18 +599,52 @@ class CodingAgent:
                     finished = self._consume_native(messages, result, turns)
                 else:
                     finished = self._consume_json(messages, result, turns)
-                if self.mode == "execute" and not finished and self._context_loop_detected:
-                    finished = {
-                        "summary": "执行 Agent 反复读取设计上下文但未生成交付物，已提前停止空转。",
-                        "notes": "read_context 循环保护触发，未生成交付物。",
-                    }
+                if self.mode == "execute" and not finished and (
+                    self._context_loop_detected or self._pre_write_loop_detected
+                    or self._post_write_loop_detected
+                ):
+                    if self._context_loop_detected and not self._has_write:
+                        finished = {
+                            "summary": "执行 Agent 反复读取设计上下文但未生成交付物，已提前停止空转。",
+                            "notes": "read_context 循环保护触发，未生成交付物。",
+                        }
+                    elif self._pre_write_loop_detected and not self._has_write:
+                        finished = {
+                            "summary": (
+                                "执行 Agent 反复读取同一文件但未写出交付物，已提前停止空转；"
+                                "交由独立验收核对当前工作区。"
+                            ),
+                            "notes": "未生成交付物且反复读取同一文件，已停止编码循环。",
+                        }
+                    elif self._post_write_loop_detected and self._has_write:
+                        finished = {
+                            "summary": (
+                                "最后一次有效写入后反复读取或执行检查命令，未继续修改或提交，"
+                                "已停止编码循环，交由独立验收核对当前工作区。"
+                            ),
+                            "notes": "写后重复读取/检查保护触发，未判定验收通过。",
+                        }
+                    else:
+                        finished = {
+                            "summary": "重复读取或重复执行相同检查，停止空转。请独立验收当前工作区，未满足的条件须返工。",
+                            "notes": "重复工具调用保护触发，未判定验收通过。",
+                        }
                 if self.mode == "execute" and not finished and (
                     self._redundant_reads >= 6 or self._redundant_commands >= 4
                 ):
-                    finished = {
-                        "summary": "重复读取或重复执行相同检查，停止空转。请独立验收当前工作区，未满足的条件须返工。",
-                        "notes": "重复工具调用保护触发，未判定验收通过。",
-                    }
+                    if not self._has_write:
+                        finished = {
+                            "summary": (
+                                "执行 Agent 反复读取同一文件但未写出交付物，已提前停止空转；"
+                                "交由独立验收核对当前工作区。"
+                            ),
+                            "notes": "未生成交付物且反复读取同一文件，已停止编码循环。",
+                        }
+                    else:
+                        finished = {
+                            "summary": "重复读取或重复执行相同检查，停止空转。请独立验收当前工作区，未满足的条件须返工。",
+                            "notes": "重复工具调用保护触发，未判定验收通过。",
+                        }
                 if self.cancel_check and self.cancel_check():
                     raise AgentCancelled("用户停止了执行。")
                 if finished is not None:
@@ -757,9 +815,9 @@ class CodingAgent:
                 "\n12. 同一条验证命令成功运行后不要通过追加打印、逐步加长脚本等方式反复执行；需要继续检查时改用稳定命令，并尽快 submit_task。"
                 "\n13. 续跑先核对已有产物，避免重复创建或覆盖已有文件。若只是上次检查命令出错，修正命令并实测即可。"
                 "不要换行号逐段复读已读文件；缺少具体信息时优先 search_files。满足验收标准后立即 submit_task。"
-                "\n14. 若上一轮因反复读取设计上下文且未写出交付物而停止，本轮必须直接使用上方已提供的设计原文摘录、"
-                "完整验收标准和交付物要求先落盘交付物；仅在有明确信息缺口时用 read_context 补读，"
-                "不得仅靠切换 offset 反复翻页。长文档先写骨架再分段追加。"
+                "\n14. 若上一轮因反复读取设计上下文或同一文件且未写出交付物而停止，本轮必须直接使用上方已提供的设计原文摘录、"
+                "完整验收标准和交付物要求先落盘交付物（代码任务先写可运行的入口文件与核心实现，文档任务先写骨架）；"
+                "仅在有明确信息缺口时再按需补读，不得仅靠切换 offset 或行号反复翻页。"
             )
             user = (
                 f"项目需求：\n{_truncate(requirement, 12000) or '（未提供）'}\n\n"
@@ -973,11 +1031,16 @@ class CodingAgent:
     def _track_progress(self, name: str, payload: dict) -> None:
         if self.mode != "execute":
             return
-        if name in {"write_file", "edit_file", "append_file"}:
+        wrote = name in _WRITE_TOOLS_EXEC and bool(payload.get("ok"))
+        if wrote:
+            self._has_write = True
+            self._post_write_reads = 0
+            self._post_write_targets.clear()
+            self._post_write_loop_detected = False
             self._context_reads = 0
             self._recent_tools.clear()
             self._context_loop_detected = False
-        if name in {"write_file", "edit_file", "append_file"} or not payload.get("ok"):
+        if name in _WRITE_TOOLS_EXEC or not payload.get("ok"):
             self._command_results.clear()
             self._seen_lines.clear()
             self._redundant_commands = 0
@@ -1004,18 +1067,45 @@ class CodingAgent:
                 )
         if name != "read_file" or not payload.get("ok") or payload.get("truncated"):
             self._redundant_reads = 0
-            return
-        # Compare actual returned lines, not just arguments: files can change
-        # between calls, and a partially overlapping range may contain new work.
-        seen = self._seen_lines.setdefault(payload["path"], {})
-        lines = dict(enumerate(payload["content"].splitlines(), payload["start_line"]))
-        if not lines or any(seen.get(n) != line for n, line in lines.items()):
-            seen.update(lines)
-            self._redundant_reads = 0
-            return
-        self._redundant_reads += 1
-        if self._redundant_reads >= 2:
-            payload["hint"] = "这些行已读且未变化。请执行必要修改或验证；已完成则立即 submit_task。"
+        else:
+            # Compare actual returned lines, not just arguments: files can change
+            # between calls, and a partially overlapping range may contain new work.
+            seen = self._seen_lines.setdefault(payload["path"], {})
+            lines = dict(enumerate(payload["content"].splitlines(), payload["start_line"]))
+            if not lines or any(seen.get(n) != line for n, line in lines.items()):
+                seen.update(lines)
+                self._redundant_reads = 0
+            else:
+                self._redundant_reads += 1
+                if self._redundant_reads >= 2:
+                    payload["hint"] = "这些行已读且未变化。请执行必要修改或验证；已完成则立即 submit_task。"
+        if not self._has_write and name in _READ_ONLY_TOOLS and payload.get("ok") and not wrote:
+            target = _read_target(name, payload)
+            self._pre_write_reads += 1
+            self._pre_write_targets[target] = self._pre_write_targets.get(target, 0) + 1
+            if self._pre_write_targets[target] >= 3:
+                payload["hint"] = (
+                    "同一文件已多次复读且未写出交付物；上方消息已提供设计原文与验收标准，"
+                    "请立即先写出可运行的入口文件与核心实现，再针对具体缺口补读。"
+                )
+            if self._pre_write_reads >= 10 and max(self._pre_write_targets.values()) >= 5:
+                self._pre_write_loop_detected = True
+        if self._has_write and name in _READ_ONLY_TOOLS and payload.get("ok") and not wrote:
+            # Rotating line ranges or python -c slices produce distinct fingerprints;
+            # normalize them to the inspected file so repeated re-inspection stops.
+            target = _read_target(name, payload)
+            self._post_write_reads += 1
+            self._post_write_targets[target] = self._post_write_targets.get(target, 0) + 1
+            if (
+                self._redundant_reads >= 4
+                or self._redundant_commands >= 3
+                or (self._post_write_reads >= 10 and max(self._post_write_targets.values()) >= 4)
+            ):
+                self._post_write_loop_detected = True
+                payload["hint"] = (
+                    "最后一次有效写入后已反复读取或检查同一文件，"
+                    "请立即调用 submit_task 交由独立验收；不要继续复读或加长检查命令。"
+                )
 
     def _dispatch(self, name: str, args: dict, turn: int) -> tuple[dict, dict | None]:
         started = time.perf_counter()

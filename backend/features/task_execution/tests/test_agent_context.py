@@ -124,6 +124,23 @@ def test_shifting_read_context_offsets_trigger_loop_guard(tmp_path):
     assert agent._context_reads == 0
 
 
+def test_repeated_overlapping_reads_stop_before_write(tmp_path):
+    agent = CodingAgent(AgentWorkspace(tmp_path, initialize_git=False), None)
+    (tmp_path / "design.md").write_text(
+        "\n".join(f"line {index}" for index in range(1, 201)), encoding="utf8"
+    )
+    result = {}
+    for turn, (start, end) in enumerate(
+        [(1, 100), (1, 100), (30, 130), (60, 160), (40, 140), (70, 170),
+         (20, 120), (80, 180), (50, 150), (90, 190)], 1
+    ):
+        result, _ = agent._dispatch(
+            "read_file", {"path": "design.md", "start_line": start, "end_line": end}, turn
+        )
+    assert agent._pre_write_loop_detected
+    assert "先写出可运行的入口文件与核心实现" in result["hint"]
+
+
 def test_no_artifact_verification_skips_empty_workspace(tmp_path):
     from backend.features.task_execution.engine.agent_execution import (
         _no_artifact_verification, _workspace_has_files,
@@ -242,10 +259,10 @@ def test_context_idle_rework_carries_reason_design_and_acceptance(tmp_path):
         "设计文档/接口契约 + 评审记录",
         "上一轮失败原因",
         "本轮必须执行的下一步",
-        "不要靠切换 read_context 偏移反复翻页",
+        "禁止先反复读取已有设计文档或切换 read_context 偏移",
     ):
         assert expected in second, expected
-    assert "不得仅靠切换 offset 反复翻页" in model.systems[1]
+    assert "不得仅靠切换 offset 或行号反复翻页" in model.systems[1]
     assert "其他模块内容" * 10 not in second
     # The second attempt also fails without writing a file.
     assert "read_context 循环保护触发，未生成交付物。" in model.prompts[2]
@@ -316,3 +333,89 @@ def test_no_artifact_rework_writes_file_then_runs_independent_verification(tmp_p
     assert attempts[1]["verification"]["passed"]
     assert len(attempts[1]["verification"]["checks"]) == 3
     assert all(check["tool_evidence"] for check in attempts[1]["verification"]["checks"])
+
+
+def test_post_write_rotating_reads_stop_coding_and_keep_verification(tmp_path):
+    """Rotating read_file ranges / python -c slices after a write must stop the
+    coding loop, then still go through independent verification with evidence."""
+    from backend.features.task_execution.engine.agent_execution import AgentExecutionManager
+    from backend.shared.config import Settings
+
+    class _PostWriteSpinModel:
+        settings = SimpleNamespace(model="post-write-spin-fixture", temperature=0)
+
+        def __init__(self, verify_passed: bool):
+            self.verify_passed = verify_passed
+            self.calls = 0
+            self.verify_started = None
+
+        def chat(self, messages, **kwargs):
+            self.calls += 1
+            verify_mode = "submit_verification" in messages[0]["content"]
+            if verify_mode:
+                if self.verify_started is None:
+                    self.verify_started = self.calls
+                if self.calls == self.verify_started:
+                    name, arguments = (
+                        "read_file", {"path": "docs/design.md",
+                                      "acceptance_ids": [f"local:TASK-1:0{i}" for i in range(1, 4)]}
+                    )
+                else:
+                    name, arguments = ("submit_verification", {
+                        "passed": self.verify_passed,
+                        "summary": "独立验收结论",
+                        "checks": [
+                            {"acceptance_id": f"local:TASK-1:0{i}", "passed": self.verify_passed,
+                             "evidence": "read_file 已核对"}
+                            for i in range(1, 4)
+                        ],
+                    })
+            elif self.calls == 1:
+                name, arguments = ("write_file", {"path": "docs/design.md", "content": "设计文档正文"})
+            elif self.calls % 2 == 0:
+                name, arguments = ("read_file", {"path": "docs/design.md",
+                                                 "start_line": 1 + (self.calls % 5)})
+            else:
+                start = (self.calls % 7) * 100
+                name, arguments = ("run_command", {
+                    "command": f"python -c \"import io;print(io.open('docs/design.md').read()[{start}:{start + 100}])\""
+                })
+            return ChatResult(content="", model=self.settings.model, tool_calls=[{
+                "id": f"spin-{self.calls}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(arguments)},
+            }])
+
+    for verify_passed in (False, True):
+        model = _PostWriteSpinModel(verify_passed)
+        manager = AgentExecutionManager(
+            settings=Settings(api_key="fixture", execution_backend="agent"),
+            workspace_root=tmp_path / f"workspaces-{verify_passed}",
+            llm_factory=lambda _: model,
+        )
+        manager.start("idle-rework-plan", _idle_rework_plan())
+        deadline = time.monotonic() + 20
+        report = {}
+        while time.monotonic() < deadline:
+            report = manager.get("idle-rework-plan") or {}
+            if report.get("status") in {"waiting_human", "completed", "failed"}:
+                break
+            time.sleep(0.02)
+        history = report["tasks"]["TASK-1"]["history"]
+        assert history
+        attempt = history[0]
+        assert "写后重复读取/检查保护触发" in attempt["agent_final"]["notes"]
+        assert "未判定验收通过" in attempt["agent_final"]["notes"]
+        assert attempt["passed"] is verify_passed
+        assert len(attempt["verification"]["checks"]) == 3
+        assert all(
+            check["acceptance_id"] == f"local:TASK-1:0{i}"
+            and bool(check["tool_evidence"])
+            for i, check in enumerate(attempt["verification"]["checks"], 1)
+        )
+        # Coding loop stopped well before the 80-turn cap.
+        executor_calls = [
+            event for event in report["events"]
+            if event.get("kind") == "tool" and event.get("role") == "executor"
+            and event.get("attempt") == 1
+        ]
+        assert len(executor_calls) < 20
