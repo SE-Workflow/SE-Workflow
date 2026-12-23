@@ -183,12 +183,25 @@ def _workspace_has_files(workspace: AgentWorkspace) -> bool:
     return False
 
 
-def _no_artifact_verification(task: dict) -> dict:
+def _no_artifact_verification(task: dict, agent_result: Any = None) -> dict:
     """Verification result when the executor produced no files at all."""
+    notes = str((getattr(agent_result, "final", None) or {}).get("notes") or "").strip()
+    summary = str(getattr(agent_result, "summary", "") or "").strip()
+    failure_reason = notes or summary or "执行 Agent 未写出任何交付物。"
+    deliverables = "、".join(
+        str(item) for item in (task.get("deliverables") or [])[:6] if str(item).strip()
+    ) or "任务要求的交付物"
+    next_action = (
+        "下一轮直接使用上方已提供的设计原文摘录、完整验收标准和交付物要求，"
+        f"先把「{deliverables}」写入工作区（长文档先写骨架再分段追加），"
+        "再针对具体缺口补读原文；不要靠切换 read_context 偏移反复翻页，完成后调用 submit_task。"
+    )
     return {
         "passed": False,
         "raw_passed": False,
         "summary": "执行 Agent 未生成任何交付物，已跳过独立验收以避免浪费 Token。",
+        "failure_reason": failure_reason,
+        "next_action": next_action,
         "checks": [
             {
                 "acceptance_id": criterion["id"],
@@ -1199,7 +1212,7 @@ class AgentExecutionManager:
             verification_usage: dict = {}
             verification_turns = 0
             if not _workspace_has_files(workspace):
-                verification = _no_artifact_verification(task_copy)
+                verification = _no_artifact_verification(task_copy, agent_result)
                 with self._lock:
                     session = self._sessions.get(plan_id)
                     if session is None or session.get("run_id") != run_id:
@@ -1478,6 +1491,11 @@ class AgentExecutionManager:
                 headline = "执行或验收未能完成"
                 category = "verification_failed"
                 detail = "自动返工仍未得到有效验收结果。"
+            failure_reason = _redact_text(
+                str((verification or {}).get("failure_reason") or "").strip(), secrets
+            )
+            if failure_reason and failure_reason not in problem:
+                detail += f" 上次停止原因：{failure_reason[:240]}。"
             detail += (
                 f" 自动返工 {local_retries} 次，任务累计尝试 {attempt_no} 次。"
             )
@@ -1515,6 +1533,7 @@ class AgentExecutionManager:
                 "category": category,
                 "raw_passed": raw_passed,
                 "problem": problem,
+                "failure_reason": failure_reason,
                 "detail": detail,
                 "failed_checks": failed_checks,
                 "blocked_downstream": blocked_downstream,

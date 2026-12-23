@@ -133,32 +133,105 @@ def _tool_schema(name: str, description: str, properties: dict, required: list[s
     }
 
 
+_ID_REFERENCE = re.compile(r"\b(?:N?FR-\d+|DES-\d+|IDEA-\d+|IA-\d+|DEC-\d+)\b")
+
+
+def _task_refs(task: dict) -> set[str]:
+    """Collect linked IDs plus IDs mentioned in the task's own text."""
+    refs = {
+        str(item)
+        for item in list(task.get("requirement_ids") or []) + list(task.get("design_ids") or [])
+        if str(item).strip()
+    }
+    blob = " ".join(
+        str(task.get(key) or "")
+        for key in ("name", "description", "acceptance", "steps", "inputs", "outputs", "deliverables")
+    )
+    refs.update(_ID_REFERENCE.findall(blob))
+    return refs
+
+
+_LEADING_ID = re.compile(r"^\s*(?:[-*]\s+((?:N?FR)-\d+)\b|\|\s*(DES-\d+)\s*\|)")
+_CONSTRAINT_LINE = re.compile(r"^\|\s*约束\s*C\d+")
+
+
+def _leading_id(line: str) -> str:
+    match = _LEADING_ID.match(line)
+    return match.group(1) or match.group(2) if match else ""
+
+
 def _task_design(text: str, task: dict) -> str:
-    """Keep global rules and the relevant requirement/design rows of an M5 handoff."""
+    """Keep verbatim design excerpts relevant to this task, prioritized by linked IDs."""
     if len(text) <= 5000:
         return text
-    refs = set(task.get("requirement_ids") or []) | set(task.get("design_ids") or [])
-    lines = []
-    current = None
-    for line in text.splitlines():
+    refs = _task_refs(task)
+    lines = text.splitlines()
+    target_headings = {
+        title
+        for line in lines
+        if line.startswith("## ")
+        for title in [line[3:].strip()]
+        if title and any(title in str(task.get(key) or "") for key in ("name", "description", "inputs", "steps"))
+    }
+    scored: list[tuple[int, int, str]] = []
+    current_section = ""
+    current_ref = ""
+    current_ref_matched = False
+    for index, line in enumerate(lines):
         if line.startswith("## "):
-            current = None
-        req = re.match(r"^- ((?:N?FR)-\d+)\b", line)
-        design = re.match(r"^\|\s*(DES-\d+)\s*\|", line)
-        if req:
-            current = req[1]
-        if line.startswith("  - 验收：") and current and current not in refs:
+            current_section = line[3:].strip()
+            current_ref = ""
+            current_ref_matched = False
+            scored.append((0 if current_section in target_headings else 1, index, line))
             continue
-        if design and design[1] not in refs:
-            line = " | ".join(line.split("|")[1:3]).strip()[:100]
-        elif req and current not in refs:
-            line = line.split("：", 1)[0][:100]
-        lines.append(line)
-    selected = "\n".join(lines)
-    if len(selected) > 9000:
-        selected = selected[:5400] + "\n…\n" + selected[-3600:]
+        leading = _leading_id(line)
+        if leading:
+            current_ref = leading
+            current_ref_matched = leading in refs
+        if current_ref and not current_ref_matched and line.startswith("  "):
+            # Acceptance lines of unrelated requirements are not task context.
+            continue
+        if index == 0 or line.startswith("# "):
+            scored.append((1, index, line))
+        elif current_ref_matched:
+            # Matched requirement/design line and its indented acceptance lines.
+            scored.append((0, index, line))
+        elif current_section in target_headings:
+            if line.startswith("| ---") or line.startswith("| 设计编号") or line.startswith("| 项"):
+                scored.append((0, index, line))
+            elif leading and len(line) > 400:
+                # Other modules' long design rows are not this task's source text.
+                continue
+            elif any(ref in line for ref in refs) or _CONSTRAINT_LINE.match(line):
+                scored.append((1, index, line))
+            else:
+                scored.append((2, index, line))
+        elif len(line) <= 400 and (
+            _CONSTRAINT_LINE.match(line) or any(ref in line for ref in refs)
+        ):
+            scored.append((2, index, line))
+        elif len(line) <= 400 and not leading:
+            scored.append((3, index, line))
+        else:
+            # Unrelated long content (e.g. another module's design row) stays out.
+            continue
+    budget = 12000
+    chosen: set[int] = set()
+    used = 0
+    for priority in (0, 1, 2, 3):
+        for item_priority, index, line in scored:
+            if item_priority != priority:
+                continue
+            size = len(line) + 1
+            if used + size <= budget:
+                chosen.add(index)
+                used += size
+    selected = "\n".join(lines[index] for index in sorted(chosen))
     if selected != text:
-        selected += f"\n以上为任务摘要。原文共 {len(text)} 字符，可用 read_context 按偏移读取。"
+        selected += (
+            f"\n以上为按任务关联的设计原文摘录。原文共 {len(text)} 字符，"
+            "仅在某条验收条件确需原文细节时再用 read_context 按偏移补读。"
+        )
     return selected
 
 
@@ -621,8 +694,13 @@ class CodingAgent:
                     f"- {check.get('item') or '验收项'}：{check.get('error') or '未通过'}"
                     + (f"（证据：{_truncate(str(check.get('evidence') or ''), 500)}）" if check.get("evidence") else "")
                 )
+            reason = entry.get("failure_reason") or (entry.get("error") if not checks else "")
+            if reason:
+                feedback_lines.append(f"- 上一轮失败原因：{_truncate(str(reason), 1000)}")
             if entry.get("summary"):
                 feedback_lines.append(f"- 上一轮验收结论：{_truncate(str(entry['summary']), 1000)}")
+            if entry.get("next_action"):
+                feedback_lines.append(f"- 本轮必须执行的下一步：{_truncate(str(entry['next_action']), 1200)}")
         feedback_text = "\n".join(feedback_lines) or "（无）"
         role_text = f"你是 {task.get('agent_name') or task.get('agent') or '任务'}，职责：{role or '按任务说明交付'}。"
         guidance: list[str] = []
@@ -677,8 +755,11 @@ class CodingAgent:
                 "\n10. 单次 write_file / append_file 的 content 尽量不超过 6000 字符；长文档或长代码必须先写骨架/前几节，再分段追加，或拆成多个文件。不要在一次模型回复里生成超过输出上限的超长文件。"
                 "\n11. 设计/文档任务以交付物覆盖验收项为准，不要为了编号连续性、措辞风格、示例数量等非验收细节反复检查或改写。"
                 "\n12. 同一条验证命令成功运行后不要通过追加打印、逐步加长脚本等方式反复执行；需要继续检查时改用稳定命令，并尽快 submit_task。"
-                "\n13. 续跑先核对已有产物。若只是上次检查命令出错，修正命令并实测即可。"
+                "\n13. 续跑先核对已有产物，避免重复创建或覆盖已有文件。若只是上次检查命令出错，修正命令并实测即可。"
                 "不要换行号逐段复读已读文件；缺少具体信息时优先 search_files。满足验收标准后立即 submit_task。"
+                "\n14. 若上一轮因反复读取设计上下文且未写出交付物而停止，本轮必须直接使用上方已提供的设计原文摘录、"
+                "完整验收标准和交付物要求先落盘交付物；仅在有明确信息缺口时用 read_context 补读，"
+                "不得仅靠切换 offset 反复翻页。长文档先写骨架再分段追加。"
             )
             user = (
                 f"项目需求：\n{_truncate(requirement, 12000) or '（未提供）'}\n\n"
@@ -691,7 +772,7 @@ class CodingAgent:
                 + f"\n\n任务交付与验证指引：\n{guidance_text}\n"
                 + f"\n\n上游已完成任务摘要：\n{upstream_text}\n\n"
                 f"当前工作区文件：\n{files_text}\n\n"
-                f"上一轮验收反馈（如无则忽略）：\n{feedback_text}\n"
+                f"上一轮失败原因与返工要求（如无则忽略）：\n{feedback_text}\n"
             )
         else:
             system = (

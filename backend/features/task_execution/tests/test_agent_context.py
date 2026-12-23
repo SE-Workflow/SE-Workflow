@@ -1,8 +1,11 @@
 """Task context is a prompt optimization, never verification evidence."""
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
 
+from backend.shared.engine.llm_client import ChatResult
 from backend.features.task_execution.engine.agent_workspace import AgentWorkspace
 from backend.features.task_execution.engine.coding_agent import (
     CodingAgent, _compact_history, normalize_verification,
@@ -138,3 +141,178 @@ def test_no_artifact_verification_skips_empty_workspace(tmp_path):
 
     workspace.write_file("index.html", "<html></html>")
     assert _workspace_has_files(workspace)
+
+
+def _idle_rework_plan():
+    acceptance = [
+        "设计文档覆盖原始设计片段-AMBER-42",
+        "设计文档覆盖显示与更新规则",
+        "评审记录覆盖边界与需求映射",
+    ]
+    design = "\n".join([
+        "# 示例项目 软件设计规格",
+        "## 1. 目标与范围",
+        "按设计规格实现并保留可追溯记录。",
+        "## 2. 需求条目",
+        "- FR-001 显示与更新：" + "规格说明" * 40,
+        "  - 验收：显示与内存状态一致。",
+        "## 3. 设计概要",
+        "| 设计编号 | 模块 | 职责 | 接口 | 关联需求 |",
+        "| --- | --- | --- | --- | --- |",
+        "| DES-001 | 模块A | 原始设计片段-AMBER-42 是唯一显示区域的设计依据，满足 FR-001。 | render | FR-001 |",
+        "| DES-002 | 模块B | " + "其他模块内容" * 900 + " | other | FR-002 |",
+        "## 4. 架构与约束",
+        "| 约束 C01 | 使用本地静态文件 |",
+    ])
+    return {
+        "requirement": {"raw": "需要一份可核对的设计文档与评审记录"},
+        "nodes": [{
+            "id": "TASK-1", "name": "设计 3. 设计概要", "agent": "backend",
+            "phase": "design", "description": "原始设计片段-AMBER-42 对应的 DES-001 设计说明，满足 FR-001",
+            "acceptance": "；".join(acceptance),
+            "requirement_ids": [], "design_ids": [], "acceptance_ids": [],
+            "inputs": ["设计规格第 7 行「3. 设计概要」的原文与约束"],
+            "deliverables": ["设计文档/接口契约 + 评审记录"],
+        }],
+        "edges": [],
+        "task_decomposition": {
+            "plan_id": "idle-rework-plan", "plan_version": "1.0", "revision": 1,
+            "source": {
+                "requirements": [{"acceptance": [
+                    {"id": f"AC-{index}", "text": text} for index, text in enumerate(acceptance, 1)
+                ]}],
+                "context": {"design_content": design},
+            },
+            "validation_result": {"passed": True, "execution_ready": True, "acceptance_total": 3},
+            "tasks": [{"task_id": "TASK-1", "acceptance_ids": ["AC-1", "AC-2", "AC-3"]}],
+        },
+    }
+
+
+class _IdleLoopModel:
+    """Only reads design context with shifting offsets, never writes a file."""
+
+    settings = SimpleNamespace(model="idle-loop-fixture", temperature=0)
+
+    def __init__(self):
+        self.prompts: list[str] = []
+        self.systems: list[str] = []
+        self.calls = 0
+
+    def chat(self, messages, **kwargs):
+        self.calls += 1
+        if (self.calls - 1) % 6 == 0:
+            self.prompts.append(str(messages[1].get("content") or ""))
+            self.systems.append(str(messages[0].get("content") or ""))
+        name, arguments = ("read_context", {"offset": (self.calls - 1) % 6 * 100})
+        return ChatResult(content="", model=self.settings.model, tool_calls=[{
+            "id": f"idle-{self.calls}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments)},
+        }])
+
+
+def test_context_idle_rework_carries_reason_design_and_acceptance(tmp_path):
+    from backend.features.task_execution.engine.agent_execution import AgentExecutionManager
+    from backend.shared.config import Settings
+
+    model = _IdleLoopModel()
+    manager = AgentExecutionManager(
+        settings=Settings(api_key="fixture", execution_backend="agent"),
+        workspace_root=tmp_path / "workspaces",
+        llm_factory=lambda _: model,
+    )
+    manager.start("idle-rework-plan", _idle_rework_plan())
+    deadline = time.monotonic() + 20
+    report = {}
+    while time.monotonic() < deadline:
+        report = manager.get("idle-rework-plan") or {}
+        if report.get("status") in {"waiting_human", "completed", "failed"}:
+            break
+        time.sleep(0.02)
+    assert report["status"] == "waiting_human", report
+    assert report["current_task"] == "TASK-1"
+    assert len(model.prompts) == 3
+    second = model.prompts[1]
+    for expected in (
+        "read_context 循环保护触发，未生成交付物。",
+        "原始设计片段-AMBER-42",
+        "设计文档覆盖原始设计片段-AMBER-42",
+        "设计文档覆盖显示与更新规则",
+        "评审记录覆盖边界与需求映射",
+        "设计文档/接口契约 + 评审记录",
+        "上一轮失败原因",
+        "本轮必须执行的下一步",
+        "不要靠切换 read_context 偏移反复翻页",
+    ):
+        assert expected in second, expected
+    assert "不得仅靠切换 offset 反复翻页" in model.systems[1]
+    assert "其他模块内容" * 10 not in second
+    # The second attempt also fails without writing a file.
+    assert "read_context 循环保护触发，未生成交付物。" in model.prompts[2]
+    assert "read_context 循环保护触发" in report["human"]["failure_reason"]
+    attempts = report["tasks"]["TASK-1"]["history"]
+    assert len(attempts) == 3
+    assert all(not item["verification"]["passed"] for item in attempts)
+    assert all("跳过独立验收" in item["verification"]["summary"] for item in attempts)
+
+
+def test_no_artifact_rework_writes_file_then_runs_independent_verification(tmp_path):
+    from backend.features.task_execution.engine.agent_execution import AgentExecutionManager
+    from backend.shared.config import Settings
+    from backend.shared.engine.llm_client import ChatResult
+
+    class _RecoverModel:
+        settings = SimpleNamespace(model="recover-fixture", temperature=0)
+
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls <= 6:
+                name, arguments = "read_context", {"offset": (self.calls - 1) * 100}
+            elif self.calls == 7:
+                name, arguments = "write_file", {"path": "docs/design.md", "content": "原始设计片段-AMBER-42"}
+            elif self.calls == 8:
+                name, arguments = "submit_task", {"summary": "已写出设计文档与评审记录"}
+            elif self.calls == 9:
+                name, arguments = (
+                    "read_file", {"path": "docs/design.md",
+                                  "acceptance_ids": [f"local:TASK-1:0{index}" for index in range(1, 4)]}
+                )
+            else:
+                name, arguments = ("submit_verification", {
+                    "passed": True,
+                    "summary": "设计文档与评审记录已核对",
+                    "checks": [
+                        {"acceptance_id": f"local:TASK-1:0{index}", "passed": True,
+                         "evidence": "read_file 已核对"}
+                        for index in range(1, 4)
+                    ],
+                })
+            return ChatResult(content="", model=self.settings.model, tool_calls=[{
+                "id": f"recover-{self.calls}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(arguments)},
+            }])
+
+    model = _RecoverModel()
+    manager = AgentExecutionManager(
+        settings=Settings(api_key="fixture", execution_backend="agent"),
+        workspace_root=tmp_path / "workspaces",
+        llm_factory=lambda _: model,
+    )
+    manager.start("idle-rework-plan", _idle_rework_plan())
+    deadline = time.monotonic() + 20
+    report = {}
+    while time.monotonic() < deadline:
+        report = manager.get("idle-rework-plan") or {}
+        if report.get("status") in {"waiting_human", "completed", "failed"}:
+            break
+        time.sleep(0.02)
+    attempts = report["tasks"]["TASK-1"]["history"]
+    assert len(attempts) == 2
+    assert not attempts[0]["verification"]["passed"]
+    assert "跳过独立验收" in attempts[0]["verification"]["summary"]
+    assert attempts[1]["verification"]["passed"]
+    assert len(attempts[1]["verification"]["checks"]) == 3
+    assert all(check["tool_evidence"] for check in attempts[1]["verification"]["checks"])
