@@ -101,3 +101,40 @@ def test_rotating_commands_reset_on_progress_and_never_stop_verifier(tmp_path, m
         repeat()
         agent._track_progress(name, dict(ok=ok))
         assert not agent._command_results and agent._redundant_commands == 0
+
+
+def test_shifting_read_context_offsets_trigger_loop_guard(tmp_path):
+    agent = CodingAgent(AgentWorkspace(tmp_path, initialize_git=False), None)
+    agent._design_context = "设计上下文" * 2000
+    for turn, offset in enumerate(range(0, 700, 100), 1):
+        result, _ = agent._dispatch("read_context", {"offset": offset}, turn)
+        assert result["ok"]
+        if turn % 3 == 0:
+            agent._dispatch("list_files", {"path": "."}, turn + 100)
+    assert agent._context_loop_detected
+    assert "hint" in result
+    assert "未写出交付物" in result["hint"]
+
+    written, _ = agent._dispatch("write_file", {"path": "index.html", "content": "ok"}, 50)
+    assert written["ok"]
+    assert not agent._context_loop_detected
+    assert agent._context_reads == 0
+
+
+def test_no_artifact_verification_skips_empty_workspace(tmp_path):
+    from backend.features.task_execution.engine.agent_execution import (
+        _no_artifact_verification, _workspace_has_files,
+    )
+
+    workspace = AgentWorkspace(tmp_path, initialize_git=False)
+    task = {"acceptance_checks": [{"id": "AC-1", "text": "应存在交付物"}]}
+    assert not _workspace_has_files(workspace)
+    verification = _no_artifact_verification(task)
+    assert verification["passed"] is False
+    assert verification["raw_passed"] is False
+    assert "跳过独立验收" in verification["summary"]
+    assert verification["checks"][0]["acceptance_id"] == "AC-1"
+    assert "未写出文件" in verification["checks"][0]["error"]
+
+    workspace.write_file("index.html", "<html></html>")
+    assert _workspace_has_files(workspace)

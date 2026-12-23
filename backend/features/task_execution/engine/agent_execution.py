@@ -174,6 +174,37 @@ def _downstream_tasks(session: dict, task_id: str) -> list[str]:
     return [item for item in order if item in visited and item != task_id]
 
 
+def _workspace_has_files(workspace: AgentWorkspace) -> bool:
+    """Read-only check for any non-.git file in the task workspace."""
+    for current, dirs, files in os.walk(workspace.root):
+        dirs[:] = [name for name in dirs if name != ".git"]
+        if files:
+            return True
+    return False
+
+
+def _no_artifact_verification(task: dict) -> dict:
+    """Verification result when the executor produced no files at all."""
+    return {
+        "passed": False,
+        "raw_passed": False,
+        "summary": "执行 Agent 未生成任何交付物，已跳过独立验收以避免浪费 Token。",
+        "checks": [
+            {
+                "acceptance_id": criterion["id"],
+                "item": criterion["text"] or criterion["id"],
+                "passed": False,
+                "evidence": "",
+                "tool_evidence": [],
+                "failed_tool": None,
+                "note": "",
+                "error": "工作区无任何交付物，执行 Agent 未写出文件。",
+            }
+            for criterion in task.get("acceptance_checks") or []
+        ],
+    }
+
+
 def _human_options(blocked_downstream: list[str]) -> list[dict]:
     skip_description = "跳过当前任务，后续依赖它的任务将标记为阻塞。"
     if blocked_downstream:
@@ -1163,76 +1194,93 @@ class AgentExecutionManager:
                 continue
 
             # ------------------------------------------------------------------ 独立验收
-            with self._lock:
-                session = self._sessions.get(plan_id)
-                if session is None or session.get("run_id") != run_id:
-                    return
-                if session.get("status") != "running" or cancel.is_set():
-                    return
-                session["phase"] = "verifying"
-                self._event(
-                    session,
-                    "独立验收",
-                    f"{task_id} 提交执行结果，开始独立验收 Agent 检查。",
-                    kind="status",
-                    task_id=task_id,
-                    attempt=attempt_no,
-                )
-                self._persist_session(session)
-                requirement = session["requirement"]
-                plan_summary = self._plan_for_context(session)
-                upstream = self._upstream_results(session)
             verification = None
             verification_error = ""
             verification_usage: dict = {}
             verification_turns = 0
+            if not _workspace_has_files(workspace):
+                verification = _no_artifact_verification(task_copy)
+                with self._lock:
+                    session = self._sessions.get(plan_id)
+                    if session is None or session.get("run_id") != run_id:
+                        return
+                    if session.get("status") != "running" or cancel.is_set():
+                        return
+                    self._event(
+                        session,
+                        "跳过独立验收",
+                        f"{task_id} 工作区无任何交付物，已跳过独立验收以避免浪费 Token。",
+                        kind="warning",
+                        task_id=task_id,
+                        attempt=attempt_no,
+                    )
+            else:
+                with self._lock:
+                    session = self._sessions.get(plan_id)
+                    if session is None or session.get("run_id") != run_id:
+                        return
+                    if session.get("status") != "running" or cancel.is_set():
+                        return
+                    session["phase"] = "verifying"
+                    self._event(
+                        session,
+                        "独立验收",
+                        f"{task_id} 提交执行结果，开始独立验收 Agent 检查。",
+                        kind="status",
+                        task_id=task_id,
+                        attempt=attempt_no,
+                    )
+                    self._persist_session(session)
+                    requirement = session["requirement"]
+                    plan_summary = self._plan_for_context(session)
+                    upstream = self._upstream_results(session)
 
-            def emit_verify(event: dict) -> None:
-                self._record_tool_event(
-                    plan_id, run_id, task_id, attempt_no, "verifier", event
-                )
+                def emit_verify(event: dict) -> None:
+                    self._record_tool_event(
+                        plan_id, run_id, task_id, attempt_no, "verifier", event
+                    )
 
-            verifier = None
-            try:
-                verifier = CodingAgent(
-                    workspace,
-                    llm,
-                    mode="verify",
-                    max_turns=max(8, int(getattr(settings, "agent_max_turns", 40)) // 2),
-                    max_tokens=int(getattr(settings, "agent_max_tokens", 8192)),
-                    max_commands=int(getattr(settings, "agent_max_commands", 80)),
-                    tool_protocol=str(getattr(settings, "agent_tool_protocol", "auto") or "auto"),
-                    emit=emit_verify,
-                    secrets=secrets,
-                    cancel_check=cancel.is_set,
-                )
-                verify_result = verifier.run(
-                    task_copy,
-                    {
-                        "requirement": requirement,
-                        "design_context": session.get("design_context") or "",
-                        "plan": plan_summary,
-                        "agent_summary": agent_result.summary,
-                    },
-                )
-                verification_usage = verify_result.usage
-                verification_turns = verify_result.turns
-                self._accumulate_usage(plan_id, run_id, verification_usage)
-                verification = normalize_verification(
-                    verify_result.final,
-                    task_copy["acceptance_checks"],
-                    verify_result.tool_events,
-                )
-                verification["usage"] = verification_usage
-                verification["turns"] = verification_turns
-            except AgentCancelled:
-                return
-            except Exception as exc:  # noqa: BLE001
-                verification_error = _redact_text(str(exc), secrets)
-                verification = normalize_verification(
-                    {}, task_copy["acceptance_checks"], verifier.tool_events if verifier else [],
-                    error=f"独立验收 Agent 未能完成验收：{verification_error}",
-                )
+                verifier = None
+                try:
+                    verifier = CodingAgent(
+                        workspace,
+                        llm,
+                        mode="verify",
+                        max_turns=max(8, int(getattr(settings, "agent_max_turns", 40)) // 2),
+                        max_tokens=int(getattr(settings, "agent_max_tokens", 8192)),
+                        max_commands=int(getattr(settings, "agent_max_commands", 80)),
+                        tool_protocol=str(getattr(settings, "agent_tool_protocol", "auto") or "auto"),
+                        emit=emit_verify,
+                        secrets=secrets,
+                        cancel_check=cancel.is_set,
+                    )
+                    verify_result = verifier.run(
+                        task_copy,
+                        {
+                            "requirement": requirement,
+                            "design_context": session.get("design_context") or "",
+                            "plan": plan_summary,
+                            "agent_summary": agent_result.summary,
+                        },
+                    )
+                    verification_usage = verify_result.usage
+                    verification_turns = verify_result.turns
+                    self._accumulate_usage(plan_id, run_id, verification_usage)
+                    verification = normalize_verification(
+                        verify_result.final,
+                        task_copy["acceptance_checks"],
+                        verify_result.tool_events,
+                    )
+                    verification["usage"] = verification_usage
+                    verification["turns"] = verification_turns
+                except AgentCancelled:
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    verification_error = _redact_text(str(exc), secrets)
+                    verification = normalize_verification(
+                        {}, task_copy["acceptance_checks"], verifier.tool_events if verifier else [],
+                        error=f"独立验收 Agent 未能完成验收：{verification_error}",
+                    )
             if cancel.is_set():
                 return
             passed = bool(verification and verification.get("passed"))

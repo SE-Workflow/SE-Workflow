@@ -449,6 +449,9 @@ class CodingAgent:
         self._redundant_reads = 0
         self._command_results: dict[str, str] = {}
         self._redundant_commands = 0
+        self._context_reads = 0
+        self._recent_tools: list[str] = []
+        self._context_loop_detected = False
         self._native_started = False
 
         self.tools = WRITE_TOOLS + [FINISH_TOOL] if mode == "execute" else VERIFY_TOOLS + [VERIFY_FINISH_TOOL]
@@ -499,6 +502,11 @@ class CodingAgent:
                     finished = self._consume_native(messages, result, turns)
                 else:
                     finished = self._consume_json(messages, result, turns)
+                if self.mode == "execute" and not finished and self._context_loop_detected:
+                    finished = {
+                        "summary": "执行 Agent 反复读取设计上下文但未生成交付物，已提前停止空转。",
+                        "notes": "read_context 循环保护触发，未生成交付物。",
+                    }
                 if self.mode == "execute" and not finished and (
                     self._redundant_reads >= 6 or self._redundant_commands >= 4
                 ):
@@ -884,6 +892,10 @@ class CodingAgent:
     def _track_progress(self, name: str, payload: dict) -> None:
         if self.mode != "execute":
             return
+        if name in {"write_file", "edit_file", "append_file"}:
+            self._context_reads = 0
+            self._recent_tools.clear()
+            self._context_loop_detected = False
         if name in {"write_file", "edit_file", "append_file"} or not payload.get("ok"):
             self._command_results.clear()
             self._seen_lines.clear()
@@ -899,6 +911,16 @@ class CodingAgent:
             else:
                 self._command_results[cmd] = output
                 self._redundant_commands = 0
+        self._recent_tools.append(name)
+        self._recent_tools = self._recent_tools[-12:]
+        if name == "read_context" and payload.get("ok"):
+            self._context_reads += 1
+            if self._context_reads >= 12 or self._recent_tools.count("read_context") >= 6:
+                self._context_loop_detected = True
+                payload["hint"] = (
+                    "已连续多次读取设计上下文且未写出交付物，"
+                    "请立即开始写文件或调用 submit_task。"
+                )
         if name != "read_file" or not payload.get("ok") or payload.get("truncated"):
             self._redundant_reads = 0
             return
