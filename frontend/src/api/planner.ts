@@ -42,20 +42,6 @@ export interface PlannerContext {
   m5_model?: string
 }
 
-export interface PlannerGenerationResult {
-  plan_id: string
-  redirect: string
-}
-
 export async function getPlannerContext(): Promise<PlannerContext> {
   return requestJson<PlannerContext>('/api/planner/context')
-}
-
-export async function generatePlannerPlan(
-  payload: FormData,
-): Promise<PlannerGenerationResult> {
-  return requestJson<PlannerGenerationResult>('/api/planner/generate', {
-    method: 'POST',
-    body: payload,
-  })
 }

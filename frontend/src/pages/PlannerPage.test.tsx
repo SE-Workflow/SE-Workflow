@@ -1,7 +1,10 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { plannerContextFixture } from '../test/fixtures/planner'
+import {
+  PLANNER_V2_PLAN_ID,
+  plannerContextFixture,
+} from '../test/fixtures/planner'
 import { renderApp } from '../test/render'
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -10,6 +13,8 @@ function jsonResponse(data: unknown, status = 200): Response {
     headers: { 'Content-Type': 'application/json' },
   })
 }
+
+const SPEC_LABEL = '模块 1 SDD 设计规格（OpenSpec 风格文本也可粘贴）'
 
 describe('PlannerPage', () => {
   const fetchMock = vi.fn()
@@ -35,7 +40,7 @@ describe('PlannerPage', () => {
     })
   }
 
-  it('loads planner defaults, advanced inputs and recent plans', async () => {
+  it('loads planner defaults, SDD V2 inputs and only V2 recent plans', async () => {
     mockPlannerContext()
     renderApp('/tools/planner')
 
@@ -49,9 +54,14 @@ describe('PlannerPage', () => {
       screen.getByRole('combobox', { name: '分解粒度' }),
     ).toHaveTextContent('中粒度（默认）')
     expect(
-      screen.getByRole('combobox', { name: '输入识别' }),
-    ).toHaveTextContent('自动识别 Markdown / 交接 JSON')
-    expect(screen.getByLabelText('设计规格或交接 JSON')).toHaveAttribute(
+      screen.queryByRole('combobox', { name: '输入识别' }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('模块 1 SDD 标准文档（主输入）')).toBeInTheDocument()
+    expect(
+      screen.getByText('OpenSpec 风格文本（粘贴兼容）'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '导入 OpenSpec 目录' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText(SPEC_LABEL)).toHaveAttribute(
       'maxlength',
       '2000000',
     )
@@ -65,12 +75,13 @@ describe('PlannerPage', () => {
     expect(screen.getByRole('heading', { name: '每日待办' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /每日待办/ })).toHaveAttribute(
       'href',
-      '/result/fd30a41e79c4db9bf05c9b7e34f2cc41#decompose',
+      `/result/${PLANNER_V2_PLAN_ID}`,
     )
+    expect(screen.queryByText('旧版历史计划')).not.toBeInTheDocument()
     expect(document.title).toBe('任务与编排 · 从设计规格到任务工作台')
   })
 
-  it('loads a selected file into the spec text and source name', async () => {
+  it('loads a selected SDD file into the spec text and source name', async () => {
     mockPlannerContext()
     const user = userEvent.setup()
     renderApp('/tools/planner')
@@ -80,10 +91,10 @@ describe('PlannerPage', () => {
     const file = new File(['# 软件设计规格 SDD-001\n\n正文'], 'SDD-001.md', {
       type: 'text/markdown',
     })
-    await user.upload(screen.getByLabelText('载入文件'), file)
+    await user.upload(screen.getByLabelText('载入 SDD 文件'), file)
 
     await waitFor(() => {
-      expect(screen.getByLabelText('设计规格或交接 JSON')).toHaveValue(
+      expect(screen.getByLabelText(SPEC_LABEL)).toHaveValue(
         '# 软件设计规格 SDD-001\n\n正文',
       )
     })
@@ -91,21 +102,24 @@ describe('PlannerPage', () => {
     expect(screen.getByText(/已载入 SDD-001\.md/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '清空' }))
-    expect(screen.getByLabelText('设计规格或交接 JSON')).toHaveValue('')
+    expect(screen.getByLabelText(SPEC_LABEL)).toHaveValue('')
     expect(
-      screen.getByText('文件只会填入输入框，不会直接提交。'),
+      screen.getByText(/文件只会填入输入框，不会直接提交/),
     ).toBeInTheDocument()
   })
 
-  it('submits form data and shows an API generation error', async () => {
-    const captured: { body: FormData | null } = { body: null }
+  it('submits the SDD input to the M5 V2 workflow API and shows an error', async () => {
+    const captured: { body: Record<string, unknown> | null } = { body: null }
     fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
       if (input === '/api/planner/context') {
         return jsonResponse(plannerContextFixture)
       }
-      if (input === '/api/planner/generate') {
-        captured.body = init?.body as FormData
-        return jsonResponse({ error: '设计规格无法生成任务计划：测试错误' }, 400)
+      if (input === '/api/v1/task-plans/workflows') {
+        captured.body = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >
+        return jsonResponse({ error: '模块 1 SDD 格式无效：测试错误' }, 400)
       }
       return new Response('not found', { status: 404 })
     })
@@ -115,7 +129,7 @@ describe('PlannerPage', () => {
     await screen.findByText('2 个 · 打开后进入任务工作台')
 
     await user.type(
-      screen.getByLabelText('设计规格或交接 JSON'),
+      screen.getByLabelText(SPEC_LABEL),
       '设计规格测试正文',
     )
     await user.click(
@@ -123,13 +137,19 @@ describe('PlannerPage', () => {
     )
 
     expect(
-      await screen.findByText('设计规格无法生成任务计划：测试错误'),
+      await screen.findByText('模块 1 SDD 格式无效：测试错误'),
     ).toBeInTheDocument()
-    expect(captured.body).toBeInstanceOf(FormData)
-    expect(captured.body?.get('spec_text')).toBe('设计规格测试正文')
-    expect(captured.body?.get('source_name')).toBe('spec.md')
-    expect(captured.body?.get('input_mode')).toBe('auto')
-    expect(captured.body?.get('granularity')).toBe('medium')
+    expect(captured.body).toMatchObject({
+      project_name: '',
+      granularity: 'medium',
+      granularity_mode: 'advisory',
+      auto_revise: false,
+      enable_skill_sharing: false,
+      source_name: 'spec.md',
+      spec_text: '设计规格测试正文',
+    })
+    expect(captured.body).not.toHaveProperty('input_mode')
+    expect(captured.body).not.toHaveProperty('files')
     expect(
       screen.getByRole('button', { name: '生成并进入任务工作台' }),
     ).toBeEnabled()

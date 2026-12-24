@@ -6,13 +6,6 @@ export function isM5WorkflowId(planId: string): boolean {
   return M5_WORKFLOW_ID_RE.test(planId)
 }
 
-export const M5_OPENSPEC_RE =
-  /^(?:## (?:Goals \/ Non-Goals|Decisions|(?:ADDED|MODIFIED|REMOVED|RENAMED) Requirements)|### Requirement:|#### Scenario:)/m
-
-export function looksLikeOpenSpec(text: string): boolean {
-  return M5_OPENSPEC_RE.test(text)
-}
-
 export interface M5SourceRef {
   source_file: string
   section?: string

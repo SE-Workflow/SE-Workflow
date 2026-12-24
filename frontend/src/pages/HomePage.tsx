@@ -50,13 +50,13 @@ const STAGES = [
   },
   {
     number: '02',
-    tag: 'Spec2Plan',
-    title: '任务分解',
+    tag: 'M5 V2',
+    title: '任务分解与编排',
     description:
-      '从已审批规格生成三级 WBS、依赖图、追溯矩阵和完整任务文档，并可继续进入 Agent 编排。',
-    output: '产出：任务分解文档 / 任务编排文档',
+      '以模块 1 SDD 标准文档为主输入（OpenSpec 风格文本可粘贴兼容），通过 M5 V2 正式工作流生成任务图、独立审查与 15 阶段编排。',
+    output: '产出：任务图 / 任务分解文档 / 任务编排文档',
     action: '打开任务分解 →',
-    href: '/tools/planner#task-decomposition',
+    href: '/tools/planner',
   },
   {
     number: '03',

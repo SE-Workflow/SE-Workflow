@@ -19,15 +19,20 @@ import {
   Typography,
 } from '@mui/material'
 import {
-  generateDecomposition,
   getDecompositionContext,
   type DecompositionContext,
 } from '../api/decomposition'
+import {
+  createM5Workflow,
+  isM5WorkflowId,
+  runM5Action,
+} from '../api/m5Workflow'
 
 interface SavedAttempt {
   status?: string
   url?: string
   requestId?: string
+  workflowId?: string
 }
 
 interface FormState {
@@ -45,13 +50,15 @@ function safeResultTarget(value: string | undefined): string | null {
   if (!value) return null
   try {
     const target = new URL(value, window.location.href)
+    const match = target.pathname.match(/^\/result\/([^/]+)\/?$/)
     if (
       target.origin !== window.location.origin ||
-      !target.pathname.startsWith('/result/')
+      !match ||
+      !isM5WorkflowId(match[1])
     ) {
       return null
     }
-    return target.href
+    return `${target.origin}${target.pathname.replace(/\/$/, '')}`
   } catch {
     return null
   }
@@ -75,10 +82,13 @@ function writeSaved(key: string, value: SavedAttempt) {
 }
 
 function initialStatus(context: DecompositionContext): string {
-  if (context.handoff?.run_mode === 'mock') {
-    return 'Mock 将根据这份设计在本地生成任务分解与编排（不调用模型）。'
+  if (!context.handoff) {
+    return '当前需求版本没有已审批的设计（SDD）。请前往任务分解与编排页粘贴或载入模块 1 SDD 标准文档后再生成 M5 V2 任务计划。'
   }
-  return '提交时在进程内完成 Spec2Plan 任务分解与资源受限排期，不调用大模型。'
+  if (context.handoff.run_mode === 'mock') {
+    return '将通过 M5 V2 正式工作流使用 Mock 配置生成任务图、独立审查与 15 阶段任务编排。'
+  }
+  return '提交后通过 M5 V2 正式工作流校验模块 1 SDD，并调用大模型生成任务图、独立审查与 15 阶段任务编排。'
 }
 
 function initialFormState(context: DecompositionContext): FormState {
@@ -92,11 +102,23 @@ function initialFormState(context: DecompositionContext): FormState {
       requestId,
       saved,
       title: '任务计划已生成',
-      statusText: '正在打开任务分解结果…',
+      statusText: '正在打开任务分解工作台…',
       buttonVisible: false,
       buttonLabel: '',
       busy: false,
       redirectTarget,
+    }
+  }
+  if (!context.handoff) {
+    return {
+      requestId,
+      saved: null,
+      title: '缺少已审批的设计规格',
+      statusText: initialStatus(context),
+      buttonVisible: false,
+      buttonLabel: '',
+      busy: false,
+      redirectTarget: null,
     }
   }
   if (saved) {
@@ -141,7 +163,7 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
 
   const handleGenerate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (state.busy) return
+    if (state.busy || !context.handoff) return
     if (
       state.saved &&
       !window.confirm('确认前一次请求已经结束，再重新尝试生成。')
@@ -157,25 +179,54 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
       saved: { status: 'running', requestId },
     }))
     try {
-      const result = await generateDecomposition({
-        source: context.source,
-        request_id: requestId,
-        design_version: context.design_version || undefined,
-      })
-      const targetUrl = new URL(result.redirect, window.location.href)
-      if (
-        targetUrl.origin !== window.location.origin ||
-        !targetUrl.pathname.startsWith('/result/')
-      ) {
+      const payload: Record<string, unknown> = {
+        run_id: context.run_id,
+        version: context.version,
+        project_name: context.product_name,
+      }
+      if (context.design_version) {
+        payload.design_version = context.design_version
+      }
+      let row = await createM5Workflow(payload)
+      if (row.problem) {
+        throw new Error(
+          row.problem.detail || row.problem.cause || 'M5 V2 工作流创建失败。',
+        )
+      }
+      if (row.status === 'ready') {
+        row = await runM5Action(row.id, {
+          action: 'generate',
+          sequence: row.sequence,
+        })
+        if (row.problem) {
+          throw new Error(
+            row.problem.detail || row.problem.cause || 'M5 V2 任务图生成失败。',
+          )
+        }
+      }
+      if (!isM5WorkflowId(row.id)) {
+        throw new Error('生成结果的计划编号无效，请重试。')
+      }
+      const targetUrl = new URL(`/result/${row.id}`, window.location.href)
+      if (targetUrl.origin !== window.location.origin) {
         throw new Error('生成结果的跳转地址无效，请重试。')
       }
-      targetUrl.hash = 'decompose'
       const target = targetUrl.href
-      writeSaved(storageKey, { status: 'completed', url: target, requestId })
+      writeSaved(storageKey, {
+        status: 'completed',
+        url: target,
+        requestId,
+        workflowId: row.id,
+      })
       setState((current) => ({
         ...current,
         busy: false,
-        saved: { status: 'completed', url: target, requestId },
+        saved: {
+          status: 'completed',
+          url: target,
+          requestId,
+          workflowId: row.id,
+        },
         redirectTarget: target,
       }))
       return
@@ -188,7 +239,7 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
         ...current,
         busy: false,
         title: '任务计划尚未生成',
-        statusText: `${message} 网络中断时后台可能仍在处理，请先核对结果，避免重复调用。`,
+        statusText: `${message} 请修正输入后重新尝试；若工作流已创建，可到任务工作台列表中继续处理。`,
         buttonVisible: true,
         buttonLabel: '重新尝试生成',
         saved,
@@ -214,7 +265,7 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
             variant="overline"
             sx={{ color: 'primary.main', fontWeight: 700, letterSpacing: 1.6 }}
           >
-            M5 · 任务分解 + Spec2Plan
+            M5 V2 · 任务分解 + 编排
           </Typography>
           <Typography
             component="h1"
@@ -234,8 +285,8 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
             sx={{ mt: 1.25, fontSize: 15, lineHeight: 1.8 }}
           >
             {context.handoff
-              ? `已加载设计 ${context.handoff.design_artifact_id} 与需求 ${context.handoff.requirements_artifact_id}`
-              : `已加载确认的需求规格 v${context.spec_version}`}
+              ? `已加载设计 ${context.handoff.design_artifact_id} 与需求 ${context.handoff.requirements_artifact_id} · 输入标准：模块 1 SDD`
+              : `已加载确认的需求规格 v${context.spec_version} · 尚未关联已审批设计（SDD）`}
           </Typography>
         </Box>
         <Button
@@ -243,7 +294,7 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
           href={context.manual_url}
           variant="outlined"
         >
-          手动输入任务需求
+          手动输入模块 1 SDD
         </Button>
       </Box>
 
@@ -253,9 +304,9 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
         useFlexGap
         sx={{ mb: 2.5, flexWrap: 'wrap' }}
       >
-        <Chip label="任务分解" color="primary" />
-        <Chip label="工作流程图 · 等待生成" variant="outlined" />
-        <Chip label="编排文档 · 等待生成" variant="outlined" />
+        <Chip label="任务分解 · M5 V2" color="primary" />
+        <Chip label="工作流程图 · V2 生成后可用" variant="outlined" />
+        <Chip label="编排文档 · V2 生成后可用" variant="outlined" />
       </Stack>
 
       <Card>
@@ -308,13 +359,22 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
             </Accordion>
           ) : null}
 
+          {!context.handoff ? (
+            <Alert severity="info" sx={{ mt: 2 }}>
+              当前历史需求没有已审批的设计。请前往任务分解与编排页粘贴或载入模块 1 SDD
+              标准文档（design-v001 格式），系统会通过 M5 V2 正式工作流生成任务图与编排。
+            </Alert>
+          ) : null}
+
           <Box
             component="form"
             id="generation-form"
             onSubmit={(event) => void handleGenerate(event)}
             sx={{ mt: 2.5 }}
           >
-            {state.buttonVisible ? (
+            {state.busy || state.redirectTarget ? (
+              <CircularProgress size={24} aria-label="正在生成任务计划" />
+            ) : state.buttonVisible ? (
               <Button
                 id="generation-retry"
                 type="submit"
@@ -323,9 +383,15 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
               >
                 {state.buttonLabel}
               </Button>
-            ) : (
-              <CircularProgress size={24} aria-label="正在生成任务计划" />
-            )}
+            ) : !context.handoff ? (
+              <Button
+                component="a"
+                href={context.manual_url}
+                variant="contained"
+              >
+                前往任务分解与编排粘贴 SDD
+              </Button>
+            ) : null}
           </Box>
           <Button
             component="a"
@@ -397,7 +463,7 @@ export function DecompositionPage() {
           color="primary"
           sx={{ fontWeight: 700, letterSpacing: 1.6 }}
         >
-          M5 · 任务分解 + Spec2Plan
+          M5 V2 · 任务分解 + 编排
         </Typography>
         <Typography
           component="h1"

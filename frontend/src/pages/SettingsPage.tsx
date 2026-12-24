@@ -405,7 +405,7 @@ export function SettingsPage() {
               {configured ? (
                 <>
                   已检测到 <InlineCode>LLM_API_KEY</InlineCode>，生成时会真实调用{' '}
-                  <b>{settings.model}</b>；任务分解与编排（M5 / Spec2Plan）为确定性算法，不调用模型。
+                  <b>{settings.model}</b>；任务分解与编排（M5 V2）会调用模型生成任务图与独立审查，不再使用旧版离线 Spec2Plan。
                 </>
               ) : (
                 <>
