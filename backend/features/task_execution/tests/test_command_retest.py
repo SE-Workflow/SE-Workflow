@@ -121,6 +121,35 @@ def test_shell_syntax_exit_255_superseded_by_later_core_success(system):
     assert detail["failed_tool"]["exit_code"] == 1
 
 
+def test_inline_node_shell_quote_error_superseded_by_safe_probe_retest():
+    broken = (
+        'node -e "const fs=require(\'fs\');const h=fs.readFileSync(\'index.html\',\'utf8\');'
+        'console.log(\'output#count tag:\',/<output id=\\"count\\"[^>]*>0<\\/output>/.test(h));'
+        'console.log(\'buttons:\',(h.match(/<button id=\\"(increment|decrement|reset)\\" '
+        'type=\\"button\\">/g)||[]).length);"'
+    )
+    safe = (
+        'node -e "const fs=require(\'fs\');const h=fs.readFileSync(\'index.html\',\'utf8\');'
+        'console.log(\'output-count-initial-zero:\',/<output id=.count.[^>]*>0<\\/output>/.test(h));'
+        'console.log(\'native-buttons:\',(h.match(/<button id=.(increment|decrement|reset). '
+        'type=.button.>/g)||[]).length);"'
+    )
+    failed = event(broken, 255, output="'decrement' 不是内部或外部命令，也不是可运行的程序")
+    failed["turn"] = 5
+    success = event(safe, 0, output="output-count-initial-zero: true\nnative-buttons: 3")
+    success["turn"] = 6
+    result = check([failed, success])
+    assert result["passed"]
+    assert len(result["tool_evidence"]) == 2
+    assert "壳层语法错误已由核心命令复测覆盖" in result["note"]
+
+    # An unrelated later success cannot cover a shell-broken inline probe.
+    assert not check([failed, event('node -e "console.log(1)"', 0)])["passed"]
+    # A real business failure of the inline probe stays binding.
+    business = event(broken, 1, output="AssertionError")
+    assert not check([business, success])["passed"]
+
+
 def test_human_payload_exposes_failed_checks_and_blocked_downstream(tmp_path):
     from backend.features.task_execution.engine.agent_execution import (
         AgentExecutionManager,

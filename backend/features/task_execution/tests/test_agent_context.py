@@ -141,6 +141,25 @@ def test_repeated_overlapping_reads_stop_before_write(tmp_path):
     assert "先写出可运行的入口文件与核心实现" in result["hint"]
 
 
+def test_existing_workspace_hints_targeted_edit_instead_of_overwrite(tmp_path):
+    agent = CodingAgent(
+        AgentWorkspace(tmp_path, initialize_git=False), None,
+        workspace_has_files=True,
+    )
+    (tmp_path / "design.md").write_text(
+        "\n".join(f"line {index}" for index in range(1, 201)), encoding="utf8"
+    )
+    result = {}
+    for turn, (start, end) in enumerate(
+        [(1, 100), (1, 100), (30, 130), (60, 160), (40, 140)], 1
+    ):
+        result, _ = agent._dispatch(
+            "read_file", {"path": "design.md", "start_line": start, "end_line": end}, turn
+        )
+    assert "edit_file" in result["hint"]
+    assert "不要继续复读" in result["hint"]
+
+
 def test_no_artifact_verification_skips_empty_workspace(tmp_path):
     from backend.features.task_execution.engine.agent_execution import (
         _no_artifact_verification, _workspace_has_files,

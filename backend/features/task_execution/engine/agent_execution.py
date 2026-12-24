@@ -1143,6 +1143,7 @@ class AgentExecutionManager:
                     emit=emit_agent,
                     secrets=secrets,
                     cancel_check=cancel.is_set,
+                    workspace_has_files=_workspace_has_files(workspace),
                 )
                 agent_result = executor.run(task_copy, agent_context, feedback=feedback)
             except AgentCancelled:

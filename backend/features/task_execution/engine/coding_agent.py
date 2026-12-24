@@ -17,6 +17,7 @@ import json
 import platform
 import re
 import time
+from difflib import SequenceMatcher
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -26,6 +27,7 @@ from .agent_workspace import (
     WorkspaceError,
     core_command,
     core_script,
+    inline_code,
     windows_retry_commands,
 )
 from backend.shared.engine.llm_client import ChatResult, LLMClient, LLMError
@@ -512,6 +514,7 @@ class CodingAgent:
         emit: Callable[[dict], None] | None = None,
         secrets: list[str] | None = None,
         cancel_check: Callable[[], bool] | None = None,
+        workspace_has_files: bool = False,
     ) -> None:
         if mode not in {"execute", "verify"}:
             raise AgentError("mode 必须是 execute 或 verify")
@@ -528,6 +531,7 @@ class CodingAgent:
         self.emit = emit
         self.secrets = [item for item in (secrets or []) if item]
         self.cancel_check = cancel_check
+        self.workspace_has_files = bool(workspace_has_files)
         self._last_tool_fingerprint = ""
         self._repeat_count = 0
         self._last_run_command = ""
@@ -609,13 +613,22 @@ class CodingAgent:
                             "notes": "read_context 循环保护触发，未生成交付物。",
                         }
                     elif self._pre_write_loop_detected and not self._has_write:
-                        finished = {
-                            "summary": (
-                                "执行 Agent 反复读取同一文件但未写出交付物，已提前停止空转；"
-                                "交由独立验收核对当前工作区。"
-                            ),
-                            "notes": "未生成交付物且反复读取同一文件，已停止编码循环。",
-                        }
+                        if self.workspace_has_files:
+                            finished = {
+                                "summary": (
+                                    "执行 Agent 反复读取已有文件但未做具体修改，已提前停止空转；"
+                                    "交由独立验收核对当前工作区。"
+                                ),
+                                "notes": "已有产物但未做修改且反复读取同一文件，已停止编码循环。",
+                            }
+                        else:
+                            finished = {
+                                "summary": (
+                                    "执行 Agent 反复读取同一文件但未写出交付物，已提前停止空转；"
+                                    "交由独立验收核对当前工作区。"
+                                ),
+                                "notes": "未生成交付物且反复读取同一文件，已停止编码循环。",
+                            }
                     elif self._post_write_loop_detected and self._has_write:
                         finished = {
                             "summary": (
@@ -632,7 +645,15 @@ class CodingAgent:
                 if self.mode == "execute" and not finished and (
                     self._redundant_reads >= 6 or self._redundant_commands >= 4
                 ):
-                    if not self._has_write:
+                    if not self._has_write and self.workspace_has_files:
+                        finished = {
+                            "summary": (
+                                "执行 Agent 反复读取已有文件但未做具体修改，已提前停止空转；"
+                                "交由独立验收核对当前工作区。"
+                            ),
+                            "notes": "已有产物但未做修改且反复读取同一文件，已停止编码循环。",
+                        }
+                    elif not self._has_write:
                         finished = {
                             "summary": (
                                 "执行 Agent 反复读取同一文件但未写出交付物，已提前停止空转；"
@@ -1084,10 +1105,16 @@ class CodingAgent:
             self._pre_write_reads += 1
             self._pre_write_targets[target] = self._pre_write_targets.get(target, 0) + 1
             if self._pre_write_targets[target] >= 3:
-                payload["hint"] = (
-                    "同一文件已多次复读且未写出交付物；上方消息已提供设计原文与验收标准，"
-                    "请立即先写出可运行的入口文件与核心实现，再针对具体缺口补读。"
-                )
+                if self.workspace_has_files:
+                    payload["hint"] = (
+                        "已有产物且尚未做修改，不要继续复读；"
+                        "直接针对上一轮验收失败项用 edit_file 做具体修复，然后 submit_task。"
+                    )
+                else:
+                    payload["hint"] = (
+                        "同一文件已多次复读且未写出交付物；上方消息已提供设计原文与验收标准，"
+                        "请立即先写出可运行的入口文件与核心实现，再针对具体缺口补读。"
+                    )
             if self._pre_write_reads >= 10 and max(self._pre_write_targets.values()) >= 5:
                 self._pre_write_loop_detected = True
         if self._has_write and name in _READ_ONLY_TOOLS and payload.get("ok") and not wrote:
@@ -1362,6 +1389,20 @@ def _shell_syntax_error(result: dict) -> bool:
     )
 
 
+def _shell_retest_covers(failed_command: str, passed_command: str) -> bool:
+    """Whether a later successful command is a retest of a shell-broken command."""
+    script = core_script(failed_command)
+    if script and script == core_script(passed_command):
+        return True
+    failed_code = inline_code(failed_command)
+    passed_code = inline_code(passed_command)
+    if failed_code and passed_code:
+        left = re.sub(r"[\s\"'`]+", "", failed_code).lower()
+        right = re.sub(r"[\s\"'`]+", "", passed_code).lower()
+        return SequenceMatcher(None, left, right).ratio() >= 0.6
+    return False
+
+
 def _failed_tool_info(event: dict) -> dict:
     args = event.get("args") or {}
     result = event.get("result") or {}
@@ -1471,23 +1512,25 @@ def normalize_verification(
     # that success supersedes the stale failure while history keeps full audit.
     notes: dict[str, list[str]] = {identifier: [] for identifier in reports}
     for identifier, entries in history.items():
-        last_success: dict[str, int] = {}
+        successes: list[tuple[int, str]] = []
         for index, record in enumerate(entries):
             if record["tool"] == "run_command" and record["passed"]:
-                script = core_script(str(record["args"].get("command") or ""))
-                if script:
-                    last_success[script] = index
+                successes.append((index, str(record["args"].get("command") or "")))
         superseded = []
         for index, record in enumerate(entries):
             if record["passed"] or record["tool"] != "run_command":
                 continue
             command = str(record["args"].get("command") or "")
             core = core_command(command)
-            script = core_script(command)
-            success_index = last_success.get(script) if core and script else None
-            if success_index is not None and success_index > index and _shell_syntax_error(record["result"]):
+            if not core:
+                continue
+            covered = any(
+                success_index > index and _shell_retest_covers(command, success_command)
+                for success_index, success_command in successes
+            )
+            if covered and _shell_syntax_error(record["result"]):
                 superseded.append(("run_command", command))
-                notes[identifier].append(f"壳层语法错误已由核心命令复测覆盖：{core}")
+                notes[identifier].append(f"壳层语法错误已由核心命令复测覆盖：{_preview(core, 180)}")
         for key in superseded:
             observed[identifier].pop(key, None)
 

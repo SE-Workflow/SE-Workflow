@@ -83,6 +83,10 @@ def _decode_output(raw: bytes) -> str:
 
 _SCRIPT_TOKEN = r"(?:python(?:3|\.exe)?|py|node)\s+[\w./\\-]+\.(?:py|js|cjs|mjs)"
 _SIMPLE_SCRIPT = _SCRIPT_TOKEN + r"(?:\s+[\w./\\:=+@%,-]+)*"
+_INLINE_SCRIPT = re.compile(
+    r"^\s*(?:python(?:3|\.exe)?|py|node)\s+(?:-[cE]|/c)\s+(?P<code>[\s\S]+?)\s*$",
+    re.IGNORECASE,
+)
 _WINDOWS_PIPE_SUFFIX = re.compile(
     r"\s*(?:2>&1\s*)?\|\s*(?:tail|head|select-object|out-string|more)\b.*$",
     re.IGNORECASE,
@@ -103,6 +107,12 @@ def core_script(command: str) -> str:
     """Extract the interpreter + script path from a command string."""
     match = re.search(_SCRIPT_TOKEN, str(command or ""), re.IGNORECASE)
     return match.group(0).strip() if match else ""
+
+
+def inline_code(command: str) -> str:
+    """Extract the body of an inline `python -c` / `node -e` command."""
+    match = _INLINE_SCRIPT.match(str(command or ""))
+    return match.group("code").strip() if match else ""
 
 
 def windows_pipe_retry(command: str) -> tuple[str, str] | None:
