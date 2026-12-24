@@ -17,7 +17,7 @@ from spec2plan.pipeline import validate_verification_plan
 from .acceptance_contract import validate_acceptance_contract
 from .handoff import build_context
 from .granularity import check_options
-from .sdd_input import parse_module1_sdd
+from .sdd_input import MODULE_HEAD, SDD_TITLE, parse_module1_sdd
 
 SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 CAP = rf"{SLUG}(?:/{SLUG})*"
@@ -180,6 +180,25 @@ def _single(payload):
         combined = json.loads(text)
         require(isinstance(combined, dict), "交接内容必须是 JSON 对象")
     sdd = parse_module1_sdd(text, source_name=name)
+    combined_spec = combined.get("handoff") or combined.get("design_handoff") or combined.get("spec") or combined.get("requirements_spec")
+    if sdd is None and text.strip() and not combined_spec:
+        sdd_intent = bool(
+            SDD_TITLE.search(text)
+            or re.search(r"(?m)^#\s*软件设计规格\b", text)
+            or (
+                MODULE_HEAD.search(text)
+                and not re.search(
+                    r"(?m)^#{1,6}\s+(?:Context|Goals / Non-Goals|Decisions|Risks / Trade-offs|(?:ADDED |MODIFIED |REMOVED |RENAMED )?Requirements|Requirement:|Scenario:)\s*$",
+                    text,
+                )
+            )
+        )
+        if sdd_intent:
+            raise ValueError(
+                "模块 1 SDD 格式无效：需要 # 软件设计规格 SDD-###、## 模块划分、"
+                "### DES-### 模块，且每个模块至少包含 **职责**、**接口**、"
+                "**依赖模块**、**关联需求**（关联 FR/NFR 编号）和 **验收**。"
+            )
     handoff = sdd.handoff if sdd else combined.get("handoff") or combined.get("design_handoff")
     spec = sdd.spec if sdd else combined.get("spec") or combined.get("requirements_spec")
     if not spec and "requirements" in combined:
@@ -187,8 +206,24 @@ def _single(payload):
     change = _slug(payload.get("change_id") or "import-design")
     if spec or handoff:
         return _adapt_m1(payload, spec, handoff, change, name, text, sdd)
-    require(text.strip(), "请导入 OpenSpec change 或带有 Requirement 和 Scenario 的独立设计文件")
+    require(
+        text.strip(),
+        "请粘贴模块 1 SDD 标准文档（# 软件设计规格 SDD-### + ### DES-### + **关联需求** + **验收**）"
+        "或 OpenSpec 风格文本（## Context / ## Goals / Non-Goals / ## Decisions / ## Requirements / "
+        "### Requirement: / #### Scenario:）；不支持其他自定义 Markdown。",
+    )
     clean = _headings(text)
+    has_openspec_heading = re.search(
+        r"(?m)^#{1,6}\s+(?:Context|Goals / Non-Goals|Decisions|Risks / Trade-offs|"
+        r"(?:ADDED |MODIFIED |REMOVED |RENAMED )?Requirements|Requirement:|Scenario:)\s*$",
+        clean,
+    )
+    require(
+        has_openspec_heading,
+        "请粘贴模块 1 SDD 标准文档（# 软件设计规格 SDD-### + ### DES-### + **关联需求** + **验收**）"
+        "或 OpenSpec 风格文本（## Context / ## Goals / Non-Goals / ## Decisions / ## Requirements / "
+        "### Requirement: / #### Scenario:）；不支持其他自定义 Markdown。",
+    )
     context = _section(clean, "Context")
     goals = _section(clean, "Goals / Non-Goals")
     decisions = _section(clean, "Decisions")

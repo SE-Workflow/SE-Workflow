@@ -5,10 +5,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
 
+from taskplan_service.openspec_input import prepare  # noqa: E402
 from taskplan_service.sdd_input import parse_module1_sdd  # noqa: E402
 
 
@@ -137,3 +140,83 @@ def test_m1_canonical_acceptance_and_supplements_are_one_scenario() -> None:
     assert [test["id"] for test in tests] == ["AC-FR-001-01"]
     assert "模块一检查登记时的输入校验" in tests[0]["text"]
     assert "模块二检查审批后的状态展示" in tests[0]["text"]
+
+
+def test_v2_prepare_accepts_module1_sdd_as_standard_input() -> None:
+    source = prepare(
+        {
+            "spec_text": SHARED_ACCEPTANCE,
+            "source_name": "design-v001(1).md",
+            "project_name": "待办应用",
+        }
+    )
+
+    assert source["metadata"]["origin"] == "sdd"
+    assert source["metadata"]["design_version"] == 1
+    assert source["metadata"]["requirements_version"] == 1
+    assert source["metadata"]["original_name"] == "design-v001(1).md"
+    assert source["design_links"] == {"FR-001": ["DES-001", "DES-002"]}
+    assert "changes/import-design/design.md" in source["tree"]
+
+
+def test_v2_prepare_rejects_malformed_module1_sdd_with_actionable_hint() -> None:
+    malformed = (
+        "# 软件设计规格 SDD-001\n\n"
+        "## 模块划分\n\n"
+        "### DES-001 登记\n\n"
+        "**职责**\n\n"
+        "- 只写了职责但没有关联需求与验收\n"
+    )
+
+    with pytest.raises(ValueError, match="模块 1 SDD 格式无效"):
+        prepare({"spec_text": malformed, "source_name": "design-v001(1).md"})
+
+
+def test_v2_prepare_keeps_pasted_openspec_text_compatible() -> None:
+    openspec_text = """# Design
+
+## Context
+
+本系统提供本地待办服务。
+
+## Goals / Non-Goals
+
+支持新增与列表展示。
+
+## Decisions
+
+采用 Flask 与 SQLite。
+
+## Requirements
+
+### Requirement: FR-001 新增任务
+
+System SHALL 允许用户新增任务并持久化。
+
+#### Scenario: AC-FR-001-01
+
+- **WHEN** 用户提交有效标题
+- **THEN** 新任务出现在列表中
+"""
+
+    source = prepare(
+        {
+            "spec_text": openspec_text,
+            "source_name": "design.md",
+        }
+    )
+
+    assert source["metadata"]["origin"] == "single"
+    assert source["change_id"] == "import-design"
+    assert "changes/import-design/proposal.md" in source["tree"]
+    assert "changes/import-design/specs/design-contract/spec.md" in source["tree"]
+
+
+def test_v2_prepare_rejects_generic_markdown_with_explicit_format_error() -> None:
+    with pytest.raises(ValueError, match="请粘贴模块 1 SDD 标准文档"):
+        prepare(
+            {
+                "spec_text": "# Demo\n\n## 需求\n\n- FR-001 必须记录请求。\n验收：返回请求编号。\n",
+                "source_name": "design.md",
+            }
+        )
