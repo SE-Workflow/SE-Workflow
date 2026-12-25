@@ -9,14 +9,14 @@ from unittest.mock import patch
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from graph_fixture import CHANGE, REVIEW, graph, sample
+from graph_fixture import REVIEW, graph, sample
 from test_task_refinement import model, replies, transition
 from test_graph_diagnostics import connect, network
 from test_review_convergence import decision, opinion, response
 from taskplan_service import start_workflow
 from taskplan_service import graph_workflow as workflow
 from taskplan_service.graph_documents import verify
-from taskplan_service.openspec_input import digest, prepare
+from taskplan_service.design_input import digest, prepare, validate_input
 
 OVERLAP = response(
     opinion("responsibility_overlap", "T02", "T03", message="重复实现订单过滤，无唯一归属")
@@ -94,12 +94,11 @@ def test_release_evidence_full_recheck_and_publish(problem):
         connect(g, "DEPLOY", "T1")
     elif problem == "MISSING_QA_CLOSURE":
         add_step(g, "DEPLOY", "deployment_release", [t["task_id"] for t in g["tasks"]])
-    files = sample()["files"]
-    files[CHANGE + "proposal.md"] = files[CHANGE + "proposal.md"].replace(
-        "## What Changes", "## What Changes\n- 完成最终发布门禁"
+    release_spec = sample()["spec_text"].replace(
+        "**职责**", "**职责**\n\n- 完成最终发布门禁并部署到生产。"
     )
     with patch.object(workflow, "verify_graph_review", wraps=workflow.verify_graph_review) as check:
-        row, requests = run(g, REVIEW, released(), REVIEW, files=files)
+        row, requests = run(g, REVIEW, released(), REVIEW, spec_text=release_spec)
     assert row["status"] == "waiting_confirmation", row["problem"]
     assert len(requests) == 5 and check.call_count == 2
     audit = audit_of(row)
@@ -232,10 +231,10 @@ def test_fan_in_redundancy_and_optimization_do_not_trigger():
 def test_manual_actions_never_auto_revise(action):
     initial, _ = run(graph(), REVIEW)
     options = {"edit": {"graph": graph()}, "rollback": {"stage": "generate", "restore_sequence": 1}}
-    with replies(REVIEW, OVERLAP) as calls:
+    with replies(OVERLAP) as calls:
         row = transition(initial, action, **options.get(action, {}))
     assert row["status"] == "blocked" and row["problem"]["stage_id"] == "review"
-    assert calls.call_count == 2 and "auto_revisions" not in row["history"][-1]
+    assert calls.call_count == 1 and "auto_revisions" not in row["history"][-1]
 
 
 def test_explicit_opt_in_only():
@@ -342,12 +341,11 @@ def test_disconnected_release_blocks_even_without_revision(options):
 )
 def test_release_scope_without_auto_revision(scope, required):
     payload = sample()
-    path = CHANGE + "proposal.md"
-    payload["files"][path] = payload["files"][path].replace(
-        "## What Changes", "## What Changes\n- " + scope
+    payload["spec_text"] = payload["spec_text"].replace(
+        "**职责**", "**职责**\n\n- " + scope + "。"
     )
     source = prepare(payload)
-    workflow.validate_openspec(source)
+    validate_input(source)
     assert bool(source["options"].get("release_required")) is required
 
 

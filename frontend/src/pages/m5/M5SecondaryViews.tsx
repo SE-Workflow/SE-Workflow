@@ -389,7 +389,7 @@ export function M5DocumentView({
         {!isDemo && (
           <>
             <Button size="small" variant="outlined" onClick={() => void handleDownload('bundle')}>
-              下载 OpenSpec 包
+              下载任务计划包
             </Button>
             <Button size="small" variant="outlined" onClick={onRegenerate}>
               新版本重新生成
@@ -796,9 +796,11 @@ export function M5QualityView({
                   ? 'success'
                   : st.status === 'blocked' || st.status === 'failed'
                     ? 'error'
-                    : st.status === 'warning'
+                    : st.status === 'warning' || st.status === 'interrupted'
                       ? 'warning'
-                      : 'default'
+                      : st.status === 'running'
+                        ? 'primary'
+                        : 'default'
               }
               variant={selectedStageId === st.stage_id ? 'filled' : 'outlined'}
             />
@@ -996,17 +998,17 @@ export function M5SourceView({
         <Typography variant="h6" sx={{ fontWeight: 700 }}>输入文件与规格追溯</Typography>
         {state.status !== 'demo' && (
           <Button size="small" variant="outlined" onClick={onValidate}>
-            重验 OpenSpec
+            重验 SDD 规格
           </Button>
         )}
       </Stack>
 
       <Box component="details" sx={{ p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
         <Box component="summary" sx={{ cursor: 'pointer', fontWeight: 650 }}>
-          OpenSpec 严格验证结果
+          SDD 规格验证结果
         </Box>
         <Box component="pre" sx={{ fontSize: 12, overflow: 'auto', maxHeight: 300, mt: 1 }}>
-          {JSON.stringify(state.stages?.openspec?.validation_result ?? {}, null, 2)}
+          {JSON.stringify(state.stages?.design?.validation_result ?? {}, null, 2)}
         </Box>
       </Box>
 
@@ -1197,7 +1199,7 @@ export function M5HistoryView({
 }
 
 /* -------------------------------------------------------------------------- */
-/* 7. 执行任务（模拟 / HTTP Agent）                                             */
+/* 7. 执行任务（模拟 / 内置 Agent / HTTP Agent）                             */
 /* -------------------------------------------------------------------------- */
 export function M5ExecutionView({
   state,
@@ -1209,13 +1211,16 @@ export function M5ExecutionView({
   const [execData, setExecData] = useState<M5ExecutionPayload | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const load = async (runId?: string) => {
     try {
       const data = await getM5Execution(state.id, runId)
       setExecData(data)
     } catch (err) {
-      onError(err instanceof Error ? err.message : '读取执行状态失败')
+      const message = err instanceof Error ? err.message : '读取执行状态失败'
+      setActionError(message)
+      onError(message)
     }
   }
 
@@ -1238,6 +1243,7 @@ export function M5ExecutionView({
 
   const send = async (payload: Record<string, unknown>) => {
     setBusy(true)
+    setActionError(null)
     try {
       const data = await runM5ExecutionAction(state.id, {
         sequence: state.sequence,
@@ -1246,7 +1252,9 @@ export function M5ExecutionView({
       setExecData(data)
       setNote('')
     } catch (err) {
-      onError(err instanceof Error ? err.message : '执行操作失败')
+      const message = err instanceof Error ? err.message : '执行操作失败'
+      setActionError(message)
+      onError(message)
     } finally {
       setBusy(false)
     }
@@ -1287,6 +1295,25 @@ export function M5ExecutionView({
         >
           开始模拟执行
         </Button>
+        {execData?.agent_ready && (
+          <Button
+            size="small"
+            variant="contained"
+            color="success"
+            disabled={busy || active || session?.status === 'waiting_human'}
+            title={execData.agent_model ? `内置模型：${execData.agent_model}` : undefined}
+            onClick={() =>
+              void send({
+                action: 'start',
+                mode: 'agent',
+                confirmed: true,
+                previous_run: session?.run_id ?? null,
+              })
+            }
+          >
+            真实 Agent 执行
+          </Button>
+        )}
         {execData?.http_ready && (
           <Button
             size="small"
@@ -1338,14 +1365,33 @@ export function M5ExecutionView({
         )}
       </Stack>
 
+      {actionError && (
+        <Alert severity="error" onClose={() => setActionError(null)}>
+          {actionError}
+        </Alert>
+      )}
+
       {session && (
         <>
           <Box>
             <Typography variant="body2" sx={{ mb: 0.75 }}>
               运行号 <code>{session.run_id.slice(0, 8)}</code> · 状态{' '}
-              <strong>{STATUS_LABELS[session.status] ?? session.status}</strong> · 进度{' '}
-              {done} / {total}（{pct}%）
+              <strong>{STATUS_LABELS[session.status] ?? session.status}</strong>
+              {' · '}方式{' '}
+              {session.execution_mode === 'agent'
+                ? '真实 Agent 执行'
+                : session.execution_mode === 'http'
+                  ? '真实 HTTP 执行'
+                  : session.execution_mode === 'simulated'
+                    ? '模拟执行'
+                    : session.execution_mode}
+              {' · '}进度 {done} / {total}（{pct}%）
             </Typography>
+            {session.workspace && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
+                工作区：<code>{session.workspace}</code>
+              </Typography>
+            )}
             <LinearProgress variant="determinate" value={pct} />
           </Box>
 
@@ -1354,9 +1400,41 @@ export function M5ExecutionView({
               <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
                 需要人工决定：{session.human.title || session.current_task}
               </Typography>
-              <Typography variant="body2" sx={{ my: 0.5 }}>
-                {session.human.detail}
-              </Typography>
+              {session.human.problem && (
+                <Typography variant="body2" color="error" sx={{ my: 0.5, fontWeight: 600 }}>
+                  {session.human.problem}
+                </Typography>
+              )}
+              {session.human.detail && (
+                <Typography variant="body2" sx={{ my: 0.5 }}>
+                  {session.human.detail}
+                </Typography>
+              )}
+              {(() => {
+                const taskId = session.human?.task_id || session.current_task || ''
+                const failedChecks = (session.tasks[taskId]?.result?.checks ?? []).filter(
+                  (item) => !item.passed && item.error,
+                )
+                if (failedChecks.length === 0) return null
+                const uniqueReasons = Array.from(
+                  new Set(failedChecks.map((item) => item.error!.trim()).filter(Boolean)),
+                )
+                if (uniqueReasons.length === 0) return null
+                return (
+                  <Box sx={{ mt: 0.5, mb: 0.75 }}>
+                    {uniqueReasons.slice(0, 4).map((reason, idx) => (
+                      <Typography
+                        key={idx}
+                        variant="caption"
+                        color="text.secondary"
+                        component="div"
+                      >
+                        失败原因：{reason}
+                      </Typography>
+                    ))}
+                  </Box>
+                )
+              })()}
               <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
                 <TextField
                   size="small"
@@ -1379,6 +1457,11 @@ export function M5ExecutionView({
                         run_id: session.run_id,
                         tick: session.tick,
                         note,
+                        ...(act !== 'abort' &&
+                        (session.execution_mode === 'agent' ||
+                          session.execution_mode === 'http')
+                          ? { confirmed: true }
+                          : {}),
                       })
                     }
                   >
@@ -1408,7 +1491,22 @@ export function M5ExecutionView({
                       <TableCell sx={{ fontFamily: 'monospace' }}>{tid} · {t.name}</TableCell>
                       <TableCell>{t.agent_name || t.agent}</TableCell>
                       <TableCell>{STATUS_LABELS[t.status] ?? t.status}</TableCell>
-                      <TableCell>{t.result?.summary || t.result?.error || '—'}</TableCell>
+                      <TableCell>
+                        {t.result?.summary || t.result?.error || '—'}
+                        {Array.isArray(t.result?.artifacts) && t.result.artifacts.length > 0 && (
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            component="div"
+                            sx={{ mt: 0.25 }}
+                          >
+                            产物：{t.result.artifacts.slice(0, 4).join('、')}
+                            {t.result.artifacts.length > 4
+                              ? ` 等 ${t.result.artifacts.length} 个文件`
+                              : ''}
+                          </Typography>
+                        )}
+                      </TableCell>
                     </TableRow>
                   )
                 })}

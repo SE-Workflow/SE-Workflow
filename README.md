@@ -5,13 +5,13 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端主要页面已迁移到 React + Material UI：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、任务生成页 `/tools/decomposition`、设置页 `/settings`、测试与质量页 `/testing` 和结果页 `/result/<plan_id>`；结果页工作流程图使用 React Flow，独立 Agent 排期报告页 `/result/<plan_id>/orchestration-report` 也使用 React。旧 Jinja 仅保留错误页和已确认的兼容表单响应；新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端主要页面已迁移到 React + Material UI：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、任务生成页 `/tools/decomposition`、设置页 `/settings`、测试与质量页 `/testing` 和结果页 `/result/<plan_id>`；结果页工作流程图使用 React Flow。旧结果页 islands 和旧任务计划控制台已移除，旧 Jinja 仅保留错误页/提示页；新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
 ## 工作台与页面主题
 
-保留的旧兼容表单和错误响应继续使用 Studio 紫色基础模板；主要 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明、演示案例和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 用于继续已有项目，`/tools/decomposition` 用于从已审批需求/设计交接进入任务生成，`/settings` 用于配置。结果页提供任务分解、工作流程图、编排文档、Agent 排期和执行任务。排期甘特图支持在结果页查看或单独打开；独立排期报告页已迁移到 React，结果页使用同一 URL 的 iframe 嵌入，v1 HTML 报告 API 继续保留。
+错误提示页继续使用 Studio 紫色基础模板；主要 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明、演示案例和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 和 `/tools/decomposition` 用于提交模块 1 已审批设计规格或标准 SDD 文档进入 M5 V2 工作流，`/settings` 用于配置，`/testing` 用于查看质量门禁。结果页 `/result/<plan_id>` 展示 M5 V2 任务工作台；历史 32 位 `plan_id` 结果页已下线。
 
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
@@ -19,9 +19,9 @@
 
 需求记录保存于 `data/idea2req_platform/workflows.sqlite3`，页面每 3 秒同步状态。单服务进程运行时，工作线程在人工门暂停，重启后可根据已保存快照继续当前节点。旧记录依照创建时的流程配置运行。
 
-设计获批后可在 `/tools/planner` 直接加载指定的 SRS 与 SDD，再由 M5（Spec2Plan）在进程内完成任务分解与资源受限编排。结果保留需求、设计与任务的关联，来源修订后显示过期提示。手动输入任务需求和离线 Mock 预览仍可从编排工作台进入。 [六阶段使用说明](backend/features/design_spec/engine/WORKFLOW.md)
+设计获批后可在 `/tools/planner` 或 `/tools/decomposition` 进入 M5 V2 正式工作流，由模型生成任务图、经人工确认后按工作日历和资源约束排期并生成任务分解与编排文档。输入标准为模块 1 输出的 SDD 设计规格 Markdown（`design-v001.md` 格式）。旧 V1 同步生成、离线 Mock 预览和旧 32 位结果页已下线。 [六阶段使用说明](backend/features/design_spec/engine/WORKFLOW.md)
 
-已迁移 React 页面的主题由 `frontend/src/theme.ts` 与 Material UI 提供；旧兼容表单、错误响应仍使用 `frontend/templates/app/base.html` 与 `frontend/static/css/`。需求与设计的人工操作由 `frontend/src/pages/RequirementsPage.tsx` 根据 `backend/features/design_spec/api.py` 返回的合法动作展示。
+已迁移 React 页面的主题由 `frontend/src/theme.ts` 与 Material UI 提供；错误页/提示页仍使用 `frontend/templates/app/base.html`、`message.html` 与 `frontend/static/css/`。需求与设计的人工操作由 `frontend/src/pages/RequirementsPage.tsx` 根据 `backend/features/design_spec/api.py` 返回的合法动作展示。
 
 验证命令见「测试与质量」。集成测试使用 Mock 和本地假模型服务。
 
@@ -45,17 +45,15 @@ python app.py
 
 默认按 DeepSeek 配置（`LLM_BASE_URL=https://api.deepseek.com/v1`、`LLM_MODEL=deepseek-chat`）。如果使用其他服务商，再改这两项即可。
 
-需求分析（模块 1）和旧版 `/analyze` 的 LLM 编排会复用根目录 `.env` 的 `LLM_API_KEY`；M5 任务分解与资源受限排期是确定性算法，不调用大模型。
+需求分析（模块 1）和旧版 `/analyze` 的 LLM 编排会复用根目录 `.env` 的 `LLM_API_KEY`；M5 任务分解与编排通过模型路由调用独立配置的模型 Provider。
 
-## 任务分解与编排（M5 / Spec2Plan）
+## 任务分解与编排（M5 V2）
 
-- 模块位置：`backend/features/task_planning/engine/`（核心包 `spec2plan/` + 应用层 `taskplan_service/`），整条链路在 Flask 进程内执行，不再启动 8010 端口，也不依赖 `requests` 或 FastAPI 后端。
-- 输入：模块 1 的设计交接（`DesignHandoff` + `RequirementsSpec`）、模块 1 的 SDD Markdown，或任意自定义设计/需求规格正文。`taskplan_service/handoff.py` 会把结构化需求、验收用例、设计模块、约束重新编排成一份可解析的规格，避免把 `DES-001` 误当成需求编号。
-- 输出：TaskPlan（WBS / 工作包 / 任务 / 依赖 / 追溯矩阵 / 文档），其中 `documents.tasks_md` 是任务分解文档，`documents.orchestration_md` 是任务编排文档。
-- 结果页：`backend/shared/engine/taskplan_bridge.py` 把 TaskPlan 转成 Studio `nodes` / `edges` / `stages`，排期直接采用 M5 的资源受限结果；网页编辑保存后，`backend/shared/engine/spec2plan_runtime.py` 会把节点送回 M5 重排并重建两份文档，需求号、验收号、设计模块和来源引用都会保留。
-- 通用输入：`taskplan_service.generate_from_spec(text)` 可直接接收任意设计/需求规格正文；没有 `FR-001` 编号时，会把带“必须/不得/应当”等规范词的条目提升为 `REQ-###` 再生成，不会补造验收证据。
-- 任务与编排：`/tools/planner` 是统一输入入口，同一个输入框接受模块 1 SDD Markdown、模块 1 交接 JSON 或自定义设计规格（也可载入 `.md` / `.json`）；生成后直接进入任务工作台，继续编辑任务图、查看 Agent 排期，并下载 `tasks.md`、`orchestration.md`、`TaskPlan.json`。从已审批需求/设计交接进入时使用 React 任务生成页 `/tools/decomposition`，页面下方列出最近的任务计划，旧地址 `/tools/taskplan` 会重定向到 `/tools/planner`。
-- 演示：`GET /tools/taskplan/course-demo/import` 仍可打开固定的课程样例（不参与真实生成）。 [Idea2Req 工作流程](backend/features/design_spec/engine/WORKFLOW.md)
+- 模块位置：`backend/features/task_planning/engine/`（底层 `spec2plan/` + 应用层 `taskplan_service/`）。M5 V2 工作流接口 `/api/v1/task-plans/workflows` 是任务分解与编排的唯一正式入口，V1 同步生成接口、旧任务计划控制台和旧结果页已下线。
+- 输入：模块 1 已审批需求/设计交接及标准 SDD 设计规格 Markdown（`# 软件设计规格 SDD-###`、`### DES-###`、`**关联需求**`、`**验收**`，以 `design-v001.md` 为唯一输入标准）。不再接受其他格式、目录导入或任意自定义 Markdown。
+- 流程：模型生成任务图 → 结构、DAG、引用、估算与独立审查 → 人工确认任务图 → 按工作日历与资源排期 → 生成 `tasks.md`、`orchestration.md` 和 `TaskPlan.json` → 人工审批发布。详细流程见 [M5 README](backend/features/task_planning/engine/README.md)。
+- 入口：`/tools/planner` 和 `/tools/decomposition` 均提交至 `/api/v1/task-plans/workflows`；生成后进入 `/result/<plan_id>` 的 M5 V2 任务工作台，继续确认、编辑修订、查看审查/质量门禁、下载文档与审批发布。
+- 兼容边界：历史提交中已有的 32 位 `plan_id` 结果页已下线，访问时显示下线提示；`backend/shared/engine/spec2plan_runtime.py` 等共享渲染与排期能力仍供平台旧数据兼容和测试使用。 [Idea2Req 工作流程](backend/features/design_spec/engine/WORKFLOW.md)
 
 ![任务生成页](docs/images/task-decomposition.png)
 
@@ -70,7 +68,7 @@ python app.py
 - 最简单用法：双击根目录 `run_tests.bat`，看到 `门禁结果：全部通过` 即成功。
 - 或执行 `python tests/quality_gate/run_all.py`。
 - 完整操作步骤见 [操作流程.md](docs/guides/操作流程.md)；任务执行流程与文件位置见 [任务执行流程说明.md](docs/guides/任务执行流程说明.md)；测试页面：`http://127.0.0.1:5000/testing`。
-- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、任务生成页、设置页、测试与质量页、结果页和独立排期报告页已迁移，旧兼容表单、错误响应与 v1 HTML 报告 API 仍保留。
+- 新前端测试：在 `frontend/` 目录运行 `npm test`、`npm run test:e2e`；工作台首页、需求与设计页、任务与编排页、任务生成页、设置页、测试与质量页和 M5 V2 结果页已迁移；错误页/提示页仍使用旧模板。
 
 ![测试与质量](docs/images/testing.png)
 
@@ -113,37 +111,31 @@ curl -X POST http://127.0.0.1:5000/api/v1/plans/analyze \
   -d '{"requirement":"我要做一个小红书","mock":true}'
 ```
 
-任务分解已收在主入口内，进程内直接调用 M5，不需要额外端口：
+任务分解与编排统一走 M5 V2 工作流入口：
 
 ```text
-GET  /api/v1/task-plans
 GET  /api/v1/task-plans/health
-GET  /api/v1/task-plans/<plan_id>
-POST /api/v1/task-plans/generate       {"run_id":"...","version":1,"design_version":1}
-POST /api/v1/task-plans/import         {"task_plan": {...}}
-POST /api/v1/task-plans/<plan_id>/resequence
-GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
+GET  /api/v1/task-plans
+GET  /api/v1/task-plans/schema
+GET  /api/v1/task-plans/workflows/contract
+POST /api/v1/task-plans/workflows
+GET  /api/v1/task-plans/workflows/<id>
+POST /api/v1/task-plans/workflows/<id>
+GET  /api/v1/task-plans/workflows/<id>/bundle
 ```
 
-旧 `/api/...` 路径继续保留，现有页面不受影响；新接入请统一使用 `/api/v1`。
-
-旧 backend（FastAPI）调用方兼容：
-
-- `POST /api/task-plans/generate`、`GET /api/task-plans[/<plan_id>]` 等旧路径映射到同一进程、同一 PlanStore，返回原始 JSON（不套 v1 envelope）。
-- `generate` 同时接受 `run_id` 与历史别名 `snapshot_id`。
-- 外部需求源连接接口（`/api/integrations/requirements/*`、`/api/snapshots*`）已随旧 backend 移除，保留显式迁移入口：返回 `410 Gone` 与新路径指引，不再是含糊的 404。
-- 兼容入口与 `/api/v1` 一样受 API Key / 请求体上限约束。
+旧 `/api/v1/task-plans/from-spec|from-handoff|generate|import|freeze|resequence` 和旧 `/api/task-plans/*` 兼容别名已下线；旧路径返回 404/405。新接入请统一使用 `/api/v1`。
 
 ## Agent 编排、编排文档与任务执行
 
 - 外部包已复制到 `vendor/agent_orchestrator/`，纯标准库、无第三方运行时依赖；来源与 MIT 许可见 `vendor/agent_orchestrator/UPSTREAM.md`。
-- 任务分解与排期分两条路：从模块 1 交接或任意设计规格进入时走 M5（`spec2plan`）的确定性分解与资源受限调度；只有首页 `/analyze` 的旧 LLM 路径仍使用外部 `agent_orchestrator`（HEFT）。两条路的快照结构统一，结果页和执行模块不需要区分来源。
+- M5 V2 是任务分解与编排的唯一正式入口；首页 `/analyze` 的早期 LLM 流程仅作为历史兼容保留。旧 V1 Spec2Plan 生成/任意导入/重排/审批写口和旧结果页资源已移除。
 - **编排结果直接呈现在工作流程图上**：节点位置、依赖连线、阶段分层、Agent 指派、关键路径就是编排结果，节点仍然可点击编辑；「Agent 排期」Tab 复用同一份快照，不再二次重算。
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
-- **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。默认模拟执行；配置 `EXECUTION_BACKEND=http` 后每个任务会调用外部 Agent 服务。
-- **执行门禁分两种模式**：模拟执行只检查任务与依赖结构（节点唯一、无环、结构校验未失败），conditional 计划也可以演示推进；真实 HTTP 执行必须 `validation_result.execution_ready=true`（零验收、审计/发布 blocked 会被 409 拒绝），可先通过结果页或 `/api/plan/<id>/approval` 记录 reviewer/scope 人工放行。`passed=false` 的计划在两种模式下都不允许执行。
-- 相关代码：`backend/shared/engine/orchestrator_bridge.py`、`backend/shared/engine/agent_document.py`、`backend/features/task_execution/engine/execution_runtime.py`、`backend/shared/engine/pipeline.py`、`backend/features/task_execution/api.py`、`backend/app/main.py`、`frontend/src/pages/result/`、`frontend/src/pages/report/`、`frontend/src/islands/graph/`。
-- API：`GET /api/plan/<plan_id>/graph-context`、`GET /api/plan/<plan_id>/task-decomposition`、`GET/PUT /api/plan/<plan_id>/document`、`POST /api/plan/<plan_id>/document/regenerate`、`GET /api/plan/<plan_id>/execution-context`、`POST /api/plan/<plan_id>/execution/start|step|stop|decision`、`GET /api/plan/<plan_id>/execution`、`GET /api/plan/<plan_id>/orchestration-report`；结果页「Agent 排期」Tab 通过 iframe 嵌入 React 独立报告页 `/result/<plan_id>/orchestration-report`，新窗口使用同一 URL。v1 `GET /api/v1/plans/<plan_id>/report` 继续返回服务端 HTML 报告。
+- **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。M5 工作台页面支持三种方式：默认模拟执行；配置好编码模型后可直接点击「真实 Agent 执行」（内置代码 Agent，无需启动外部服务）；配置 `EXECUTION_BACKEND=http` 并启动外部服务后还可点击「真实 HTTP 执行」。M5 真实执行（内置 Agent / HTTP）单任务首次未通过即进入人工确认。
+- **执行门禁分两种模式**：模拟执行只检查任务与依赖结构（节点唯一、无环、结构校验未失败），conditional 计划也可以演示推进；真实执行（内置 Agent / HTTP）必须 `validation_result.execution_ready=true`（零验收、审计/发布 blocked 会被 409 拒绝），可先通过结果页或 `/api/plan/<id>/approval` 记录 reviewer/scope 人工放行。`passed=false` 的计划在两种模式下都不允许执行。
+- 相关代码：`backend/features/task_planning/engine/taskplan_service/graph_workflow.py`、`graph_api.py`、`frontend/src/pages/m5/`、`frontend/src/pages/result/M5WorkbenchPage.tsx`、`frontend/src/pages/result/ResultPage.tsx`；旧结果页 islands 已移除，共享桥接/执行代码保留用于平台旧数据兼容测试。
+- 旧结果页 API：旧 `/api/plan/<plan_id>/task-decomposition` 与旧任务计划生成/导入/重排/审批路由已移除；保留的 `/api/plan/<plan_id>/*` 执行、文档、报告接口仅服务历史平台数据和测试兼容，不属于新的 M5 V2 入口。
 
 ![Agent 编排文档](docs/images/document.png)
 
@@ -184,10 +176,18 @@ EXECUTION_TIMEOUT=300
   "context": {
     "upstream_results": {
       "T00": {"summary": "...", "output": "...", "checks": []}
+    },
+    "m5": {
+      "task_inputs": ["..."],
+      "deliverables": ["..."],
+      "requirements": {"FR-001": {"...": "..."}},
+      "handoffs": [{"source_task_id": "T00"}]
     }
   }
 }
 ```
+
+> `context.m5` 仅在 M5 发布任务执行时附带，包含任务输入、交付物、验收标准、需求/验收/设计编号、来源引文和前置交接；普通 Studio 任务不含该字段，旧执行服务可忽略此扩展字段。
 
 执行服务应返回：
 
@@ -211,13 +211,15 @@ EXECUTION_TIMEOUT=300
 - `checks` 有失败、`error` 非空或 `needs_human=true` → 计入冲突，自动重试最多 3 次；
 - 3 次仍失败 → 进入现有人工干预（问题、方案、人工决定）；
 - 执行服务超时/HTTP 错误 → 同样走自调整与人工干预；
+- M5 发布任务在真实执行（HTTP / 内置 Agent）下默认不自动重放任务，单任务首次失败即进入人工确认；模拟执行沿用最多 3 次自调整。
+- 内置 Agent 模式失败时，人工确认弹窗会同时显示具体失败原因（如模型错误、验收未通过项），重试时会把人工补充说明和上一次验收检查结果反馈给下一轮执行。
 - `output`、`artifacts`、`checks` 会显示在节点详情和右侧执行卡片中。
 
 相关代码：[backend/features/task_execution/engine/task_executor.py](backend/features/task_execution/engine/task_executor.py)、[backend/features/task_execution/engine/execution_runtime.py](backend/features/task_execution/engine/execution_runtime.py)、[backend/features/task_execution/api.py](backend/features/task_execution/api.py)、[backend/shared/config/settings.py](backend/shared/config/settings.py)、[.env.example](.env.example)。
 
 ### 内置代码 Agent 真实执行
 
-除了 `simulated` 和 `http`，现在可以设置 `EXECUTION_BACKEND=agent`，让平台自己的子 Agent 真实写代码：
+除了 `simulated` 和 `http`，标准任务执行通道可以设置 `EXECUTION_BACKEND=agent`，让平台自己的子 Agent 真实写代码；M5 工作流工作台无需设置 `EXECUTION_BACKEND=agent`，只要配置了可用的编码模型（`LLM_API_KEY` 或 `CODING_LLM_API_KEY`），任务执行页就会出现「真实 Agent 执行」按钮：
 
 ```env
 EXECUTION_BACKEND=agent
@@ -248,7 +250,7 @@ AGENT_TOOL_PROTOCOL=auto
 
 ---
 
-> 输入一句需求：由**大模型完成需求与设计**（模块 1），再由**M5 / Spec2Plan** 做任务分解与资源受限编排，最终呈现为可编辑工作流程图 + 任务分解文档 + 任务编排文档 + 可视化任务执行。M5 也支持直接接收任意设计规格正文。
+> 输入一句需求：由**大模型完成需求与设计**（模块 1），再由**M5 V2** 完成任务图生成、人工确认、资源受限编排和文档产出，最终在结果页工作台确认、编辑、审批和导出文档。输入标准为模块 1 SDD 设计规格 Markdown（`design-v001.md`），旧格式兼容输入已移除。
 
 - **方框 = 分解出来的任务**：名称、描述、所属模块、优先级、工作量、验收标准、承接 Agent。
 - **连线 + 排版 = Agent 编排结果**：依赖方向、串行 / 并行、按执行阶段分层、每个任务的承接 Agent。
@@ -276,13 +278,13 @@ AGENT_TOOL_PROTOCOL=auto
 - 案例数据来自真实运行并固化在 `demo_cases/daily-todo/`：
   - `requirements_state.json`：完成的讨论、方案、评审、需求规格与设计规格；
   - `mvp_spec.md`：首版 MVP 规格；
-  - `plan.json`：由首版规格经 M5 Spec2Plan 生成的 TaskPlan 与 Studio 任务图；
+  - `plan.json`：历史 V1 Spec2Plan 阶段固化数据，仅作为回放资料保留，不再参与新生成；
   - `verification_plan.json`：首版 6 条需求的验证方法、命令与环境；
   - `execution.json`：内置代码 Agent 的逐任务工具日志、独立验收和最终交付验收；
   - `case.json`：首页入口与案例导航信息。
 - 页面打开的是**只读回放**：讨论、审批、保存、编辑、重新生成、放行与重新执行都在服务端和界面上被锁定；不提供在线重跑。
 - 每日待办是内置案例，位于 `examples/daily-todo/`，按其中的 `README.md` 启动；最简单的打开与测试步骤见 [打开与测试说明.md](examples/daily-todo/打开与测试说明.md)。它是由 Agent 执行计划产生的工作区内容，不是手工另写的展示壳。正常任务执行通过最终交付验收后，会自动把交付物保存到 `deliverables/`。
-- 案例构建脚本：`scripts/build_demo_requirements.py`、`scripts/build_demo_plan.py`、`scripts/build_demo_execution.py`。脚本只负责模拟操作者在人工门作出决定、登记首版验收契约和固化产物，讨论、分解、代码和验收内容由对应流程生成。
+- 案例构建脚本：`scripts/build_demo_requirements.py`、`scripts/build_demo_execution.py`。旧 V1 计划生成脚本 `scripts/build_demo_plan.py` 已随 V1 下线移除；案例中的历史计划数据仅作回放和兼容测试资料保留。
 
 ---
 
@@ -342,7 +344,7 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 ### 不配置 Key 也能看效果
 
 - 从需求工作页启动 Mock 流程，完成需求演示后点击「继续任务分解」，M5 会按本次审批内容在进程内生成计划。
-- 也可直接打开 `/tools/planner?task_plan=course-demo` 体验预置课程计划的排期和模拟执行。这个入口不调用大模型。
+- 历史课程演示计划入口已随旧结果页下线移除；当前请从需求工作页完成需求与设计审批后，在 `/tools/planner` 或 `/tools/decomposition` 进入 M5 V2 工作流。
 
 ---
 
@@ -638,12 +640,12 @@ SE-Workflow/
 | 旧 LLM 分解（兼容） | `backend/shared/engine/decompose.py` + `schema.normalize_decomposition` | 原输入页的 LLM 阶段一，保留兼容 |
 | Agent 编排 | `vendor/agent_orchestrator/` + `backend/shared/engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `backend/shared/engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
-| 任务执行 | `backend/features/task_execution/api.py` + `engine/execution_runtime.py` + `task_executor.py` + `agent_execution.py` | API 路由、DAG 顺序执行、节点状态、simulated/http 执行器；内置代码 Agent 的真实工作区、验收、返工与交付 |
+| 任务执行 | `backend/features/task_execution/api.py` + `engine/execution_runtime.py` + `task_executor.py` + `agent_execution.py` + `agent_task_executor.py` | API 路由、DAG 顺序执行、节点状态、simulated/http/内置 Agent 执行器；内置代码 Agent 的真实工作区、验收、返工与交付 |
 | 测试与质量 | `tests/quality_gate/` + `run_tests.bat` | 平台、M1、M5 和 M6 质量门禁 |
 | 兼容兜底 | `backend/shared/engine/orchestrate.py` + `schema.normalize_orchestration` | 外部引擎失败时回退原 LLM 编排 |
 | 图计算 | `backend/shared/engine/graph.py` | 环检测、拓扑排序、最长路径分层、CPM、关键路径 |
 | 计划组装 | `backend/shared/engine/schema.py` | 合并任务与编排、补齐统计 / 图例 / 阶段 / 并行组 |
-| 渲染视图 | `backend/shared/engine/render.py` + `frontend/src/pages/result/` + `frontend/src/islands/graph/` | 服务端视图模型 + React Flow 交互图 + React 结果页外壳与文档/执行 UI |
+| 渲染视图 | `backend/shared/engine/render.py` + `frontend/src/pages/result/` + `frontend/src/pages/m5/` | 服务端历史视图模型 + React 结果页外壳、M5 V2 任务工作台与文档/审批 UI |
 | 持久化 | `backend/shared/engine/store.py` | `data/plans/*.json` + 内存 LRU |
 | Web | `backend/app/main.py` + `backend/features/*/api.py` | 页面与平台组装、TaskPlan 导入、文档和人工放行接口；功能 API 由各自 Blueprint 注册 |
 | 统一 API | `backend/app/api_gateway.py` | `/api/v1` 别名、X-API-Key、统一响应、OpenAPI、M5 进程内接口 |
@@ -658,20 +660,13 @@ SE-Workflow/
 | `GET` | `/api/v1/docs` | 在线接口列表 |
 | `GET` | `/` | 工作台：阶段入口和需求记录 |
 | `GET` | `/demo/<case_id>` | 首页演示案例入口：只读回放，进入需求讨论并连接后续阶段 |
-| `GET` | `/tools/planner` | 任务与编排首页：模块 1 SDD / 自定义规格输入 + 最近计划列表 |
-| `POST` | `/tools/planner` | 生成任务计划并 302 到结果页（工作台）；支持上传 `.md` / `.json` |
-| `GET` | `/api/planner/context` | 任务与编排页默认表单、选项和最近计划 |
-| `POST` | `/api/planner/generate` | 通过表单数据生成任务计划，返回 `plan_id` 与结果页地址 |
-| `GET` | `/api/planner/decomposition/context` | 读取已审批需求、设计交接和任务生成页上下文 |
-| `POST` | `/api/planner/decomposition` | 按已审批需求/设计交接生成任务计划，返回 `plan_id` 与结果页地址 |
-| `POST` | `/analyze` | 表单提交；`mode=llm` 或 `mode=mock`；成功 302 到结果页 |
-| `GET` | `/result/<plan_id>` | 结果页：任务分解 / 工作流程图 / 编排文档 / Agent 排期 / 执行任务 |
-| `GET` | `/result/<plan_id>/orchestration-report` | 独立 React 排期报告页；结果页 iframe 与新窗口共用 |
-| `GET` | `/api/plan/<plan_id>/orchestration-report` | 独立排期报告数据 `{plan, tasks, agents, extras}` |
-| `GET` | `/api/v1/plans/<plan_id>/report` | 兼容 v1 HTML 排期报告；继续保留服务端 HTML |
-| `GET` | `/tools/decomposition` | 返回 React 任务生成页；无效或未审批来源仍由服务端拒绝 |
-| `GET` | `/tools/taskplan/course-demo/import` | 打开固定的课程演示计划 |
-| `GET` | `/tools/decomposition/<plan_id>/download/<fmt>` | 下载 TaskPlan JSON / Markdown；`?doc=tasks｜orchestration` 选择文档 |
+| `GET` | `/tools/planner` | 任务与编排页：M5 V2 输入表单（模块 1 SDD 标准文档）+ 最近 V2 工作流列表 |
+| `POST` | `/api/v1/task-plans/workflows` | 提交 M5 V2 输入，创建/推进正式工作流 |
+| `GET` | `/api/planner/context` | 任务与编排页默认表单、选项、已审批设计和最近 V2 计划 |
+| `GET` | `/api/planner/decomposition/context` | 读取已审批需求、设计交接和任务生成页上下文（不生成计划） |
+| `POST` | `/analyze` | 早期历史表单入口；仅作旧流程兼容 |
+| `GET` | `/result/<plan_id>` | M5 V2 任务工作台；历史 32 位 `plan_id` 显示已下线提示 |
+| `GET` | `/tools/decomposition` | React 任务生成页；带 `run/version/design` 时校验已审批设计交接 |
 | `GET` | `/testing` | 测试与质量面板 / 一键测试说明 |
 | `GET` | `/api/testing/summary` | 最近一次完整门禁的收集数、通过数、跳过数和结果 |
 | `GET` | `/settings` | 配置状态 / 测试连接 / Prompt 预览 |
@@ -679,9 +674,8 @@ SE-Workflow/
 | `GET` | `/api/demo-cases` | 首页演示案例元数据 |
 | `GET` | `/api/requirements/runs` | 最近的需求流程记录（首页“继续工作”） |
 | `GET` | `/api/requirements/example` | 需求与设计页的课程案例示例文本 |
-| `GET` | `/api/plan/<plan_id>` | 读取方案 |
-| `GET` | `/api/plan/<plan_id>/graph-context` | 读取结果页方案、Agent 目录、演示案例和项目列表 |
-| `GET` | `/api/plan/<plan_id>/task-decomposition` | 读取结果页任务分解分区数据、设计来源和下载链接 |
+| `GET` | `/api/plan/<plan_id>` | 读取历史方案（兼容保留） |
+| `GET` | `/api/plan/<plan_id>/graph-context` | 读取历史方案、Agent 目录、演示案例和项目列表（兼容保留） |
 | `GET` | `/api/plan/<plan_id>/orchestration` | 当前任务图的编排快照 JSON + 指标（调试/集成） |
 | `GET` | `/api/plan/<plan_id>/document` | 读取 Agent 编排文档（不存在则生成）、只读标记和来源设计链接 |
 | `PUT` | `/api/plan/<plan_id>/document` | 保存人工编辑后的文档 `{ "markdown": "..." }` |
@@ -701,17 +695,20 @@ SE-Workflow/
 | `GET` | `/api/settings/prompts` | 设置页 Prompt 模板（阶段一/二） |
 | `GET` | `/api/health` | 健康检查 + 当前模式 / 模型 |
 
-任务分解由 M5 进程内完成，没有额外端口或服务：
+M5 V2 任务分解与编排入口：
 
 ```text
 GET  /api/v1/task-plans/health
 GET  /api/v1/task-plans
-GET  /api/v1/task-plans/<plan_id>
-POST /api/v1/task-plans/generate
-POST /api/v1/task-plans/import
-POST /api/v1/task-plans/<plan_id>/resequence
-GET  /api/v1/task-plans/<plan_id>/documents/<json|md>
+GET  /api/v1/task-plans/schema
+GET  /api/v1/task-plans/workflows/contract
+POST /api/v1/task-plans/workflows
+GET  /api/v1/task-plans/workflows/<id>
+POST /api/v1/task-plans/workflows/<id>
+GET  /api/v1/task-plans/workflows/<id>/bundle
 ```
+
+V1 旧接口 `/api/v1/task-plans/from-spec|from-handoff|generate|import|freeze|resequence` 已移除。
 
 错误返回统一为 JSON：
 
@@ -891,8 +888,8 @@ python -m pytest tests/platform tests/vendor -q
 | 调整任务数量、工作量边界 | `backend/shared/config/rules.py` 的 `MIN_TASKS` / `MAX_TASKS` / `MIN_EFFORT` / `MAX_EFFORT` |
 | 改 Prompt 口径 | `backend/shared/config/prompts.py` |
 | 增加 Agent 类型 | `backend/shared/config/agents.py` 的 `AGENTS`；Prompt 与前端下拉框自动读取 |
-| 改阶段默认名称 | `backend/shared/config/rules.py` 的 `PHASE_LABELS`；前端 `frontend/src/islands/graph/graphCompute.ts` 中有同名的兜底常量 |
-| 改图样式 / 交互 | `frontend/src/islands/graph/graphPresentation.tsx`、`WorkflowGraphCanvas.tsx` 和 `WorkflowGraphWorkspace.tsx` |
+| 改阶段默认名称 | M5 V2 阶段名称见 `backend/features/task_planning/engine/taskplan_service/graph_workflow.py` 的 `STAGES`；前端展示文案见 `frontend/src/pages/m5/m5Utils.ts` |
+| 改图样式 / 交互 | `frontend/src/pages/m5/M5DagCanvas.tsx`、`M5LifecycleCanvas.tsx` 和 `M5WorkbenchPage.tsx` |
 | 改页面样式 | `frontend/static/css/style.css` |
 | 改 Mock 的任务模板 | `backend/shared/config/modules.py`、`backend/shared/config/domains.py`（规则引擎） |
 | 调 HEFT 权重 / 通信成本 / 阶段命名 | `vendor/agent_orchestrator/ports.py` 的 `OrchestrationConfig`、`WeightProfile` |
@@ -928,7 +925,7 @@ python -m pytest tests/platform tests/vendor -q
 编排完成后自动生成「编排文档」Tab；左侧直接编辑 Markdown，右侧预览，点「保存文档」持久化。任务图修改并保存后，未人工编辑的文档自动更新；人工编辑过的文档会标记为建议重新生成，可点「重新生成」覆盖。
 
 **Q：任务执行是真实执行吗？**
-取决于 `EXECUTION_BACKEND`：默认 `simulated` 只做结构可视化；`http` 调用外部 Agent 服务；`agent` 使用平台内置代码 Agent，在独立工作区真实写代码、运行命令和测试，并由独立验收 Agent 检查，失败自动返工后进入人工干预。`agent` 模式需要配置可用的 LLM Key 和支持工具调用的模型。
+取决于你在哪个入口执行以及 `EXECUTION_BACKEND`：默认 `simulated` 只做结构可视化；`http` 调用外部 Agent 服务；`agent` 使用平台内置代码 Agent，在独立工作区真实写代码、运行命令和测试，并由独立验收 Agent 检查，失败自动返工后进入人工干预。标准任务执行通道需要设置 `EXECUTION_BACKEND=agent`；M5 工作流任务执行页只要配置了可用的 LLM Key 和支持工具调用的模型，就会直接显示「真实 Agent 执行」按钮。M5 内置 Agent 模式单任务首次失败即进入人工确认，工作区位于 `workspaces/<工作流ID>/<运行ID>/`。
 
 **Q：任务执行的状态刷新后还在吗？**
 页面刷新后会自动恢复当前服务进程内的执行会话；重启服务会清空实时会话。Agent 模式会把执行记录写入工作区旁的同名 `.execution.json`，并支持下载工作区与产物。首页预置演示案例使用固化的只读执行记录，不依赖实时会话。
@@ -951,7 +948,7 @@ python -m pytest tests/platform tests/vendor -q
 
 - **同步两阶段调用**：阶段一 LLM + 阶段二外部 HEFT，没有做流式输出与后台任务队列，生成期间页面显示阶段提示；对普通需求（8–24 个任务）足够。
 - **外部编排的边界**：LLM 只给依赖/Agent 提示，最终方案由 HEFT 决定；报告与节点排期使用同一份 HEFT 快照，CPM 仅作为无资源估算单独标注，不能混读成实际排期。
-- **任务执行默认是模拟器**：默认用于验证可视化联动、结果折叠、3 次自调整与人工干预流程；配置 `EXECUTION_BACKEND=http` 后才会调用真实 Agent 执行服务，真实执行能力取决于该服务。
+- **任务执行默认是模拟器**：默认用于验证可视化联动、结果折叠、3 次自调整与人工干预流程；配置 `EXECUTION_BACKEND=http` 后才会调用外部 Agent 执行服务，真实执行能力取决于该服务；M5 工作台任务执行页还可以在配置编码模型后直接选择内置真实 Agent，不依赖外部 HTTP 服务。
 - **TaskPlan 与 Studio plan 的映射**：TaskPlan 人时按 8 小时/人天换算；原始快照保存在 `plan.task_decomposition`，网页编辑后由 `backend/shared/engine/spec2plan_runtime.py` 送回 M5 重排并重建文档，需求号、验收号、设计模块和来源引用原样往返。
 - **任务分解无独立服务**：M5 在 Flask 进程内运行，数据随 `data/plans/*.json` 保存；部署时只需保证模块 1 的 `data/idea2req_platform/` 可读。
 - **单用户本地应用**：没有登录、权限与多用户并发冲突处理；请勿直接部署到公网。若要多人使用，需要增加认证、按用户隔离方案存储、CSRF 防护等。

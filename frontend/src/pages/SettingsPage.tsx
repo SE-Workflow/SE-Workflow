@@ -38,12 +38,16 @@ const EXECUTION_BACKEND_LABELS: Record<string, string> = {
 
 const CONFIG_LOCATIONS = [
   {
+    code: 'backend/features/task_planning/engine/taskplan_service/',
+    description: 'M5 V2 正式任务分解与编排工作流、模型提示词与用途路由',
+  },
+  {
     code: 'backend/shared/config/settings.py',
     description: '读取 .env、解析类型、掩码 Key',
   },
   {
     code: 'backend/shared/config/prompts.py',
-    description: '任务分解 Prompt 与编排兜底 Prompt',
+    description: '历史兼容接口 /api/analyze 的任务分解与编排兜底 Prompt',
   },
   {
     code: 'backend/shared/config/agents.py',
@@ -71,7 +75,7 @@ const CONFIG_LOCATIONS = [
   },
   {
     code: 'backend/shared/engine/taskplan_bridge.py',
-    description: 'TaskPlan 与当前 plan 的转换（M5 排期优先）',
+    description: '历史兼容计划与统一 plan 的转换桥接',
   },
   {
     code: 'vendor/agent_orchestrator/',
@@ -405,7 +409,7 @@ export function SettingsPage() {
               {configured ? (
                 <>
                   已检测到 <InlineCode>LLM_API_KEY</InlineCode>，生成时会真实调用{' '}
-                  <b>{settings.model}</b>；任务分解与编排（M5 / Spec2Plan）为确定性算法，不调用模型。
+                  <b>{settings.model}</b>；任务分解与编排（M5 V2）会调用模型生成任务图与独立审查，不再使用旧版离线 Spec2Plan。
                 </>
               ) : (
                 <>
@@ -573,6 +577,8 @@ LLM_MODEL=deepseek-chat`}</CodeBlock>
           <Typography variant="body2" color="text.secondary">
             集中在{' '}
             <InlineCode>backend/shared/config/prompts.py</InlineCode>
+            （仅用于历史兼容接口 <InlineCode>/api/analyze</InlineCode>；M5 V2 正式任务分解与编排使用{' '}
+            <InlineCode>taskplan_service/graph_model.py</InlineCode> 与模型用途路由）。
           </Typography>
           <PromptAccordion
             title="阶段一 · 任务分解 Prompt"

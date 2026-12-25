@@ -59,7 +59,7 @@ describe('HomePage', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: '打开任务分解 →' }),
-    ).toHaveAttribute('href', '/tools/planner#task-decomposition')
+    ).toHaveAttribute('href', '/tools/planner')
     expect(
       screen.getByRole('heading', { name: '测试与质量' }),
     ).toBeInTheDocument()

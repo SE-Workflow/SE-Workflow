@@ -13,7 +13,7 @@ from test_task_refinement import replies, model, transition
 from taskplan_service import start_workflow
 from taskplan_service.graph_contract import dag, trace
 from taskplan_service.graph_workflow import Workflow, initial
-from taskplan_service.openspec_input import prepare, validate_openspec
+from taskplan_service.design_input import prepare, validate_input
 from taskplan_service.task_refinement import repair_exact
 from taskplan_service.graph_schedule import schedule, directory
 from taskplan_service.graph_documents import verify
@@ -111,7 +111,7 @@ def test_multiple_handoffs_one_predecessor_and_exact_fixes_only_when_enabled():
 def test_local_repair_protects_only_designs_valid_for_original_requirements(mode):
     payload = sample()
     source = prepare(payload)
-    validate_openspec(source)
+    validate_input(source)
     source.update(
         designs=["DES-001", "DES-002", "DES-005"],
         design_links={"FR-001": ["DES-001", "DES-002"], "NFR-001": ["DES-001", "DES-005"]},
@@ -148,7 +148,7 @@ def test_local_repair_protects_only_designs_valid_for_original_requirements(mode
 
 def test_generated_edge_quote_requires_unique_match_under_full_path():
     source = prepare(sample())
-    validate_openspec(source)
+    validate_input(source)
     source["files"][DESIGN] += "\n# 设计\n## 流程\n- DES-005\n## 打印\n- DES-005\n"
     g = graph()
     ref = g["dependencies"][0]["source_refs"][0]
@@ -251,17 +251,21 @@ def test_idle_slot_and_exclusive_constraints():
 
 def test_exact_task_quote_and_design_repairs_leave_edits_untouched():
     payload = dict(sample(), granularity_mode="auto")
-    payload["files"][DESIGN] += "\n# 设计\n## 流程\n- 共同引文\n## 打印\n- 共同引文\n"
+    payload["spec_text"] += "\n## 附录\n### 流程\n共同引文\n### 打印\n共同引文\n"
     source = prepare(payload)
     source["design_links"] = {"FR-001": ["DES-001", "DES-002"], "NFR-001": ["DES-003"]}
-    validate_openspec(source)
+    source["designs"] = ["DES-001", "DES-002", "DES-003", "DES-005"]
+    validate_input(source)
     g = graph()
     for t in g["tasks"]:
         t["design_ids"] = ["DES-001", "DES-003"]
     task = g["tasks"][0]
     task["design_ids"] = ["DES-001", "DES-005", "DES-002"]
     task["source_refs"][0].update(
-        quote="共同引文", line=1, section="流程", heading_path=["设计", "流程"]
+        quote="共同引文",
+        line=1,
+        section="流程",
+        heading_path=["软件设计规格 SDD-001", "附录", "流程"],
     )
     before = deepcopy(g)
     fixed, fixes = repair_exact(g, source)
@@ -271,12 +275,12 @@ def test_exact_task_quote_and_design_repairs_leave_edits_untouched():
     trace(fixed, source)
     with (
         patch("taskplan_service.graph_workflow.prepare", return_value=source),
-        replies(REVIEW, g, REVIEW, REVIEW) as calls,
+        replies(REVIEW, g, REVIEW) as calls,
     ):
         row = start_workflow(payload, model=model())
         assert row["graph"] == fixed and row["status"] == "waiting_confirmation"
         edited = transition(row, "edit", graph=g)
-    assert calls.call_count == 4 and edited["problem"]["stage_id"] == "trace"
+    assert calls.call_count == 3 and edited["problem"]["stage_id"] == "trace"
     assert edited["graph"]["tasks"][0]["design_ids"] == task["design_ids"]
     assert edited["graph"]["tasks"][0]["source_refs"][0]["line"] == 1
     task["design_ids"] = ["DES-005"]

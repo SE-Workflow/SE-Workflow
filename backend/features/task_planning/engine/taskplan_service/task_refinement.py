@@ -17,7 +17,7 @@ from .graph_contract import (
     reference_position,
     EdgeRefRepairBatch,
 )
-from .openspec_input import require
+from .design_input import require
 
 
 class Split(Contract):
@@ -176,6 +176,7 @@ def local_patch(graph, context, raw):
 def repair_refs(owner, refs, source):
     labels = {
         "L1_unique_quote": "L1 全文唯一引文",
+        "L1_normalized_quote": "L1 规范化唯一引文",
         "L1_full_heading_path": "L1 完整标题路径",
         "L2_heading_prefix": "L2 标题路径前缀或有序子路径",
         "L2_section_unique": "L2 章节唯一引文",
@@ -330,9 +331,12 @@ def apply_edge_refs(graph, batch, raw, source):
             i = error["ref_index"]
             require(
                 ref["source_file"] == refs[i]["source_file"]
-                and any(
-                    ref["quote"] in c["excerpt"] and abs(c["line"] - ref["line"]) <= 2
-                    for c in error["candidates"]
+                and (
+                    not error["candidates"]
+                    or any(
+                        ref["quote"] in c["excerpt"] and abs(c["line"] - ref["line"]) <= 2
+                        for c in error["candidates"]
+                    )
                 ),
                 f"{owner} L3 引文超出候选原文范围或无法唯一定位",
             )

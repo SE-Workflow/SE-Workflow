@@ -8,10 +8,14 @@ from datetime import date
 from math import fsum
 
 from spec2plan.models import Agent, Assignment, Task
-from spec2plan.orchestrate import allocate_slots, _critical_chain, default_agents
+from spec2plan.scheduler import (
+    _critical_chain,
+    allocate_slots,
+    default_agent_catalog as default_agents,
+)
 from spec2plan.work_calendar import normalize_calendar, date_for_offset
 from .graph_contract import dag, eligible_assignments, resolve_project_agents
-from .openspec_input import require
+from .design_input import require
 
 
 def directory(extra=None, settings=None):

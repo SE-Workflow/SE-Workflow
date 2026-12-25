@@ -23,6 +23,10 @@ PURPOSE_CATALOG: dict[str, dict[str, Any]] = {
     "task_graph_generation": {"label": "任务图生成", "description": "直接生成完整任务图。"},
     "task_graph_revision": {"label": "任务图修订", "description": "按审查问题或人工要求返回完整修订图。"},
     "task_graph_review": {"label": "任务图独立审查", "description": "独立请求复核任务图，阻塞问题禁止排期。"},
+    "blocking_repair": {
+        "label": "阻塞修复提案",
+        "description": "任一阶段阻塞后生成待人工确认的修复提案，或向人工提问。",
+    },
     "spec_insights": {
         "label": "规格理解与澄清",
         "description": "抽取候选需求、验收缺口和规格歧义；只作为提案，不写回 TaskPlan。",
@@ -137,7 +141,7 @@ class ModelRoutingStore:
             for key, cast, minimum, maximum in (
                 ("temperature", float, 0.0, 2.0),
                 ("max_tokens", int, 1, MAX_OUTPUT_TOKENS),
-                ("timeout_seconds", int, 5, 300),
+                ("timeout_seconds", int, 5, 600),
             ):
                 if value.get(key) is None:
                     continue
@@ -231,7 +235,8 @@ class ModelRoutingStore:
             if selected == "auto":
                 provider = self.settings.resolve(None)
                 if provider is None and purpose in {"spec_semantic_review", "task_graph_generation",
-                                                     "task_graph_revision", "task_graph_review"}:
+                                                     "task_graph_revision", "task_graph_review",
+                                                     "blocking_repair"}:
                     provider = self.settings.environment_provider()
             else:
                 provider = self.settings.resolve(selected)

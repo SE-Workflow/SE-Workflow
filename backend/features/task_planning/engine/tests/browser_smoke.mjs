@@ -42,8 +42,7 @@ try {
   await page.waitForSelector('#graph-dialog[open]');
   assert.match(await page.innerText('#graph-dialog'),/发生阶段.*|需要人工处理/);
   await click('dialog[open] [data-cmd=input]');
-  await page.setInputFiles('#graph-directory',path.resolve('backend/features/task_planning/engine/tests/fixtures/openspec/changes/add-export'));
-  await page.waitForSelector('#graph-files:visible');
+  await page.fill('#spec-text', await readFile(path.resolve('backend/features/task_planning/engine/tests/fixtures/sdd/design-v001.md'),'utf-8'));
   await page.fill('#graph-start','2026-12-18');
   await page.check('#spec-skill-sharing');
   await click('#console-submit');
@@ -379,8 +378,7 @@ try {
   assert.match(await page.innerText('#graph-body'),/课程演示/);
   await page.setViewportSize({width:1340,height:900});
   await page.goto(process.argv[2]+'/tools/planner');
-  await page.setInputFiles('#graph-directory',path.resolve('backend/features/task_planning/engine/tests/fixtures/openspec/changes/add-export'));
-  await page.waitForSelector('#graph-files:visible');
+  await page.fill('#spec-text', await readFile(path.resolve('backend/features/task_planning/engine/tests/fixtures/sdd/design-v001.md'),'utf-8'));
   await page.selectOption('#spec-granularity','fine');
   await page.check('#spec-auto-refine');
   await click('#console-generate');
@@ -448,11 +446,9 @@ try {
   assert.match(await page.innerText('#graph-status'),/待发布审批/);
   // The loopback revision deliberately returns the same graph, without a release gate.
   await page.goto(process.argv[2]+'/tools/planner');
-  await page.setInputFiles('#graph-directory',path.resolve('backend/features/task_planning/engine/tests/fixtures/openspec/changes/add-export'));
-  await page.waitForSelector('#graph-files:visible');
-  await page.selectOption('#graph-files','add-export/proposal.md');
-  const proposal=await page.inputValue('#spec-text');
-  await page.fill('#spec-text',proposal.replace('## What Changes','## What Changes\n- 完成最终发布门禁'));
+  await page.fill('#spec-text', await readFile(path.resolve('backend/features/task_planning/engine/tests/fixtures/sdd/design-v001.md'),'utf-8'));
+  const design=await page.inputValue('#spec-text');
+  await page.fill('#spec-text',design.replace('**职责**','**职责**\n\n- 完成最终发布门禁并部署到生产。'));
   await page.check('#spec-auto-revise');
   await click('#console-generate');
   await page.waitForSelector('#graph-dialog[open] dd');

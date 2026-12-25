@@ -20,7 +20,7 @@ UI_SCHEMA_VERSION = "2.0.0"
 
 
 def _service():
-    import backend.features.task_planning.adapter  # noqa: F401  (确保 05taskplan_project 在 sys.path 上)
+    import backend.features.task_planning.adapter  # noqa: F401  (确保 M5 engine 在 sys.path 上)
 
     from taskplan_service import handoff as handoff_module
     from taskplan_service import taskplan as taskplan_module
@@ -171,7 +171,7 @@ def agent_models(task_plan: dict | None):
 
 def rebuild_taskplan(plan: dict):
     """根据当前节点重排，并重建 TaskPlan（保留来源与需求上下文）。"""
-    import backend.features.task_planning.adapter  # noqa: F401  (确保 05taskplan_project 在 sys.path 上)
+    import backend.features.task_planning.adapter  # noqa: F401  (确保 M5 engine 在 sys.path 上)
 
     handoff_module, taskplan_module = _service()
     task_plan = plan.get("task_decomposition") or {}

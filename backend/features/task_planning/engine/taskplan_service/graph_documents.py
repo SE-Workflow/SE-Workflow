@@ -1,4 +1,4 @@
-"""OpenSpec artifacts are reproducible projections of a single validated TaskPlan."""
+"""Task planning artifacts are reproducible projections of a single validated TaskPlan."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import html
 import json
 import re
 
-from .openspec_input import require, digest
+from .design_input import require, digest
 from .graph_contract import TaskPlan, Graph, parse, structure, trace, estimates, team_options
 from .graph_schedule import GENERATOR, schedule
 from .graph_diagnostics import diagnose_graph

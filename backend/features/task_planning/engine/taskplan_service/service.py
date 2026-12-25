@@ -1,12 +1,15 @@
-"""Shared formal generation service. V1 offline imports remain available for old SDK clients."""
+"""Shared M5 V2 formal workflow service."""
 
 from .graph_workflow import Workflow, initial
-from .legacy_preview import (  # noqa: F401  V1 synchronous SDK compatibility
-    _verification_map,
-    available,
-    generate_from_handoff,
-    generate_from_spec,
-)
+
+
+def available() -> bool:
+    """V2 工作流依赖是否可用。"""
+    try:
+        from . import graph_contract, graph_workflow  # noqa: F401
+    except ImportError:  # pragma: no cover - 安装损坏时的兜底
+        return False
+    return True
 
 
 def advance_workflow(state, request, base=None, **context):
