@@ -619,7 +619,7 @@ def build_task_plan(
     if context.design_artifact_id and not context.design_derived:
         document_id = context.design_artifact_id
     elif source_file:
-        # 同名 spec.md 可能来自不同设计；用来源哈希短后缀保证可区分，
+        # 同名设计文件可能来自不同设计；用来源哈希短后缀保证可区分，
         # 同时保留可读的文件名前缀。
         stem = Path(source_file).stem
         document_id = f"{stem}-{source_sha256[:8]}" if source_sha256 else stem

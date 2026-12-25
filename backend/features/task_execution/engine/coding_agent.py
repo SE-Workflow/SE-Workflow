@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import platform
 import re
+import shlex
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -109,6 +110,66 @@ def extract_json_object(text: str) -> dict | None:
                 pass
             start = candidate.find("{", start + 1)
     return None
+
+
+_ENV_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+")
+_PYTEST_PREFIX_RE = re.compile(r"^(?:python3?\s+-m\s+)?pytest\b")
+_RUNNER_PREFIX_RE = re.compile(
+    r"^(?:python3?\s+-m\s+pytest\s+|pytest\s+|python3?\s+-c\s+|node\s+-e\s+)"
+)
+
+
+def _extract_pytest_targets(command: str) -> tuple[str, ...]:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    targets: list[str] = []
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in {"-k", "-m"} and idx + 1 < len(tokens):
+            targets.append(f"{tok}:{tokens[idx + 1]}")
+            idx += 2
+            continue
+        if (tok.startswith("-k") or tok.startswith("-m")) and len(tok) > 2:
+            targets.append(tok)
+        elif ".py" in tok or "::" in tok:
+            targets.append(tok)
+        idx += 1
+    return tuple(targets)
+
+
+def _commands_are_similar(previous: str, current: str) -> bool:
+    prev_norm = " ".join(previous.strip().split())
+    curr_norm = " ".join(current.strip().split())
+    if not prev_norm or not curr_norm:
+        return False
+    if prev_norm == curr_norm:
+        return True
+    prev_env = _ENV_PREFIX_RE.match(prev_norm)
+    curr_env = _ENV_PREFIX_RE.match(curr_norm)
+    if (prev_env.group(0) if prev_env else "") != (curr_env.group(0) if curr_env else ""):
+        return False
+    prev_body = prev_norm[prev_env.end():] if prev_env else prev_norm
+    curr_body = curr_norm[curr_env.end():] if curr_env else curr_norm
+    if _PYTEST_PREFIX_RE.match(prev_body) and _PYTEST_PREFIX_RE.match(curr_body):
+        prev_targets = _extract_pytest_targets(prev_body)
+        curr_targets = _extract_pytest_targets(curr_body)
+        if prev_targets and curr_targets and prev_targets != curr_targets:
+            return False
+    prev_runner = _RUNNER_PREFIX_RE.match(prev_body)
+    curr_runner = _RUNNER_PREFIX_RE.match(curr_body)
+    if prev_runner and curr_runner and prev_runner.group(0) == curr_runner.group(0):
+        prev_body = prev_body[prev_runner.end():]
+        curr_body = curr_body[curr_runner.end():]
+    limit = min(len(prev_body), len(curr_body))
+    if limit < 30:
+        return False
+    common = 0
+    while common < limit and prev_body[common] == curr_body[common]:
+        common += 1
+    return common / limit >= 0.85
 
 
 def _tool_schema(name: str, description: str, properties: dict, required: list[str]) -> dict:
@@ -211,10 +272,10 @@ for tool in WRITE_TOOLS:
                 **parameters["properties"],
                 "acceptance_ids": {
                     "type": "array", "items": {"type": "string"},
-                    "description": "本次检查实际覆盖的验收项 ID。仅收集背景时留空。",
+                    "description": "必填：本次检查实际覆盖的验收项 ID 数组（如 [\"local:T1:01\"]）；仅收集背景或试探时传空数组 []。",
                 },
             },
-            parameters["required"],
+            [*parameters["required"], "acceptance_ids"],
         ))
 
 FINISH_TOOL = _tool_schema(
@@ -345,6 +406,9 @@ class CodingAgent:
         self.commands_run = 0
         self.tool_events: list[dict] = []
         self._native_started = False
+        self._acceptance_checks: list[dict] = []
+        self._binding_reminders = 0
+        self._wrote_files = False
 
         self.tools = WRITE_TOOLS + [FINISH_TOOL] if mode == "execute" else VERIFY_TOOLS + [VERIFY_FINISH_TOOL]
         self.finish_tool = "submit_task" if mode == "execute" else "submit_verification"
@@ -353,6 +417,14 @@ class CodingAgent:
     # ------------------------------------------------------------------ 对外入口
     def run(self, task: dict, context: dict, *, feedback: list[dict] | None = None) -> AgentRunResult:
         task = task if isinstance(task, dict) else {}
+        raw_checks = task.get("acceptance_checks")
+        self._acceptance_checks = (
+            [row for row in raw_checks if isinstance(row, dict) and row.get("id")]
+            if isinstance(raw_checks, list)
+            else []
+        )
+        self._binding_reminders = 0
+        self._wrote_files = False
         base_messages = self._build_messages(task, context, feedback=feedback)
         messages = list(base_messages)
         if self.protocol == "json":
@@ -362,6 +434,14 @@ class CodingAgent:
         last_text = ""
         turns = 0
         self._native_started = False
+        warn_turns: set[int] = set()
+        if self.max_turns >= 6:
+            first_warn = max(3, int(self.max_turns * 0.75))
+            second_warn = max(first_warn + 1, int(self.max_turns * 0.90))
+            if first_warn < self.max_turns:
+                warn_turns.add(first_warn)
+            if second_warn < self.max_turns:
+                warn_turns.add(second_warn)
         try:
             while turns < self.max_turns:
                 if self.cancel_check and self.cancel_check():
@@ -410,6 +490,11 @@ class CodingAgent:
                         model=str(self.llm.settings.model),
                         commands_run=self.commands_run,
                     )
+                if turns in warn_turns:
+                    messages.append({
+                        "role": "user",
+                        "content": self._turn_budget_reminder(turns),
+                    })
             if self.mode == "execute":
                 # 执行 Agent 到达轮次上限时，不再把整个任务当成基础设施工失败：
                 # 保留当前工作区产物并交给独立验收 Agent 判断；如果产物确实不完整，
@@ -532,7 +617,7 @@ class CodingAgent:
             system = (
                 "你是 SE Workflow Studio 的内置编码子 Agent。你在当前运行专属的工作区内真实完成软件开发任务。"
                 f"\n{role_text}"
-                f"\n运行环境：{platform.system()}。若需要生成本地 Web 应用，默认使用 5050 端口，避免占用平台自身的 5000 端口；测试与验证优先使用跨平台 Python 命令。"
+                f"\n运行环境：{platform.system()}。若需要生成本地 Web 应用，默认使用 5050 端口，避免占用平台自身的 5000 端口；测试与验证优先使用跨平台 Python 单条命令，Windows 下不要使用 bash 的 ;、&&、$? 等写法。"
                 "\n硬性要求："
                 "\n1. 以可运行、可维护、可验收为目标，不要只写伪代码或口头方案；需要写代码的任务必须落盘。"
                 "\n2. 先检查工作区现状和已完成的代码，再开始修改；保持与已完成交付物一致。"
@@ -563,11 +648,12 @@ class CodingAgent:
         else:
             system = (
                 "你是 SE Workflow Studio 的独立验收 Agent。你不实现任务，只对已完成的真实工作区进行验收。"
-                f"\n运行环境：{platform.system()}。"
+                f"\n运行环境：{platform.system()}。Windows 下请使用单条跨平台命令（如 python test.py），不要使用 bash 的 ;、&&、$? 等写法。"
                 "\n要求："
                 "\n1. 不要相信执行 Agent 的总结，必须自己读取文件并运行命令/测试核实。"
                 "\n2. 不得修改工作区文件；只使用只读工具和 run_command。"
                 "\n3. 在 run_command 或 read_file 的 acceptance_ids 中标明本次实际检查覆盖的 ID。"
+                "只有最终用于确认该验收项通过的成功检查才填写 acceptance_ids；失败、试错或仅探测环境的命令不要填写 acceptance_ids，否则平台会判定该验收项未通过。"
                 "标记「须运行命令」的条目必须执行核对实际结果的命令，仅阅读源代码或打印成功文字无效。"
                 "提交时每个验收 ID 对应一个 check，evidence 简述观察结果，平台会附上真实工具记录。"
                 "\n4. 任意一条未通过、无法核实或缺少有效证据时，passed 必须为 false，并写明 error。"
@@ -576,6 +662,12 @@ class CodingAgent:
                 "\n7. 只按任务验收标准和验证指引核查。不要引入验收标准之外的阻塞要求，不要检查文档编号连续性、措辞风格或与验收无关的内部细节。"
                 "\n8. 验收应高效：先读取关键文件和运行验证命令；不要反复或扩展检查。工具调用建议不超过 12 次，证据足够后立即调用 submit_verification。"
                 "\n9. 某条验收项无法核实时，记录失败并停止继续调查，把剩余预算用于提交结论。"
+            )
+            human_note = str(context.get("human_note") or "").strip()
+            human_note_block = (
+                f"\n人工补充说明（供核对上下文，不可替代实际命令验证）：\n{_truncate(human_note, 1500)}\n"
+                if human_note
+                else ""
             )
             user = (
                 f"项目需求：\n{_truncate(requirement, 10000) or '（未提供）'}\n\n"
@@ -589,8 +681,9 @@ class CodingAgent:
                     for row in task.get("acceptance_checks", [])
                 ) or "（验收标准为空，无法确认完成）")
                 + f"\n\n任务交付与验证指引（请优先实际运行其中的验证命令/探针）：\n{guidance_text}\n"
-                + f"\n\n执行 Agent 的提交摘要：\n{_truncate(str(context.get('agent_summary') or ''), 4000)}\n\n"
-                f"上游任务摘要：\n{upstream_text}\n\n"
+                + f"\n\n执行 Agent 的提交摘要：\n{_truncate(str(context.get('agent_summary') or ''), 4000)}\n"
+                + human_note_block
+                + f"\n上游任务摘要：\n{upstream_text}\n\n"
                 f"当前工作区文件：\n{files_text}\n"
             )
         return [
@@ -782,18 +875,15 @@ class CodingAgent:
             self._last_tool_fingerprint = fingerprint
             self._repeat_count = 1
         # 模型有时不会逐字重复，而是不断给同一条命令追加打印、变体或更长的
-        # 脚本。对连续的 run_command 比较共同前缀，识别这种“相似重复”退化。
+        # 脚本。对连续的 run_command 做去前缀、区分不同测试目标后的相似度比较，
+        # 既拦截“相似重复”退化，又避免把合法的不同 pytest 用例或不同环境变量探测误杀。
         similar = False
         if name == "run_command" and isinstance(args, dict):
             command = str(args.get("command") or "")
             previous = self._last_run_command
             if command:
                 if previous:
-                    limit = min(len(command), len(previous))
-                    common = 0
-                    while common < limit and command[common] == previous[common]:
-                        common += 1
-                    similar = limit >= 30 and common / limit >= 0.85
+                    similar = _commands_are_similar(previous, command)
                 self._similar_count = self._similar_count + 1 if similar else 1
                 self._last_run_command = command
             else:
@@ -804,12 +894,16 @@ class CodingAgent:
             self._last_run_command = ""
         repeat_level = max(self._repeat_count, self._similar_count)
         if repeat_level >= 3:
+            hint_action = (
+                "请基于已有检查结果立即调用 submit_verification 提交结论，或改用不同的单条合并命令。"
+                if self.mode == "verify"
+                else "请使用已有结果继续，或调用 submit_task 结束任务。"
+            )
             payload = {
                 "ok": False,
                 "error": (
                     "检测到重复调用：你已经用相同或高度相似的参数连续调用同一工具 "
-                    f"{repeat_level} 次。不要再次调用或继续加长同一条命令；请使用已有结果继续，"
-                    "或调用 submit_task / submit_verification 结束任务。"
+                    f"{repeat_level} 次。不要再次调用或继续加长同一条命令；{hint_action}"
                 ),
             }
             self._record_tool(name, args, payload, started, turn)
@@ -841,10 +935,12 @@ class CodingAgent:
                 payload = {"ok": True, **self.workspace.write_file(
                     str(args.get("path") or ""), str(args.get("content") or "")
                 )}
+                self._wrote_files = True
             elif name == "append_file":
                 payload = {"ok": True, **self.workspace.append_file(
                     str(args.get("path") or ""), str(args.get("content") or "")
                 )}
+                self._wrote_files = True
             elif name == "edit_file":
                 payload = {"ok": True, **self.workspace.edit_file(
                     str(args.get("path") or ""),
@@ -852,6 +948,7 @@ class CodingAgent:
                     str(args.get("new_text") or ""),
                     bool(args.get("replace_all")),
                 )}
+                self._wrote_files = True
             elif name == "search_files":
                 payload = {"ok": True, **self.workspace.search_files(
                     str(args.get("pattern") or ""),
@@ -884,6 +981,8 @@ class CodingAgent:
                     return payload, final
                 if name == "submit_verification":
                     error = self._verification_shape_error(final)
+                    if not error:
+                        error = self._verification_binding_reminder(final, turn)
                     if error:
                         payload = {"ok": False, "error": error}
                         self._record_tool(name, args, payload, started, turn)
@@ -897,6 +996,86 @@ class CodingAgent:
             payload = {"ok": False, "error": str(exc)}
         self._record_tool(name, args, payload, started, turn)
         return payload, None
+
+    def _turn_budget_reminder(self, turns: int) -> str:
+        remaining = max(0, self.max_turns - turns)
+        if self.mode == "verify":
+            return (
+                f"[轮次预算提醒] 独立验收已使用 {turns}/{self.max_turns} 轮（剩余 {remaining} 轮）。"
+                "请尽快完成剩余关键核对（调用 run_command / read_file 时显式填写 acceptance_ids），"
+                "并立即调用 submit_verification 提交结论。"
+            )
+        if not self._wrote_files:
+            return (
+                f"[轮次预算提醒] 已使用 {turns}/{self.max_turns} 轮（剩余 {remaining} 轮），"
+                "且尚未写入任何文件。请停止继续遍历代码库，立即用 write_file 落盘交付物、"
+                "运行必要验证并调用 submit_task。"
+            )
+        return (
+            f"[轮次预算提醒] 已使用 {turns}/{self.max_turns} 轮（剩余 {remaining} 轮）。"
+            "请收敛当前修改，运行必要测试验证并尽快调用 submit_task 提交成果。"
+        )
+
+    def _verification_binding_reminder(self, final: dict, turn: int) -> str:
+        if (
+            self.mode != "verify"
+            or final.get("passed") is not True
+            or not self._acceptance_checks
+            or self._binding_reminders >= 2
+            or turn >= self.max_turns
+        ):
+            return ""
+        valid_ids = {str(row["id"]) for row in self._acceptance_checks}
+        has_unbound_command = False
+        has_unbound_read = False
+        for event in self.tool_events:
+            tool = event.get("tool")
+            if tool not in {"run_command", "read_file"}:
+                continue
+            event_args = event.get("args") if isinstance(event.get("args"), dict) else {}
+            raw_ids = event_args.get("acceptance_ids")
+            bound = (
+                [item for item in raw_ids if isinstance(item, str) and item in valid_ids]
+                if isinstance(raw_ids, list)
+                else []
+            )
+            if bound:
+                continue
+            result = event.get("result") if isinstance(event.get("result"), dict) else {}
+            if tool == "run_command":
+                if (
+                    event.get("ok")
+                    and type(result.get("exit_code")) is int
+                    and result["exit_code"] == 0
+                    and not result.get("timed_out")
+                ):
+                    has_unbound_command = True
+            elif tool == "read_file":
+                if event.get("ok") and bool(str(result.get("content") or "").strip()):
+                    has_unbound_read = True
+        if not has_unbound_command and not has_unbound_read:
+            return ""
+        preview = normalize_verification(final, self._acceptance_checks, self.tool_events)
+        criteria_by_id = {str(row["id"]): row for row in self._acceptance_checks}
+        missing_ids: list[str] = []
+        for check in preview.get("checks") or []:
+            if check.get("error") == "没有绑定到该 ID 的实际检查。":
+                cid = str(check.get("acceptance_id") or "")
+                requires_cmd = bool((criteria_by_id.get(cid) or {}).get("requires_command"))
+                if (requires_cmd and has_unbound_command) or (
+                    not requires_cmd and (has_unbound_command or has_unbound_read)
+                ):
+                    missing_ids.append(cid)
+        if not missing_ids:
+            return ""
+        self._binding_reminders += 1
+        ids_json = json.dumps(missing_ids, ensure_ascii=False)
+        return (
+            "提交未生效：你已运行过验证工具，但未在参数中传入 acceptance_ids，"
+            f"导致以下验收项缺少绑定证据：{', '.join(missing_ids)}。"
+            f"请再执行 1 次验证命令（run_command）并显式传入 acceptance_ids: {ids_json}，"
+            "确认通过后立即再次调用 submit_verification。"
+        )
 
     @staticmethod
     def _verification_shape_error(final: dict) -> str:
@@ -980,6 +1159,34 @@ class CodingAgent:
         return redact_value(value, self.secrets)
 
 
+def _format_failed_tool_event(event: dict) -> str:
+    tool = str(event.get("tool") or "")
+    args = event.get("args") if isinstance(event.get("args"), dict) else {}
+    result = event.get("result") if isinstance(event.get("result"), dict) else {}
+    parts: list[str] = []
+    if tool == "run_command":
+        command = _preview(str(args.get("command") or "").strip(), 120)
+        if command:
+            parts.append(f"命令 `{command}`")
+        if result.get("timed_out"):
+            parts.append("执行超时")
+        elif type(result.get("exit_code")) is int:
+            parts.append(f"退出码 {result['exit_code']}")
+        detail = _preview(str(result.get("error") or result.get("output") or "").strip(), 160)
+        if detail:
+            parts.append(detail)
+    elif tool == "read_file":
+        path = str(args.get("path") or "").strip()
+        if path:
+            parts.append(f"读取 `{path}`")
+        detail = _preview(str(result.get("error") or "文件内容为空").strip(), 160)
+        if detail:
+            parts.append(detail)
+    if parts:
+        return "绑定到该 ID 的检查未通过：" + "，".join(parts) + "。"
+    return "绑定到该 ID 的检查未通过，请查看工具结果。"
+
+
 def normalize_verification(
     final: dict,
     acceptance_checks: list[dict],
@@ -1018,7 +1225,8 @@ def normalize_verification(
             passed = event["ok"] and bool(str(result.get("content") or "").strip())
         for identifier in identifiers:
             if isinstance(identifier, str) and identifier in observed:
-                # 同一检查成功重试可替代失败记录，其他检查的失败仍保留。
+                # 同一检查重跑时更新到最新位置，保留先后顺序以反映修正后的最终结果。
+                observed[identifier].pop(key, None)
                 observed[identifier][key] = {**event, "passed": passed}
 
     checks = []
@@ -1031,6 +1239,12 @@ def normalize_verification(
             [event for event in evidence if event["tool"] == "run_command"]
             if criterion.get("requires_command") else evidence
         )
+        command_events = [event for event in relevant if event["tool"] == "run_command"]
+        failed_latest = None
+        if command_events and not command_events[-1]["passed"]:
+            failed_latest = command_events[-1]
+        elif relevant and not relevant[-1]["passed"]:
+            failed_latest = relevant[-1]
         reason = error
         if not reason:
             if not criterion["text"]:
@@ -1041,8 +1255,8 @@ def normalize_verification(
                 reason = "同一验收 ID 被重复提交。"
             elif not relevant:
                 reason = "没有绑定到该 ID 的实际检查。"
-            elif any(not event["passed"] for event in relevant):
-                reason = "绑定到该 ID 的检查未通过，请查看工具结果。"
+            elif failed_latest is not None:
+                reason = _format_failed_tool_event(failed_latest)
             elif report.get("passed") is not True:
                 reason = str(report.get("error") or "验收未通过。")
             elif not str(report.get("evidence") or "").strip():

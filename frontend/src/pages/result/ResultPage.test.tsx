@@ -93,8 +93,9 @@ describe('ResultPage', () => {
     renderApp(`/result/${M5_ID}`)
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: '每日待办' }),
+      await screen.findByRole('heading', { level: 1, name: '每日待办', hidden: true }),
     ).toBeInTheDocument()
+    expect(await screen.findByText('发布审批待处理')).toBeInTheDocument()
     expect(screen.getByText('M5 V2 · 正式任务图工作台')).toBeInTheDocument()
   })
 })

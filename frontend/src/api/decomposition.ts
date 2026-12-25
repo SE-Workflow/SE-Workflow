@@ -26,7 +26,7 @@ export interface DecompositionContext {
   request_id: string
   manual_url: string
   source_url: string
-  generate_url: string
+  workflow_url: string
 }
 
 export async function getDecompositionContext(

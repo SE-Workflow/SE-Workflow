@@ -19,16 +19,49 @@ from taskplan_service.graph_contract import (
 )
 from taskplan_service.graph_schedule import directory
 from taskplan_service.graph_workflow import MAX_REQUESTS, Workflow, initial
-from taskplan_service.openspec_input import prepare, validate_openspec
+from taskplan_service.design_input import prepare, validate_input
 from taskplan_service.task_refinement import repair_exact
 
 
 @pytest.fixture
 def case():
     payload = sample()
-    lines = payload["files"][DESIGN].splitlines()
-    lines += [""] * (413 - len(lines))
+    base = [
+        "# 软件设计规格 SDD-001",
+        "",
+        "依据 SRS-001",
+        "",
+        "## 模块划分",
+        "",
+        "### DES-001 订单下载",
+        "",
+        "**职责**",
+        "",
+        "- GET /orders.csv 先验证会话。[FR-001]",
+        "- 缺失会话返回空正文。[NFR-001]",
+        "",
+        "**接口**",
+        "",
+        "- GET /orders.csv",
+        "",
+        "**关联需求**",
+        "",
+        "- FR-001",
+        "- NFR-001",
+        "",
+        "**验收**",
+        "",
+        "- AC-001 返回空列表。",
+        "- AC-002 只返回本人订单。",
+        "- AC-003 缺失会话返回空正文。[NFR-001]",
+        "- AC-004 按编号升序输出。",
+        "- AC-005 异常返回空正文。",
+        "- AC-006 下载响应正确。",
+    ]
+    lines = [""] * 413
+    lines[: len(base)] = base
     for number, value in {
+        35: "## 附录",
         36: "# Design",
         37: "## Architecture",
         38: "### Grading",
@@ -44,9 +77,9 @@ def case():
         413: "按照答对题数计算得分",
     }.items():
         lines[number - 1] = value
-    payload["files"][DESIGN] = "\n".join(lines)
+    payload["spec_text"] = "\n".join(lines)
     source = prepare(payload)
-    validate_openspec(source)
+    validate_input(source)
     g = structure(graph())
     trace(g, source)
     for i in [0, 1]:
@@ -128,7 +161,8 @@ def test_ambiguous_batch_only_repairs_bad_refs(case):
     system, user = calls.call_args.args[1]
     assert "EdgeRefRepairBatch" in system["content"]
     data = json.loads(user["content"])
-    assert list(data) == ["repair_edge_refs"] and len(data["repair_edge_refs"]) == 2
+    assert list(data) == ["repair_edge_refs", "originals", "scope"]
+    assert len(data["repair_edge_refs"]) == 2 and data["originals"]
     assert all(len(row["source_refs"]) == 1 for row in data["repair_edge_refs"])
     assert g == before and len(fixes) == 2
     trace(fixed, source)
@@ -212,3 +246,16 @@ def test_l3_uses_unique_context_and_keeps_single_task_repair(case):
     assert json.loads(calls.call_args.args[1][1]["content"])["repair_task"]["task_id"] == "T03"
     assert all(e["source_refs"][1]["line"] == 72 for e in fixed["dependencies"][:2])
     trace(fixed, source)
+
+
+def test_dag_stage_is_marked_passed_when_trace_blocks_in_advisory_mode(case):
+    wf, g, source = case
+    broken = deepcopy(g)
+    broken["tasks"][0]["acceptance_ids"].append("AC-FR-999-99")
+    with replies(REVIEW, broken, answer(broken)) as _calls:
+        state = start_workflow(wf.state["input"], model=model(), test=True)
+    assert state["status"] == "blocked"
+    assert state["problem"]["stage_id"] == "trace"
+    assert state["stages"]["dag"]["status"] == "passed"
+    assert state["stages"]["dag"]["completed_at"] is not None
+    assert state["stages"]["trace"]["status"] == "blocked"

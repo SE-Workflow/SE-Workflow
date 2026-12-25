@@ -1038,7 +1038,9 @@ class RoutesTests(unittest.TestCase):
             self.assertEqual(stopped.get_json()["status"], "cancelled")
 
     def test_unknown_plan_and_api_404(self) -> None:
-        self.assertEqual(self.client.get("/result/not-found").status_code, 404)
+        legacy_result = self.client.get("/result/not-found")
+        self.assertEqual(legacy_result.status_code, 200)
+        self.assertIn('<div id="root"></div>', legacy_result.get_data(as_text=True))
         self.assertEqual(
             self.client.put("/api/plan/not-found", json={"plan": {}}).status_code, 404
         )

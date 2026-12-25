@@ -58,23 +58,17 @@ test.describe('decomposition page', () => {
         request.method() === 'POST' &&
         new URL(request.url()).pathname === '/api/v1/task-plans/workflows',
     )
-    const actionRequest = page.waitForRequest(
-      (request) =>
-        request.method() === 'POST' &&
-        new URL(request.url()).pathname ===
-          `/api/v1/task-plans/workflows/${DECOMPOSITION_WORKFLOW_ID}`,
-    )
     await page.getByRole('button', { name: '开始任务分解' }).click()
 
-    expect((await createRequest).postDataJSON()).toEqual({
+    const req = await createRequest
+    const reqUrl = new URL(req.url())
+    expect(reqUrl.searchParams.get('async')).toBe('1')
+    expect(reqUrl.searchParams.get('generate')).toBe('1')
+    expect(req.postDataJSON()).toEqual({
       run_id: fixture.run_id,
       version: fixture.version,
       project_name: fixture.product_name,
       design_version: fixture.design_version,
-    })
-    expect((await actionRequest).postDataJSON()).toEqual({
-      action: 'generate',
-      sequence: 1,
     })
     await page.waitForURL(
       new RegExp(`/result/${DECOMPOSITION_WORKFLOW_ID}$`),

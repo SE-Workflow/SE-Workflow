@@ -4,12 +4,6 @@
   "engines": {
     "node": ">=22.20.0"
   },
-  "scripts": {
-    "openspec": "openspec"
-  },
-  "dependencies": {
-    "@fission-ai/openspec": "2.4.1"
-  },
   "devDependencies": {
     "playwright-core": "1.58.2"
   }

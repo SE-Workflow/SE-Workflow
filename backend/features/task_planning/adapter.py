@@ -4,8 +4,7 @@
 ``sys.path``，再暴露稳定的导入入口。
 
 核心库 ``spec2plan`` 随 ``engine/`` 一起分发，可独立安装、
-独立测试；本文件只负责在仓库内定位它。``D:/SE/spec2plan`` 是独立
-工作副本，不参与运行时导入。
+独立测试；本文件只负责在仓库内定位并优先加载该目录中的源码。
 """
 
 from __future__ import annotations
@@ -36,8 +35,6 @@ from taskplan_service import (
     TaskPlanBundle,
     advance_workflow,
     available,
-    generate_from_handoff,
-    generate_from_spec,
     start_workflow,
 )
 from taskplan_service import handoff as handoff_module
@@ -48,8 +45,6 @@ __all__ = [
     "TaskPlanBundle",
     "advance_workflow",
     "available",
-    "generate_from_handoff",
-    "generate_from_spec",
     "handoff_module",
     "start_workflow",
     "taskplan_module",

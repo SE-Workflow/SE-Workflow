@@ -5,12 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "spec2plan"
 version = "0.7.0"
-description = "从 OpenSpec 生成模型任务图、任务分解文档与任务编排文档，供下游多 Agent 执行"
+description = "基于模块 1 标准 SDD 设计规格生成模型任务图、任务分解文档与任务编排文档，供下游多 Agent 执行"
 requires-python = ">=3.10"
 dependencies = [
   "cryptography>=42",
   "pydantic>=2.10,<3",
-  "PyYAML>=6,<7",
   "beautifulsoup4>=4.12",
 ]
 
@@ -41,7 +40,6 @@ all = [
 ]
 
 [project.scripts]
-spec2plan = "spec2plan.cli:main"
 spec2plan-api = "taskplan_service.api:main"
 
 [tool.setuptools.packages.find]
@@ -67,7 +65,7 @@ line-length = 100
 select = ["E9", "F"]
 
 [tool.coverage.run]
-source = ["spec2plan"]
+source = ["taskplan_service", "spec2plan"]
 
 [tool.coverage.report]
 show_missing = true

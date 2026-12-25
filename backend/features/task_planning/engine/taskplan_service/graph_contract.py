@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .openspec_input import require, validate_team
+from .design_input import require, validate_team
 from .graph_diagnostics import GraphIndex
 from .stage_flow import CLOSING, map_task_stages
 
@@ -29,7 +29,7 @@ class Ref(Contract):
     heading_path: Texts
     line: int
     quote: Annotated[str, Field(min_length=4, max_length=2000, pattern=r"\S")]
-    source_type: Literal["proposal", "spec", "design", "handoff", "acceptance"]
+    source_type: Literal["design", "handoff", "acceptance"]
     start: int | None = None
     end: int | None = None
 
@@ -194,7 +194,6 @@ class Meta(Contract):
 
 class Requirement(Contract):
     name: Text
-    operation: Text
     file: Text
     statement: Text
     acceptance: dict[str, Text]
@@ -203,11 +202,9 @@ class Requirement(Contract):
 class Source(Contract):
     project_id: Text
     project_name: Text
-    change_id: Text
     source_version: Text
     sha256: Text
     files: dict[str, str]
-    tree: dict[str, str]
     metadata: dict
     requirements: dict[str, Requirement]
     design_links: dict[str, list[str]]
@@ -516,9 +513,34 @@ def schema(cls=TaskPlan):
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", **cls.model_json_schema()}
 
 
+def _legacy_taskplan(data):
+    """兼容读取历史快照：忽略旧目录树、变更号和需求操作类型字段。"""
+    if not isinstance(data, dict):
+        return data
+    result = dict(data)
+    source = result.get("source")
+    if isinstance(source, dict):
+        cleaned_source = dict(source)
+        cleaned_source.pop("tree", None)
+        cleaned_source.pop("change_id", None)
+        requirements = cleaned_source.get("requirements")
+        if isinstance(requirements, dict):
+            cleaned_source["requirements"] = {
+                rid: (
+                    {k: v for k, v in row.items() if k != "operation"}
+                    if isinstance(row, dict)
+                    else row
+                )
+                for rid, row in requirements.items()
+            }
+        result["source"] = cleaned_source
+    return result
+
+
 def parse(cls, data):
     try:
-        return cls.model_validate(data).model_dump(exclude_none=False)
+        candidate = _legacy_taskplan(data) if cls is TaskPlan else data
+        return cls.model_validate(candidate).model_dump(exclude_none=False)
     except ValidationError as exc:
         raise ValueError(
             "\n".join(
@@ -628,12 +650,88 @@ def _locations(raw, quote):
         yield number, list(path.values()), pos
 
 
+_PUNCT_EQUIV = {
+    ",": "[,，]",
+    "，": "[,，]",
+    ":": "[:：]",
+    "：": "[:：]",
+    ";": "[;；]",
+    "；": "[;；]",
+    "(": "[(（]",
+    "（": "[(（]",
+    ")": "[)）]",
+    "）": "[)）]",
+    "!": "[!！]",
+    "！": "[!！]",
+    "?": "[?？]",
+    "？": "[?？]",
+    '"': '["“”]',
+    "“": '["“”]',
+    "”": '["“”]',
+    "'": "['‘’]",
+    "‘": "['‘’]",
+    "’": "['‘’]",
+    "-": "[-—–]",
+    "—": "[-—–]",
+    "–": "[-—–]",
+}
+
+
+def _find_normalized_unique_quote(raw: str, quote: str) -> tuple[int, str] | None:
+    """Match minor whitespace/punctuation drift only when uniquely grounded in raw."""
+    stripped = quote.strip()
+    if len(stripped) < 4 or len(stripped) > 2000:
+        return None
+    parts: list[str] = []
+    pending_space = False
+    after_punct = False
+    for ch in stripped:
+        if ch.isspace():
+            pending_space = True
+            continue
+        if ch in _PUNCT_EQUIV:
+            if parts and not after_punct:
+                parts.append(r"\s*")
+            parts.append(_PUNCT_EQUIV[ch])
+            pending_space = False
+            after_punct = True
+            continue
+        if after_punct:
+            parts.append(r"\s*")
+        elif pending_space and parts:
+            parts.append(r"\s+")
+        parts.append(re.escape(ch))
+        pending_space = False
+        after_punct = False
+    pattern = re.compile("".join(parts))
+    matches: list[re.Match[str]] = []
+    for match in pattern.finditer(raw):
+        matches.append(match)
+        if len(matches) > 1:
+            return None
+    if len(matches) != 1:
+        return None
+    matched_text = raw[matches[0].start() : matches[0].end()]
+    if len(matched_text.strip()) < 4:
+        return None
+    return matches[0].start(), matched_text
+
+
 def repair_reference_line_detail(ref, source):
     raw = source["files"].get(ref["source_file"], "")
     quote = ref["quote"]
-    pos = raw.find(quote)
-    if pos < 0 or len(quote.strip()) < 4:
+    if len(quote.strip()) < 4:
         return None, None
+    pos = raw.find(quote)
+    if pos < 0:
+        normalized = _find_normalized_unique_quote(raw, quote)
+        if normalized is None:
+            return None, None
+        norm_pos, exact_quote = normalized
+        line = raw.count("\n", 0, norm_pos) + 1
+        ref["quote"] = exact_quote
+        ref["line"] = line
+        return line, "L1_normalized_quote"
     if raw.find(quote, pos + 1) < 0:
         line = raw.count("\n", 0, pos) + 1
         if line == ref["line"]:
@@ -694,12 +792,12 @@ def _candidates(ref, source):
     for number, headings, pos in _locations(raw, quote):
         if len(result) == 20:
             break
-        # Keep the actual quote in view even on very long lines.
         i = number - 1
-        left = pos - raw.rfind("\n", 0, pos) - 1
         before = [line[-120:] for line in lines[max(0, i - 2) : i]]
         after = [line[:120] for line in lines[i + 1 : i + 3]]
-        focus = raw[max(pos - left, pos - 200) : pos + len(quote) + 200].split("\n")[0]
+        # Keep the full source line: repaired quotes often need longer surrounding
+        # text to become unique, and may extend beyond a fixed character window.
+        focus = lines[i]
         path = headings or [name]
         result.append(
             dict(
@@ -767,11 +865,7 @@ def _ground(ref, source, owner, *, legacy=False):
         path = _update_path(path, heading)
     headings = list(path.values()) or [name]
     kind = (
-        "proposal"
-        if name.endswith("proposal.md")
-        else "spec"
-        if name.endswith("spec.md") or "RequirementsSpec" in name
-        else "acceptance"
+        "acceptance"
         if name == "acceptance-contract.json"
         else "handoff"
         if name.endswith(".json")

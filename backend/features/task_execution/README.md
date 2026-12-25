@@ -10,6 +10,7 @@
 - `engine/execution_runtime.py`：执行状态机、冲突检测与人工干预、模拟执行运行时。
 - `engine/task_executor.py`：模拟/HTTP 任务执行器和结果归一化。
 - `engine/agent_execution.py`：内置代码 Agent 的执行排队、自动返工、交付验收和执行记录。
+- `engine/agent_task_executor.py`：把内置代码 Agent 封装成单任务执行器，供 M5 工作台的真实 Agent 模式复用；包含独立工作区、执行/独立验收循环和验收结果归一化。
 - `engine/agent_workspace.py`：工作区、文件读写、命令执行、安全检查和 git checkpoint。
 - `engine/coding_agent.py`：执行 Agent 和独立验收 Agent 的工具调用循环。
 

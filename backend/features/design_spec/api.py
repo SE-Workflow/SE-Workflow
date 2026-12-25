@@ -113,14 +113,42 @@ def snapshot(run_id):
             "scope": demo_case.get("scope"),
             "scope_note": demo_case.get("scope_note"),
         }
-        plan_id = demo_case.get("plan_id")
-        result["handoff"] = {
-            "kind": "demo_case",
-            "label": "下一步：查看任务分解与编排 →",
-            "help": "继续查看该演示案例的任务分解、Agent 编排、真实执行和交付物。",
-            "url": f"/result/{plan_id}#decompose" if plan_id else None,
-            "plan_id": plan_id,
-        }
+        plan_id = str(demo_case.get("plan_id") or "").strip()
+        if re.fullmatch(r"p[0-9a-f]{32}", plan_id):
+            result["handoff"] = {
+                "kind": "demo_case",
+                "label": "下一步：查看任务分解与编排 →",
+                "help": "继续查看该演示案例的任务分解、Agent 编排、真实执行和交付物。",
+                "url": f"/result/{plan_id}",
+                "plan_id": plan_id,
+            }
+        else:
+            # 旧版 32 位 V1 任务计划结果页已下线，改由已审批设计规格进入 M5 V2 任务分解与编排。
+            req_version: int | None = None
+            design_version: int | None = None
+            if core:
+                with suppress(ValueError):
+                    handoff = m["artifacts"].handoff_data(state)
+                    req_version = handoff.requirements_version
+                    design_version = handoff.design_version
+            if req_version is not None and design_version is not None:
+                next_url = url_for(
+                    "planner_page",
+                    run=run_id,
+                    version=req_version,
+                    design=design_version,
+                )
+            else:
+                next_url = url_for("planner_page")
+            result["handoff"] = {
+                "kind": "demo_case",
+                "label": "下一步：进入 M5 V2 任务分解与编排 →",
+                "help": "使用该演示案例的已审批 SDD 设计规格，通过 M5 V2 工作流生成任务图与编排。",
+                "url": next_url,
+                "version": req_version,
+                "design_version": design_version,
+                "plan_id": None,
+            }
         return result
     if core:
         if state.stage == machine.Stage.COMPLETED:
@@ -142,13 +170,6 @@ def snapshot(run_id):
         "version": approved.version,
         "url": url_for("decomposition.page", run=state.run_id, version=approved.version),
     }
-    if handoff is None and state.mode == "mock" and state.stage == "COMPLETED":
-        frozen = next((spec for spec in reversed(state.specs)
-                       if spec.run_mode == "mock" and not m["approval"].frozen_spec_errors(
-                           spec, state.run_id, allow_mock=True)), None)
-        if frozen is not None:
-            handoff = {"kind": "demo", "version": frozen.version,
-                       "url": url_for("taskplan_import", task_plan_id="course-demo")}
     return result | {"handoff": handoff}
 
 

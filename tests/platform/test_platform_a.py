@@ -88,15 +88,8 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertEqual(self.client.post(endpoint+'/resume',json={}).status_code,409)
         self.assertEqual(self.client.post(endpoint+'/respond',json={"action":"approve","actor":"验收","note":"重复审批","version":version}).status_code,409)
         demo_handoff = self.client.get(endpoint).get_json()['handoff']
-        self.assertEqual(demo_handoff['kind'],'demo')
-        self.assertIn('/tools/taskplan/course-demo/import',demo_handoff['url'])
-        self.assertIn('course-demo',demo_handoff['url'])
-        demo_page = self.client.get(demo_handoff['url'],follow_redirects=True)
-        self.assertIn('<div id="root"></div>',demo_page.get_data(as_text=True))
-        demo_plan_id = demo_page.request.path.rstrip('/').split('/')[-1]
-        demo_context = self.client.get(f'/api/plan/{demo_plan_id}/graph-context').get_json()
-        self.assertTrue(demo_context['plan']['meta']['mock_demo'])
-        self.assertNotIn('继续体验编排与模拟执行',demo_page.get_data(as_text=True))
+        # 旧 V1 演示计划交接与导入入口已下线，M5 V2 是唯一任务分解入口。
+        self.assertIsNone(demo_handoff)
 
         # Drive the formal route with an offline client. The mode is bound before validation.
         modules = platform_a.modules()
@@ -133,27 +126,18 @@ class RequirementsPlatformTests(unittest.TestCase):
         if context_payload['handoff'] is not None:
             self.assertTrue(context_payload['handoff']['design_modules'])
         self.assertRegex(context_payload['request_id'], r'^[0-9a-f]{32}$')
+        self.assertEqual(context_payload['workflow_url'], '/api/v1/task-plans/workflows')
 
         generated = self.client.post('/tools/planner/decomposition', data={'source':f'{run_id}:{version}', 'request_id':'a'*32})
-        self.assertEqual(generated.status_code,303, generated.get_data(as_text=True)[:400])
-        location = generated.headers['Location']
-        self.assertIn('/result/', location)
-        result_page = self.client.get(location, follow_redirects=True)
-        self.assertEqual(result_page.status_code,200)
-        self.assertIn('<div id="root"></div>',result_page.get_data(as_text=True))
-        plan_id = location.split('#',1)[0].rstrip('/').split('/')[-1]
-        from backend.app.main import store
-        plan = store.get(plan_id)
-        assert plan is not None
-        self.assertEqual(plan['meta']['engine'], 'spec2plan')
-        self.assertTrue(plan['task_decomposition']['validation_result']['passed'])
-        self.assertEqual(plan['task_decomposition']['validation_result']['requirement_coverage'], 100.0)
+        self.assertEqual(generated.status_code,404)
         api_generated = self.client.post('/api/planner/decomposition', json={
             'source': f'{run_id}:{version}',
             'request_id': 'a' * 32,
         })
-        self.assertEqual(api_generated.status_code, 200, api_generated.get_json())
-        self.assertEqual(api_generated.get_json()['plan_id'], plan_id)
+        self.assertEqual(api_generated.status_code, 404)
+        legacy_result = self.client.get('/result/' + 'a' * 32)
+        self.assertEqual(legacy_result.status_code, 200)
+        self.assertIn('<div id="root"></div>', legacy_result.get_data(as_text=True))
 
         state = platform_a.store().load(run_id)
         state.specs[-1].overview.core_value += ' approval-time modification'

@@ -63,7 +63,7 @@ export async function mockDecompositionApi(
     }
     return route.fulfill({ json: options?.context ?? decompositionContextFixture })
   })
-  await page.route('**/api/v1/task-plans/workflows', (route) => {
+  await page.route(/\/api\/v1\/task-plans\/workflows(?:\?.*)?$/, (route) => {
     if (options?.generate && options.generate.status !== 200) {
       return route.fulfill({
         status: options.generate.status,
@@ -71,7 +71,8 @@ export async function mockDecompositionApi(
       })
     }
     return route.fulfill({
-      json: { id: DECOMPOSITION_WORKFLOW_ID, sequence: 1, status: 'ready' },
+      status: 202,
+      json: { id: DECOMPOSITION_WORKFLOW_ID, sequence: 1, status: 'running' },
     })
   })
   await page.route(

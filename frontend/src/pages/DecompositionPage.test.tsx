@@ -50,18 +50,21 @@ describe('DecompositionPage', () => {
             options?.contextStatus ?? 200,
           )
         }
-        if (input === '/api/v1/task-plans/workflows') {
+        if (
+          input === '/api/v1/task-plans/workflows' ||
+          input.startsWith('/api/v1/task-plans/workflows?')
+        ) {
           options?.onCreate?.(init)
           return jsonResponse(
             options?.createBody ?? {
               id: WORKFLOW_ID,
               sequence: 1,
-              status: 'ready',
+              status: 'running',
             },
-            options?.createStatus ?? 200,
+            options?.createStatus ?? 202,
           )
         }
-        if (input === `/api/v1/task-plans/workflows/${WORKFLOW_ID}`) {
+        if (input.startsWith(`/api/v1/task-plans/workflows/${WORKFLOW_ID}`)) {
           options?.onAction?.(input, init)
           return jsonResponse(
             options?.actionBody ?? {
@@ -173,9 +176,11 @@ describe('DecompositionPage', () => {
     expect(actionBody).toBeNull()
   })
 
-  it('creates the M5 V2 workflow and calls generate before redirecting', async () => {
+  it('creates the M5 V2 workflow and calls generate when sync ready is returned', async () => {
     const calls: Array<{ input: string; body: Record<string, unknown> }> = []
     mockApi({
+      createStatus: 200,
+      createBody: { id: WORKFLOW_ID, sequence: 1, status: 'ready' },
       onCreate: (init) => {
         calls.push({
           input: 'create',
@@ -193,7 +198,7 @@ describe('DecompositionPage', () => {
     })
 
     // The action fails so the page stays in place while recording the
-    // completed create + generate request chain.
+    // fallback create + generate request chain.
     const user = userEvent.setup()
     renderApp(route)
 
@@ -216,7 +221,7 @@ describe('DecompositionPage', () => {
         },
       },
       {
-        input: `/api/v1/task-plans/workflows/${WORKFLOW_ID}`,
+        input: `/api/v1/task-plans/workflows/${WORKFLOW_ID}?async=1`,
         body: { action: 'generate', sequence: 1 },
       },
     ])
@@ -312,6 +317,25 @@ describe('DecompositionPage', () => {
     )
     expect(
       screen.getByRole('link', { name: '返回需求与规格' }),
+    ).toHaveAttribute('href', '/requirements')
+  })
+
+  it('shows a helpful entry card without calling context API when run/version are absent', async () => {
+    mockApi()
+    renderApp('/tools/decomposition')
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: '请选择已审批的设计规格，或直接粘贴 SDD 文档',
+      }),
+    ).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('link', { name: '前往任务分解与编排' }),
+    ).toHaveAttribute('href', '/tools/planner')
+    expect(
+      screen.getByRole('link', { name: '前往需求与规格' }),
     ).toHaveAttribute('href', '/requirements')
   })
 })

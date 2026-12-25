@@ -17,6 +17,39 @@ from .schemas import (
 REQUIRED_DESIGN_SECTIONS = ("process", "logic", "errors", "testing")
 _AC_DEFINITION = re.compile(r"^\s*(AC-[A-Z]{2,5}-\d{1,4}-\d+)\s*[:：]\s*(.*)$", re.DOTALL)
 
+try:
+    from backend.shared.spec_readiness import (
+        check_design_module_readiness as _check_design_module_readiness,
+        check_requirement_readiness as _check_requirement_readiness,
+    )
+except ImportError:  # standalone idea2req install outside monorepo
+    _FALLBACK_VAGUE_RE = re.compile(
+        r"(?i)\b(TBD|TODO|TBC|as appropriate)\b|待定|待补充|视情况而定|酌情处理|尽可能快|适当优化"
+    )
+
+    def _check_requirement_readiness(requirement_id, statement, acceptance):
+        errors = []
+        criteria = [str(item).strip() for item in acceptance if str(item).strip()]
+        if not criteria:
+            errors.append(f"{requirement_id} 缺少验收条件，请补充可执行验收后再进入任务分解")
+        match = _FALLBACK_VAGUE_RE.search(f"{statement or ''}\n" + "\n".join(criteria))
+        if match:
+            errors.append(f"{requirement_id} 包含无法验证的占位或模糊描述（{match.group(0)}）")
+        return errors
+
+    def _check_design_module_readiness(design_id, responsibilities, acceptance):
+        errors = []
+        resp_items = [str(item).strip() for item in responsibilities if str(item).strip()]
+        acc_items = [str(item).strip() for item in acceptance if str(item).strip()]
+        if not acc_items:
+            errors.append(f"{design_id} 缺少模块验收条件，进入任务分解将被门禁拦截")
+        match = _FALLBACK_VAGUE_RE.search("\n".join([*resp_items, *acc_items]))
+        if match:
+            errors.append(
+                f"{design_id} 包含无法验证的占位或模糊描述（{match.group(0)}），进入任务分解将被门禁拦截"
+            )
+        return errors
+
 
 def canonical_module_acceptance(acceptance: Sequence[str], criteria: dict[str, str]) -> list[str]:
     """Align module acceptance definitions with frozen SRS criteria.
@@ -291,4 +324,20 @@ def design_errors(design: DesignSpec, spec: RequirementsSpec) -> list[str]:
         errors.append(str(exc))
     errors.extend(f"需求变更待人工处理 {'、'.join(change.requirement_ids)} · {change.conflict}"
                   for change in design.change_requests)
+    for module in design.modules:
+        if module.requirement_ids:
+            errors.extend(
+                _check_design_module_readiness(
+                    module.design_id, module.responsibilities, module.acceptance
+                )
+            )
+    for req in spec.requirements:
+        if expected.get(req.requirement_id):
+            errors.extend(
+                _check_requirement_readiness(
+                    req.requirement_id,
+                    req.details.description,
+                    [test.criterion for test in req.tests],
+                )
+            )
     return errors

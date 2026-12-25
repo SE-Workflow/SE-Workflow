@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[5]
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(MODULE_ROOT), str(ROOT / "backend/features/design_spec/engine")]
-from graph_fixture import CHANGE, DESIGN, SPEC, REVIEW, graph, provider, sample
+from graph_fixture import DESIGN, REVIEW, graph, provider, sample
 from spec2plan.models import Agent, Task
 from spec2plan.orchestrate import allocate_slots
 from spec2plan.plugins.model_review.client import LLMError
@@ -31,7 +31,7 @@ from taskplan_service.graph_documents import render, verify
 from taskplan_service.graph_schedule import directory, schedule
 from taskplan_service.graph_store import Versions, Conflict
 from taskplan_service.graph_workflow import Workflow, initial
-from taskplan_service.openspec_input import prepare, validate_openspec, semantic_checks
+from taskplan_service.design_input import prepare, validate_input, semantic_checks
 
 BASE = "/api/v1/task-plans/workflows"
 HUMAN = dict(actor="回归测试", reason="核对订单验收", confirmed=True)
@@ -40,77 +40,77 @@ HUMAN = dict(actor="回归测试", reason="核对订单验收", confirmed=True)
 @pytest.fixture(scope="module")
 def spec():
     s = prepare(sample())
-    result = validate_openspec(s)
-    assert result["report"]["items"][0]["valid"]
-    assert result["scenarios"] == 6
+    result = validate_input(s)
+    assert result["valid"]
+    assert result["requirements"] == 2 and result["scenarios"] == 6
     return s
 
 
-@pytest.mark.parametrize("filename", [DESIGN, SPEC, CHANGE + "proposal.md"])
 @pytest.mark.parametrize("mode", ["missing", "empty", "broken"])
-def test_file_gates(filename, mode):
+def test_sdd_input_gates(mode):
     data = sample()
     if mode == "missing":
-        del data["files"][filename]
+        data.pop("spec_text")
+    elif mode == "empty":
+        data["spec_text"] = " "
     else:
-        data["files"][filename] = " " if mode == "empty" else "not markdown"
+        data["spec_text"] = "not markdown"
     with pytest.raises(ValueError):
         prepare(data)
 
 
-@pytest.mark.parametrize(
-    "a,b",
-    [
-        ("#### Scenario:", "### Scenario:"),
-        ("**WHEN**", "**AND**"),
-        ("**THEN**", "**AND**"),
-        ("NFR-001", "FR-001"),
-        ("SHALL", "MAY"),
-        ("AC-003", "AC-001"),
-        ("return a CSV", "TBD"),
-    ],
-)
-def test_requirement_gates(a, b):
+def test_directory_files_input_is_rejected():
+    data = sample()
+    data["files"] = {DESIGN: data.pop("spec_text")}
+    with pytest.raises(ValueError, match="不再支持目录或多文件"):
+        prepare(data)
+
+
+def test_requirement_gates():
     payload = sample()
-    payload["files"][SPEC] = payload["files"][SPEC].replace(a, b)
-    s = prepare(payload)
-    with pytest.raises(ValueError):
-        validate_openspec(s)
-        semantic_checks(s)
+    without_acceptance = payload["spec_text"].replace("**验收**", "**备注**")
+    with pytest.raises(ValueError, match="缺少验收条件"):
+        prepare(dict(payload, spec_text=without_acceptance))
+    vague = payload["spec_text"].replace("AC-001 空列表", "AC-001 TBD")
+    source = prepare(dict(payload, spec_text=vague))
+    with pytest.raises(ValueError, match="模糊"):
+        semantic_checks(source)
 
 
-def test_versions_and_unsafe_paths():
+def test_versions_and_unsafe_names():
     data = sample()
-    for i, name in enumerate((DESIGN, SPEC)):
-        data["files"][name] = f"---\nsource_version: {i}\n---\n" + data["files"][name]
-    with pytest.raises(ValueError, match="冲突"):
-        prepare(data)
+    with pytest.raises(ValueError, match="版本"):
+        prepare(dict(data, source_version="v4"))
+    with pytest.raises(ValueError, match="非法文件名"):
+        prepare(dict(data, source_name="../outside.md"))
+    with pytest.raises(ValueError, match="project_id"):
+        prepare(dict(data, project_id="bad id"))
+
+
+def test_sdd_design_v001_style_is_single_standard_input():
     data = sample()
-    data["files"]["../outside.md"] = "invalid"
-    with pytest.raises(ValueError):
-        prepare(data)
-
-
-def test_custom_schema_and_capability_mismatch():
-    data = sample()
-    data["files"]["changes/add-export/.openspec.yaml"] = "schema: missing"
-    with pytest.raises(ValueError, match="schema"):
-        validate_openspec(prepare(data))
-    data = sample()
-    key = CHANGE + "proposal.md"
-    data["files"][key] = data["files"][key].replace("data-export", "missing")
-    with pytest.raises(ValueError, match="不一致"):
-        validate_openspec(prepare(data))
-
-
-def test_independent_design():
-    files = sample()["files"]
-    for text in [files[DESIGN], "# Design\n## Context\n"]:
-        with pytest.raises(ValueError):
-            prepare({"spec_text": text})
-    data = prepare({"source_name": "订单.md", "spec_text": files[DESIGN] + "\n" + files[SPEC]})
-    assert validate_openspec(data)["scenarios"] == 6
-    assert list(data["files"]) == ["订单.md"]
+    text = data["spec_text"]
+    source = prepare({"source_name": "订单.md", "spec_text": text})
+    result = validate_input(source)
+    assert result["format"] == "module1-sdd"
+    assert result["requirements"] == 2 and result["scenarios"] == 6
+    assert list(source["files"]) == ["订单.md"]
+    assert set(source) == {
+        "project_id",
+        "project_name",
+        "source_version",
+        "sha256",
+        "metadata",
+        "files",
+        "design_links",
+        "requirements",
+        "designs",
+        "options",
+        "goal",
+        "scope",
+    }
+    with pytest.raises(ValueError, match="请粘贴模块 1 SDD"):
+        prepare({"spec_text": "# Design\n## Context\n"})
 
 
 def test_sdd_adapter():
@@ -119,7 +119,7 @@ def test_sdd_adapter():
         "**职责**\n- 匿名请求返回空正文\n**关联需求**\n- FR-001\n**验收**\n- 登录失效返回 401\n"
     )
     data = prepare({"source_name": "SDD-003.md", "spec_text": text})
-    assert validate_openspec(data)["requirements"] == 1
+    assert validate_input(data)["requirements"] == 1
     assert data["metadata"]["requirements_version"] == 2
     assert data["design_links"]["FR-001"] == ["DES-001"]
     assert data["files"] == {"SDD-003.md": text}
@@ -620,8 +620,10 @@ def test_http_approval_rollback_and_download(tmp_path):
             assert res.status_code == status, str(res.get_json())[-800:]
             return res.get_json()["data"]
 
-        r = post("/api/v1/task-plans/from-spec", sample())
+        r = post(BASE, sample())
         path = BASE + "/" + r["id"]
+        assert r["status"] == "ready"
+        r = post(path, dict(action="generate", sequence=1))
         assert [c[1] for c in calls] == [
             "spec_semantic_review",
             "task_graph_generation",
@@ -630,36 +632,37 @@ def test_http_approval_rollback_and_download(tmp_path):
         assert all(c[0] == "/v1/chat/completions" for c in calls)
         assert r["status"] == "waiting_confirmation" and not r["plan"]
         assert "local-test-only" not in str(r)
-        post(path, dict(action="approve", sequence=1, **HUMAN), 400)
-        post(path, dict(action="confirm", sequence=1, actor="a", reason="b"), 400)
-        pending = post(path, dict(action="confirm", sequence=1, **HUMAN))
+        post(path, dict(action="approve", sequence=2, **HUMAN), 400)
+        post(path, dict(action="confirm", sequence=2, actor="a", reason="b"), 400)
+        pending = post(path, dict(action="confirm", sequence=2, **HUMAN))
         assert pending["plan"]["schedule"]["makespan"] == 5
-        post(path, dict(action="approve", sequence=1, **HUMAN), 409)
-        published = post(path, dict(action="approve", sequence=2, **HUMAN))
+        post(path, dict(action="approve", sequence=2, **HUMAN), 409)
+        published = post(path, dict(action="approve", sequence=3, **HUMAN))
         assert published["status"] == "test_approved" and published["plan"]["lifecycle"]["frozen"]
         archive = zipfile.ZipFile(io.BytesIO(client.get(path + "/bundle").data))
-        prefix = "openspec/" + CHANGE
+        prefix = f"task-plan/{published['id']}/"
         plan = json.loads(archive.read(prefix + "TaskPlan.json"))
         assert plan == published["plan"]
+        assert archive.read(prefix + DESIGN).decode() == sample()["spec_text"]
         for key in ("tasks", "orchestration"):
             assert archive.read(prefix + key + ".md").decode() == plan["documents"][key + "_md"]
         g = copy.deepcopy(r["graph"])
         g["tasks"][0]["owner_role"] = "unknown"
-        blocked = post(path, dict(action="edit", sequence=3, graph=g, **HUMAN), 422)
+        blocked = post(path, dict(action="edit", sequence=4, graph=g, **HUMAN), 422)
         assert blocked["problem"]["stage_id"] == "estimate" and not blocked["plan"]
-        req = dict(action="rollback", sequence=4, stage="generate", restore_sequence=3, **HUMAN)
+        req = dict(action="rollback", sequence=5, stage="generate", restore_sequence=4, **HUMAN)
         post(path, dict(req, confirmed=False), 400)
         restored = post(path, req)
         assert restored["status"] == "waiting_confirmation" and restored["graph"] == r["graph"]
         assert restored["revision"] == 3 and restored["stages"]["schedule"]["status"] == "pending"
         assert restored["calls"][-1]["purpose"] == "task_graph_review"
-        assert client.get(path + "?sequence=3").get_json()["data"] == published
-        renewed = post(path, dict(action="confirm", sequence=5, **HUMAN))
+        assert client.get(path + "?sequence=4").get_json()["data"] == published
+        renewed = post(path, dict(action="confirm", sequence=6, **HUMAN))
         assert renewed["plan"]["metadata"]["plan_version"] == 3 and not renewed["plan"]["approval"]
-        assert post(path, dict(action="cancel", sequence=6, **HUMAN))["status"] == "cancelled"
+        assert post(path, dict(action="cancel", sequence=7, **HUMAN))["status"] == "cancelled"
 
 
-@pytest.mark.parametrize("configured,expected", [(8192, 8192), (32768, 32768), (65536, 32768)])
+@pytest.mark.parametrize("configured,expected", [(8192, 8192), (32768, 32768), (65536, 65536), (131072, 65536)])
 def test_graph_output_budget_reaches_http(tmp_path, monkeypatch, configured, expected):
     from taskplan_service.graph_model import GraphModel
 
@@ -676,7 +679,11 @@ def test_graph_output_budget_reaches_http(tmp_path, monkeypatch, configured, exp
 def test_production_routing_is_real_http(tmp_path):
     app = create_app(testing=False, data_dir=tmp_path, settings_dir=tmp_path)
     with provider(tmp_path) as calls, app.test_client() as client:
-        row = client.post("/api/v1/task-plans/from-spec", json=sample()).get_json()["data"]
+        created = client.post(BASE, json=sample()).get_json()["data"]
+        row = client.post(
+            BASE + "/" + created["id"],
+            json=dict(action="generate", sequence=created["sequence"]),
+        ).get_json()["data"]
         assert row["origin"] == "provider" and row["calls"][1]["provider_request_id"] == "local-2"
         assert len(calls) == 3 and row["graph"]["tasks"][1]["task_name"] == "实现会话校验"
 
@@ -687,7 +694,7 @@ def test_missing_key_stops(tmp_path):
         patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True),
         app.test_client() as client,
     ):
-        res = client.post("/api/v1/task-plans/from-spec", json=sample())
+        res = client.post(BASE, json=sample())
         assert (
             res.status_code == 422
             and res.get_json()["data"]["problem"]["type"] == "model_not_configured"
@@ -759,7 +766,7 @@ def test_m1_approved_source_version_guard(tmp_path):
             workflow_source(dict(data, design_version="2"))
         payload = workflow_source(data)
         source = prepare(payload)
-        validate_openspec(source)
+        validate_input(source)
         semantic_checks(source)
         assert source["metadata"]["design_approval_id"] == payload["handoff"]["design_approval_id"]
         for r in state.specs[-1].requirements:
@@ -773,42 +780,11 @@ def test_m1_approved_source_version_guard(tmp_path):
             workflow_source(data)
 
 
-def test_actual_custom_schema():
-    data = sample()
-    home = ROOT / "node_modules/@fission-ai/openspec/schemas/spec-driven"
-    files = data["files"]
-    files[CHANGE + ".openspec.yaml"] = "schema: qa-workflow\nskip_specs: false\n"
-    for path in home.rglob("*"):
-        if path.is_file() and path.suffix in (".md", ".yaml"):
-            files["schemas/qa-workflow/" + path.relative_to(home).as_posix()] = path.read_text(
-                encoding="utf-8"
-            ).replace("name: spec-driven", "name: qa-workflow")
-    result = validate_openspec(prepare(data))
-    assert result["schema"] == "qa-workflow" and result["report"]["items"][0]["valid"]
-    files["schemas/qa-workflow/schema.yaml"] = files["schemas/qa-workflow/schema.yaml"].replace(
-        "template: proposal.md", "template: ../proposal.md"
-    )
-    with pytest.raises(ValueError, match="越界"):
-        validate_openspec(prepare(data))
-
-
-def test_modified_capability_requires_matching_baseline():
-    data = sample()
-    files = data["files"]
-    files[CHANGE + "proposal.md"] = (
-        files[CHANGE + "proposal.md"]
-        .replace("### Modified Capabilities", "")
-        .replace("### New Capabilities", "### New Capabilities\n\n### Modified Capabilities")
-    )
-    files["specs/data-export/spec.md"] = files[SPEC].replace(
-        "## ADDED Requirements", "## Requirements"
-    )
-    files[SPEC] = files[SPEC].replace("## ADDED Requirements", "## MODIFIED Requirements")
-    report = validate_openspec(prepare(data))
-    assert report["requirements"] == 2
-    files[SPEC] = files[SPEC].replace("FR-001", "FR-008")
-    with pytest.raises(ValueError, match="基线"):
-        validate_openspec(prepare(data))
+def test_design_v001_accepts_sdd_without_legacy_catalog_fields():
+    current = schema(TaskPlan)
+    source = current["$defs"]["Source"]["properties"]
+    assert "source_version" in source and "files" in source
+    assert "operation" not in current["$defs"]["Requirement"]["properties"]
 
 
 @pytest.mark.parametrize("invalid", ["NaN", "Infinity", "1e400"])
@@ -826,7 +802,7 @@ def test_recheck_before_generating_after_upstream_change():
         row = start_workflow(data, generate=False, test=True, upstream=lambda _: sample())
     assert row["status"] == "ready"
     changed = sample()
-    changed["files"][DESIGN] += "\n已变更"
+    changed["spec_text"] += "\n已变更"
     req = {"action": "generate"}
     with patch("taskplan_service.graph_model.chat_completion") as service:
         result = Workflow(upstream=lambda _: changed).run(initial(row, req), req, row)
@@ -871,42 +847,41 @@ def test_formal_contract_and_legacy_isolation(tmp_path):
         app.test_client() as client,
         patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True),
     ):
-        assert client.get("/api/v1/task-plans/schema?version=2").get_json() == schema()
+        assert client.get("/api/v1/task-plans/schema").get_json() == schema()
+        assert client.post("/api/v1/task-plans/from-spec", json=sample()).status_code == 404
+        assert client.post("/api/v1/task-plans/generate", json=sample()).status_code == 404
         bad = sample()
-        del bad["files"][DESIGN]
+        bad.pop("spec_text")
         for suffix in ("", "?mode=legacy-preview"):
-            row = client.post("/api/v1/task-plans/from-spec" + suffix, json=bad)
+            row = client.post(BASE + suffix, json=bad)
             assert (
-                row.status_code == 422 and row.get_json()["data"]["problem"]["stage_id"] == "input"
+                row.status_code == 422
+                and row.get_json()["data"]["problem"]["stage_id"] == "input"
             )
         response = client.post(BASE, json=dict(sample(), api_key="not-for-storage"))
         assert response.status_code == 400 and "not-for-storage" not in response.get_data(
             as_text=True
         )
-    from taskplan_service import generate_from_spec
-
-    with pytest.raises(ValueError, match="OpenSpec"):
-        generate_from_spec(sample()["files"][SPEC])
+    assert not hasattr(__import__("taskplan_service"), "generate_from_spec")
 
 
 def test_truncated_output_never_creates_a_graph():
     partial = dict(reply(graph()), finish_reason="length", usage={"output_tokens": 8100})
-    state, calls = fake([reply(REVIEW), partial])
-    assert state["problem"]["type"] == "model_truncated" and calls.call_count == 2
-    assert "max_tokens=8192" in state["problem"]["detail"]
+    state, calls = fake([reply(REVIEW), partial, partial])
+    assert state["problem"]["type"] == "model_truncated" and calls.call_count == 3
+    assert "max_tokens=65536" in state["problem"]["detail"]
     assert "8100" in state["problem"]["detail"]
     assert "重试当前阶段" in state["problem"]["suggestion"]
     assert not state["graph"] and not state["plan"]
+    assert any("model_truncated" in a["error"] for a in state["attempts"])
 
 
 def test_unstructured_legacy_input_is_never_a_formal_workflow(tmp_path):
     app = create_app(testing=True, data_dir=tmp_path, settings_dir=tmp_path)
     data = {"spec_text": "# Demo\n## 需求\n- FR-001 必须记录请求。\n验收：返回请求编号。"}
     with app.test_client() as client:
-        old = client.post("/api/v1/task-plans/from-spec", json=data)
-        assert old.headers["X-M5-Mode"] == "legacy-preview"
-        assert old.get_json()["data"]["task_plan"]["generator"]["mode"] == "legacy-preview"
-        for path in (BASE, "/api/v1/task-plans/from-spec?mode=formal"):
+        assert client.post("/api/v1/task-plans/from-spec", json=data).status_code == 404
+        for path in (BASE, BASE + "?mode=legacy-preview"):
             r = client.post(path, json=data)
             assert r.status_code == 422 and r.get_json()["data"]["graph"] is None
 
@@ -923,7 +898,7 @@ def test_sdd_shared_module_routes_acceptance_to_its_requirement():
         "- AC-FR-002-03 至 AC-FR-002-04：分别覆盖重做独立记录、重复提交返回原汇总。\n"
     )
     data = prepare({"source_name": "design-v001.md", "spec_text": text})
-    validate_openspec(data)
+    validate_input(data)
     semantic_checks(data)
     reqs = data["requirements"]
     cases = reqs["FR-002"]["acceptance"]
@@ -932,7 +907,7 @@ def test_sdd_shared_module_routes_acceptance_to_its_requirement():
     assert "重复提交返回原汇总" in cases["AC-FR-002-04"]
     assert "验收设备需在执行前签署" in data["files"]["design-v001.md"]
     assert set(reqs["NFR-002"]["acceptance"]) == {"AC-NFR-002-02", "AC-NFR-002-03"}
-    assert detail in data["tree"]["changes/import-design/design.md"]
+    assert detail in data["files"]["design-v001.md"]
 
 
 def test_sdd_original_id_and_mismatched_version():
@@ -941,7 +916,7 @@ def test_sdd_original_id_and_mismatched_version():
         "**职责**\n- 匿名请求返回空正文\n**关联需求**\n- FR-001\n**验收**\n- AC-888 登录失效返回 401\n"
     )
     data = prepare({"source_name": "SDD-003.md", "spec_text": text})
-    validate_openspec(data)
+    validate_input(data)
     assert "AC-888" in data["requirements"]["FR-001"]["acceptance"]
     with pytest.raises(ValueError, match="版本"):
         prepare({"spec_text": text, "source_version": "v4"})
@@ -978,7 +953,7 @@ def test_old_approved_requirements_accept_matching_design_only():
         result = prepare(source.workflow_source(dict(payload, design_text=text)))
     assert result["files"]["请假设计.md"] == text
     assert result["metadata"]["approval_id"] == "APPROVED"
-    assert validate_openspec(result)["requirements"] == 1
+    assert validate_input(result)["requirements"] == 1
 
 
 @pytest.mark.parametrize("mode", ["auto", "strict"])
@@ -989,8 +964,11 @@ def test_refine_and_oversized_admission_http(tmp_path, mode):
         assert contract["actions"]["refine"] == "继续拆分超限任务"
         assert mode in contract["granularity_modes"]
         payload = dict(sample(), granularity_mode=mode, granularity="fine", auto_refine=False)
-        row = client.post("/api/v1/task-plans/from-spec", json=payload).get_json()["data"]
-        path = BASE + "/" + row["id"]
+        created = client.post(BASE, json=payload).get_json()["data"]
+        path = BASE + "/" + created["id"]
+        row = client.post(
+            path, json=dict(action="generate", sequence=created["sequence"])
+        ).get_json()["data"]
         assert row["granularity_report"]["execution_status"] == "executed"
 
         def post(action, seq, expected=200, **extra):
@@ -998,9 +976,9 @@ def test_refine_and_oversized_admission_http(tmp_path, mode):
             assert response.status_code == expected
             return response.get_json().get("data")
 
-        edited = post("edit", 1, graph=graph())
+        edited = post("edit", 2, graph=graph())
         assert edited["granularity_report"]["remaining_oversized"] == 1
-        post("confirm", 2, 400)
+        post("confirm", 3, 400)
         if mode == "strict":
             for ids, reason in [
                 ([], "理由"),
@@ -1010,7 +988,7 @@ def test_refine_and_oversized_admission_http(tmp_path, mode):
             ]:
                 post(
                     "confirm",
-                    2,
+                    3,
                     400,
                     waived_tasks=ids,
                     waiver_reason=reason,
@@ -1018,16 +996,65 @@ def test_refine_and_oversized_admission_http(tmp_path, mode):
                 )
             decision = dict(waived_tasks=["T03"], waiver_reason="必须整体交付")
         else:
-            post("confirm", 2, 400, oversized_confirmed=1)
+            post("confirm", 3, 400, oversized_confirmed=1)
             decision = dict(oversized_confirmed=True)
-        pending = post("confirm", 2, **decision)
+        pending = post("confirm", 3, **decision)
         assert pending["status"] == "awaiting_approval"
         for key, value in decision.items():
             assert pending["plan"]["confirmation"][key] == pending["history"][-1][key] == value
-        frozen = post("approve", 3)
+        frozen = post("approve", 4)
         verify(frozen["plan"])
-        result = post("refine", 4)
+        result = post("refine", 5)
         assert result["status"] == "waiting_confirmation" and result["plan"] is None
         assert result["granularity_report"]["eligible_count"] == 0
-        assert client.get(path + "?sequence=4").get_json()["data"] == frozen
+        assert client.get(path + "?sequence=5").get_json()["data"] == frozen
         assert [c[1] for c in calls].count("task_graph_generation") == 1
+
+
+def test_reuse_semantic_review_on_unchanged_sdd():
+    from unittest.mock import Mock
+    from taskplan_service.graph_model import GraphModel
+
+    routing = Mock()
+    routing.resolve.return_value = {"id": "test", "model": "test", "api_key": "never-log-this"}
+    warning_review = dict(REVIEW, warnings=["注意接口边界"])
+    state, _ = fake([reply(warning_review), reply(graph()), reply(REVIEW)])
+    assert state["stages"]["semantics"]["status"] == "warning"
+
+    for action, extra in [
+        ("edit", dict(graph=graph())),
+        ("regenerate", {}),
+        ("rollback", dict(stage="generate", restore_sequence=state["sequence"])),
+        ("refine", {}),
+    ]:
+        req = dict(action=action, **HUMAN, **extra)
+        with patch(
+            "taskplan_service.graph_model.chat_completion",
+            side_effect=[reply(REVIEW)],
+        ) as calls:
+            updated = Workflow(model=GraphModel(routing), test=True).run(
+                initial(state, req, state if action == "rollback" else None),
+                req,
+                state,
+            )
+        assert updated["status"] == "waiting_confirmation", updated["problem"]
+        assert calls.call_count == 1
+        assert updated["semantic_review"] == state["semantic_review"]
+        assert updated["stages"]["semantics"]["status"] == "warning"
+        assert updated["stages"]["semantics"]["revision"] == updated["revision"]
+        assert any(c["purpose"] == "spec_semantic_review" for c in updated["calls"])
+
+    # Rolling back to semantics stage explicitly re-runs spec_semantic_review.
+    rb_req = dict(action="rollback", stage="semantics", restore_sequence=state["sequence"], **HUMAN)
+    with patch(
+        "taskplan_service.graph_model.chat_completion",
+        side_effect=[reply(REVIEW)],
+    ) as calls:
+        reran = Workflow(model=GraphModel(routing), test=True).run(
+            initial(state, rb_req, state),
+            rb_req,
+            state,
+        )
+    assert reran["status"] == "ready", reran["problem"]
+    assert calls.call_count == 1
+    assert reran["stages"]["semantics"]["status"] == "passed"

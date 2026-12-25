@@ -8,207 +8,66 @@ from uuid import uuid4
 
 from spec2plan.plugins.model_review.client import LLMError
 from spec2plan.work_calendar import normalize_calendar
-from .graph_contract import (
-    Graph,
-    Task,
-    ReviewAdjudication,
-    allowed_designs,
-    collect_reference_errors,
-    team_options,
-    dag,
-    estimates,
-    structure,
-    trace,
-    parse,
-)
-from .review_verifier import (
-    adjudicated_review,
-    check_decisions,
-    review_context,
-    revision_items,
-    verify_graph_review,
-)
-from .graph_documents import render, verify
-from .graph_diagnostics import REVISION_BLOCKERS, diagnose_graph, qa_evidence
-from .graph_model import GraphModel, now
-from .graph_schedule import GENERATOR, directory, schedule
-from .stage_flow import build_stage_flow
+from .design_input import digest, prepare, require, semantic_checks, validate_input
 from .granularity import MAX_ROUNDS, inspect_tasks, mode_for
-from .refinement_batches import MAX_REQUESTS, refine_round
-from .task_refinement import apply_edge_refs, edge_ref_batches, repair_exact, repair_refs
-from .openspec_input import prepare, validate_openspec, semantic_checks, digest, require
+from .graph_contract import Graph, dag, estimates, parse, structure, trace
+from .graph_diagnostics import REVISION_BLOCKERS, diagnose_graph, qa_evidence
+from .graph_documents import render, verify
+from .graph_model import GraphModel, WorkflowCancelled, now
+from .graph_schedule import GENERATOR, directory, schedule
+from .refinement_batches import MAX_REQUESTS, max_refinement_requests, refine_round
+from .review_verifier import check_decisions, review_context, verify_graph_review
+from .stage_flow import build_stage_flow
+from .staged_generation import generate_staged_graph
+from .workflow_common import (
+    ACTION_LABELS,
+    ACTIONS,
+    AUTO_REVISION_ACTIONS,
+    HUMAN,
+    LOCAL_ACTIONS,
+    MAX_AUTO_DIAGNOSTIC_REVISIONS,
+    MAX_REPAIR_TURNS,
+    MODEL_ACTIONS,
+    REPAIR_ACTIONS,
+    REPAIR_SDD_STAGES,
+    REPAIR_WAIT,
+    STAGES,
+    ReferenceBlock,
+    _decision,
+    _error_detail,
+    _record_changes,
+    _reference_block,
+    _size_decision,
+    _stage,
+    repair_target,
+    revision_evidence,
+)
+from .workflow_publish import WorkflowPublishMixin
+from .workflow_refinement import WorkflowRefinementMixin
+from .workflow_repair import WorkflowRepairMixin
 
-STAGES = {
-    "input": "设计规格输入",
-    "openspec": "OpenSpec 严格验证",
-    "semantics": "需求与设计语义审查",
-    "generate": "模型任务图生成",
-    "structure": "结构验证",
-    "dag": "依赖与交接验证",
-    "trace": "需求追溯与逐字引用",
-    "estimate": "人日与角色审查",
-    "review": "独立模型审查",
-    "confirm": "人工确认任务图",
-    "schedule": "资源调度与编排",
-    "tasks": "任务分解文档",
-    "orchestration": "任务编排文档",
-    "quality": "整体质量审查",
-    "approve": "人工发布审批",
-}
-ACTION_LABELS = {
-    "new": "验证规格",
-    "validate": "重新验证输入",
-    "generate": "生成任务图",
-    "revise": "重新调用模型",
-    "refine": "继续拆分超限任务",
-    "edit": "提交修订并重审",
-    "adjudicate": "人工裁决审查意见",
-    "rollback": "确认回退",
-    "confirm": "确认任务图并排期",
-    "approve": "审批发布",
-    "cancel": "取消本次任务",
-    "regenerate": "重新生成文档",
-}
-ACTIONS = set(ACTION_LABELS)
-HUMAN = ACTIONS - {"new", "generate"}
-MAX_AUTO_DIAGNOSTIC_REVISIONS = 1
-AUTO_REVISION_ACTIONS = {"new", "generate", "validate", "revise"}
-
-
-def revision_evidence(state):
-    """Select only confirmed defects. A structural warning alone cannot become a hard gate."""
-    report = state["diagnostics"]
-    blockers = [i for i in report["blockers"] if i["code"] in REVISION_BLOCKERS]
-    items = list(revision_items(state["review"], state["graph"]))
-    reasons = [i["code"] for i in blockers] + [i["type"] for i in items]
-    qa = qa_evidence(state["graph"], state["stage_flow"])
-    low = [i for i in report["warnings"] if i["code"] == "LOW_QA_EFFORT_RATIO"]
-    if low and report["metrics"]["task_count"] >= 6 and not qa["covered"]:
-        reasons.append("LOW_QA_EFFORT_RATIO")
-    if not reasons:
-        return None
-    warnings = [i for i in report["warnings"] if i["code"] == "MICRO_TASK_CHAIN"]
-    if low:
-        warnings.extend(low)
-    gaps = [set(i["nodes"]) for i in items if i["type"] == "logic_gap"]
-    warnings.extend(
-        w
-        for w in report["warnings"]
-        if w["code"] == "HANDOFF_UNEXPLAINED" and any(set(w["nodes"]) <= nodes for nodes in gaps)
-    )
-    return dict(
-        reasons=list(dict.fromkeys(reasons)),
-        diagnostics=dict(blockers=blockers, warnings=warnings, metrics=report["metrics"]),
-        review_items=items,
-        qa_evidence=qa,
-    )
-
-
-class ReferenceBlock(ValueError):
-    """Include every outstanding owner and ref index even on large graphs."""
-
-
-def _reference_block(errors, reason):
-    lines = []
-    for item in errors["tasks"] + errors["edges"]:
-        edge = f"dependencies[{item['edge_index']}]." if item["owner_type"] == "edge" else ""
-        lines.append(f"{edge}source_refs[{item['ref_index']}] {item['error']}")
-    return ReferenceBlock(" / ".join([str(reason), *lines]))
-
-
-def _error_detail(exc):
-    if isinstance(exc, ReferenceBlock):
-        return str(exc)
-    if isinstance(exc, (ValueError, LLMError)) or hasattr(exc, "code"):
-        return str(exc)[:3200]
-    return f"{type(exc).__name__}，请核查输入结构和服务配置"
-
-
-def _stage(key, revision, version):
-    return dict(
-        stage_id=key,
-        stage_name=STAGES[key],
-        status="pending",
-        started_at=None,
-        completed_at=None,
-        validation_result={},
-        errors=[],
-        warnings=[],
-        reviewer="system",
-        revision=revision,
-        source_version=version,
-    )
-
-
-def _decision(request, revision):
-    return dict(
-        revision=revision,
-        actor=request["actor"].strip(),
-        reason=request["reason"].strip(),
-        at=now(),
-    )
-
-
-def _record_changes(state, base):
-    """Keep the generation trail and explain role and effort changes on the affected revision."""
-    record = state["history"][-1]
-    record["after"] = digest(state["graph"])
-    previous = (base or {}).get("graph")
-    if not isinstance(previous, dict) or not isinstance(previous.get("tasks"), list):
-        return
-    record.update(parent_sequence=base["sequence"], before=digest(previous))
-    fields = (
-        "owner_role",
-        "suggested_agent",
-        "eligible_agents",
-        "mandatory_skills",
-        "preferred_skills",
-        "role_assignment_reason",
-        "estimated_effort_person_days",
-        "optimistic_effort",
-        "most_likely_effort",
-        "pessimistic_effort",
-        "estimate_confidence",
-        "estimate_basis",
-    )
-
-    def values(graph):
-        return {
-            t["task_id"]: {k: t.get(k) for k in fields}
-            for t in graph["tasks"]
-            if isinstance(t, dict) and isinstance(t.get("task_id"), str)
-        }
-
-    before, after = values(previous), values(state["graph"])
-    record["task_changes"] = [
-        {"task_id": tid, "before": before.get(tid), "after": after.get(tid)}
-        for tid in sorted(before.keys() | after.keys())
-        if before.get(tid) != after.get(tid)
-    ]
-
-
-def _size_decision(state, request):
-    """Recompute against the reviewed graph, including parents ineligible for splitting."""
-    report = inspect_tasks(state["graph"], state["source"]["options"])
-    ids = [x["task_id"] for x in report["findings"] if x["oversized"]]
-    if not ids or report["granularity_mode"] == "advisory":
-        return {}
-    if report["granularity_mode"] == "auto":
-        require(request.get("oversized_confirmed") is True, "请明确确认保留超限任务后再排期")
-        return dict(oversized_confirmed=True)
-    waived = request.get("waived_tasks")
-    reason = request.get("waiver_reason")
-    require(
-        isinstance(waived, list)
-        and all(isinstance(t, str) for t in waived)
-        and sorted(waived) == sorted(ids),
-        "严格模式需逐项豁免全部超限任务：" + "、".join(ids),
-    )
-    require(
-        isinstance(reason, str) and 0 < len(reason.strip()) <= 1000,
-        "请填写豁免理由（最多 1000 字）",
-    )
-    return dict(waived_tasks=ids, waiver_reason=reason.strip())
+__all__ = [
+    "ACTION_LABELS",
+    "ACTIONS",
+    "AUTO_REVISION_ACTIONS",
+    "HUMAN",
+    "LOCAL_ACTIONS",
+    "MAX_AUTO_DIAGNOSTIC_REVISIONS",
+    "MAX_REPAIR_TURNS",
+    "MAX_REQUESTS",
+    "MAX_ROUNDS",
+    "MODEL_ACTIONS",
+    "REPAIR_ACTIONS",
+    "REPAIR_SDD_STAGES",
+    "REPAIR_WAIT",
+    "STAGES",
+    "ReferenceBlock",
+    "Workflow",
+    "check_action",
+    "initial",
+    "repair_target",
+    "revision_evidence",
+]
 
 
 def check_action(old, request, restore=None):
@@ -226,6 +85,81 @@ def check_action(old, request, restore=None):
             )
     if action in {"confirm", "approve", "rollback", "cancel", "adjudicate"}:
         require(request.get("confirmed") is True, "请明确确认本次操作")
+    if old.get("status") in REPAIR_WAIT and action not in REPAIR_ACTIONS | {"cancel"}:
+        require(False, "请先确认、打回、回答或取消当前模型修复")
+    if action == "repair":
+        require(
+            old.get("status") == "blocked" and isinstance(old.get("problem"), dict),
+            "仅阻塞状态可请求模型修复",
+        )
+        stage_id = old["problem"].get("stage_id")
+        require(stage_id in STAGES, "阻塞阶段无效，无法请求模型修复")
+        if repair_target(stage_id) == "sdd":
+            require(
+                not old["input"].get("run_id") and isinstance(old["input"].get("spec_text"), str),
+                "当前使用模块 1 审批版本，M5 不改写上游规格；请回到模块 1 修订并生成新审批版本，或改为导入本地 SDD 设计规格",
+            )
+    if action == "repair_answer":
+        repair = old.get("repair") or {}
+        questions = repair.get("questions") or []
+        answers = request.get("answers")
+        require(
+            old.get("status") == "awaiting_repair_input"
+            and repair.get("status") == "needs_human"
+            and questions,
+            "当前没有待回答的模型问题",
+        )
+        require(
+            isinstance(request.get("actor"), str)
+            and 0 < len(request["actor"].strip()) <= 1000,
+            "请填写操作人",
+        )
+        require(
+            isinstance(answers, list)
+            and len(answers) == len(questions)
+            and all(isinstance(a, str) and 0 < len(a.strip()) <= 4000 for a in answers),
+            f"请逐项回答全部 {len(questions)} 个问题（每题最多 4000 字）",
+        )
+        if request.get("repair_id") is not None:
+            require(request["repair_id"] == repair.get("id"), "修复提案已更新，请刷新")
+    if action in {"repair_reject", "repair_confirm"}:
+        repair = old.get("repair") or {}
+        require(
+            old.get("status") == "awaiting_repair_confirmation"
+            and repair.get("status") == "proposal"
+            and repair.get("content") is not None,
+            "当前没有待确认的模型修复提案",
+        )
+        require(
+            isinstance(request.get("actor"), str)
+            and 0 < len(request["actor"].strip()) <= 1000,
+            "请填写操作人",
+        )
+        if request.get("repair_id") is not None:
+            require(request["repair_id"] == repair.get("id"), "修复提案已更新，请刷新")
+        if request.get("reason") is not None:
+            require(
+                isinstance(request["reason"], str) and len(request["reason"].strip()) <= 1000,
+                "说明最多 1000 字",
+            )
+        if action == "repair_reject":
+            feedback = request.get("feedback")
+            require(
+                isinstance(feedback, str) and 0 < len(feedback.strip()) <= 2000,
+                "请填写打回修改要求（最多 2000 字）",
+            )
+        else:
+            require(request.get("confirmed") is True, "请明确确认应用模型修复提案")
+    if action == "repair_cancel":
+        require(
+            old.get("status") in REPAIR_WAIT and isinstance(old.get("repair"), dict),
+            "当前没有可取消的模型修复",
+        )
+        if request.get("actor") is not None:
+            require(
+                isinstance(request["actor"], str) and len(request["actor"].strip()) <= 1000,
+                "操作人格式无效",
+            )
     if action == "adjudicate":
         require(
             old["status"] == "blocked"
@@ -251,7 +185,17 @@ def check_action(old, request, restore=None):
     if action == "approve":
         require(old["status"] == "awaiting_approval", "未通过整体质量审查，禁止发布")
     if action == "generate":
-        require(old["status"] == "ready", "输入尚未通过门禁或已生成，请使用修订")
+        resumable = (
+            old["status"] in {"interrupted", "failed"}
+            and bool(old.get("source"))
+            and not old.get("generated")
+            and (old.get("stages", {}).get("semantics") or {}).get("status")
+            in {"passed", "warning"}
+        )
+        require(
+            old["status"] == "ready" or resumable,
+            "输入尚未通过门禁或已生成，请使用修订",
+        )
     if action in {"edit", "regenerate", "refine"}:
         require(old.get("generated") and old.get("graph"), "没有已生成的任务图，请重新调用模型")
         if action == "edit":
@@ -269,10 +213,20 @@ def initial(old, request, restore=None):
     check_action(old, request, restore)
     action = request["action"]
     old = old or {}
-    change = action in {"validate", "edit", "revise", "rollback", "regenerate", "refine"}
+    change = action in {
+        "validate",
+        "edit",
+        "revise",
+        "rollback",
+        "regenerate",
+        "refine",
+        "repair_confirm",
+    }
     rev = old.get("revision", 1) + int(change)
     base = restore if action == "rollback" else old
-    if not old or change:
+    if action in REPAIR_ACTIONS:
+        state = copy.deepcopy(old)
+    elif not old or change:
         payload = request.get("input", {}) if action == "new" else base["input"]
         if action == "validate":
             payload = request.get("input", payload)
@@ -316,28 +270,117 @@ def initial(old, request, restore=None):
             }
     else:
         state = copy.deepcopy(old)
-    state.update(sequence=old.get("sequence", 0) + 1, status="running", problem=None)
+        if action == "generate" and old.get("status") in {"interrupted", "failed"}:
+            source_version = (
+                (state.get("source") or {}).get("source_version")
+                or (state.get("stages", {}).get("input") or {}).get("source_version")
+                or ""
+            )
+            gen_idx = list(STAGES).index("generate")
+            for key in list(STAGES)[gen_idx:]:
+                state["stages"][key] = _stage(key, rev, source_version)
+    state.pop("interrupted", None)
+    state.pop("cancel_requested", None)
+    state.update(sequence=old.get("sequence", 0) + 1, revision=rev, status="running", problem=None)
     record = {"action": action, "sequence": state["sequence"], "revision": rev, "at": now()}
     if action in HUMAN:
         record.update(_decision(request, rev))
+    if action in {"repair_confirm", "repair_answer", "repair_reject", "repair_cancel"}:
+        actor = request.get("actor")
+        if isinstance(actor, str) and actor.strip():
+            record["actor"] = actor.strip()[:1000]
+        if action == "repair_confirm":
+            reason = request.get("reason")
+            record["reason"] = (
+                reason.strip()[:1000]
+                if isinstance(reason, str) and reason.strip()
+                else "确认模型修复提案并继续执行"
+            )
+            record["confirmed"] = True
+        if action == "repair_reject":
+            record["feedback"] = request["feedback"].strip()[:2000]
     if action == "rollback":
         record.update(state["rollback"])
     state["history"].append(record)
     return state
 
 
-class Workflow:
-    def __init__(self, model=None, *, extra_agents=None, persist=None, upstream=None, test=False):
+class Workflow(WorkflowRepairMixin, WorkflowRefinementMixin, WorkflowPublishMixin):
+    def __init__(
+        self,
+        model=None,
+        *,
+        extra_agents=None,
+        persist=None,
+        upstream=None,
+        test=False,
+        cancel_event=None,
+        cancel_intent=None,
+    ):
         self.model = model or GraphModel()
         self.extra_agents = extra_agents
         self.persist = persist or (lambda state: None)
         self.upstream = upstream
         self.test = test
+        self.cancel_event = cancel_event
+        self.cancel_intent = cancel_intent
+        if self.cancel_event is not None:
+            if (
+                hasattr(self.model, "cancel_check")
+                and getattr(self.model, "cancel_check", None) is None
+            ):
+                self.model.cancel_check = self.check_cancelled
+            if (
+                hasattr(self.model, "cancel_event")
+                and getattr(self.model, "cancel_event", None) is None
+            ):
+                self.model.cancel_event = self.cancel_event
+
+    def check_cancelled(self):
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise WorkflowCancelled()
+
+    def _apply_cancellation(self):
+        s = self.state
+        intent = self.cancel_intent() if callable(self.cancel_intent) else (self.cancel_intent or {})
+        intent = dict(intent) if isinstance(intent, dict) else {}
+        s.update(status="cancelled", plan=None, repair=None, problem=None)
+        s.pop("cancel_requested", None)
+        s.pop("interrupted", None)
+        for stage in s["stages"].values():
+            if stage["status"] in {"waiting_human", "running"}:
+                stage.update(status="rolled_back", completed_at=now())
+        for call in s.get("calls") or []:
+            if call.get("status") == "running":
+                call.update(status="cancelled", error="cancelled")
+        s["history"].append(
+            {
+                "action": "cancel",
+                "sequence": s["sequence"],
+                "revision": s["revision"],
+                "actor": str(intent.get("actor") or "system").strip() or "system",
+                "reason": str(intent.get("reason") or "运行中取消本次任务").strip()
+                or "运行中取消本次任务",
+                "at": intent.get("at") or now(),
+                "in_flight": True,
+            }
+        )
 
     def save(self):
+        if (
+            self.state.get("status") == "running"
+            and self.cancel_event is not None
+            and self.cancel_event.is_set()
+        ):
+            intent = (
+                self.cancel_intent() if callable(self.cancel_intent) else self.cancel_intent
+            )
+            if isinstance(intent, dict):
+                self.state["cancel_requested"] = dict(intent)
         self.persist(self.state)
 
     def begin(self, key, reviewer="system"):
+        self.check_cancelled()
         s = self.state
         self.key = key
         row = s["stages"][key]
@@ -353,6 +396,7 @@ class Workflow:
         self.save()
 
     def passed(self, result, warnings=None):
+        self.check_cancelled()
         warnings = warnings or []
         self.state["warnings"].extend(warnings)
         row = self.state["stages"][self.key]
@@ -364,6 +408,7 @@ class Workflow:
         )
 
     def wait(self, status, key):
+        self.check_cancelled()
         self.state["status"] = status
         self.state["stages"][key].update(status="waiting_human", reviewer="human")
 
@@ -417,7 +462,7 @@ class Workflow:
         if code == "model_truncated" and self.key == "generate":
             suggestion = (
                 "核对模型输出上限和任务图生成、修订路由的 max_tokens。"
-                "修改环境变量后重启服务，点击「重试当前阶段」。"
+                "修改环境变量后重启服务，点击「重试当前阶段」，或在规划页勾选「大型规格分模块生成」。"
                 "若仍被截断，可要求精简重复说明与引文，保留全部需求、验收和依赖。"
             )
         entities = []
@@ -426,7 +471,7 @@ class Workflow:
         if isinstance(s.get("graph"), dict) and isinstance(s["graph"].get("tasks"), list):
             entities += [str(t.get("task_id")) for t in s["graph"]["tasks"] if isinstance(t, dict)]
         affected = [k for k in entities if k in error] or [
-            s.get("source", {}).get("change_id") if s.get("source") else "输入文件"
+            s.get("source", {}).get("project_id") if s.get("source") else "输入文件"
         ]
         s["problem"] = dict(
             stage_id=self.key,
@@ -453,7 +498,7 @@ class Workflow:
             return self.upstream(payload)
         return payload
 
-    def validate(self, base=None):
+    def validate(self, base=None, *, reuse_semantics=False):
         s = self.state
         self.begin("input")
         payload = self._check_upstream(s["input"])
@@ -469,11 +514,31 @@ class Workflow:
         for row in s["stages"].values():
             row["source_version"] = source["source_version"]
         self.passed({"files": len(source["files"]), "sha256": source["sha256"]})
-        self.begin("openspec")
-        self.passed(validate_openspec(source))
+        self.begin("design")
+        self.passed(validate_input(source))
         self.begin("semantics", "spec_semantic_review")
         semantic_checks(source)
-        self.review("spec_semantic_review")
+        prior_semantic = base.get("semantic_review") if base else None
+        if (
+            reuse_semantics
+            and base
+            and (base.get("source") or {}).get("sha256") == source["sha256"]
+            and isinstance(prior_semantic, dict)
+            and prior_semantic.get("passed")
+            and not prior_semantic.get("blockers")
+        ):
+            reused = copy.deepcopy(prior_semantic)
+            s["semantic_review"] = reused
+            prior_calls = [
+                copy.deepcopy(c)
+                for c in (base.get("calls") or [])
+                if c.get("purpose") == "spec_semantic_review"
+            ]
+            if prior_calls:
+                s["calls"][:0] = prior_calls[-1:]
+            self.passed(reused, reused.get("warnings") or [])
+        else:
+            self.review("spec_semantic_review")
         s["status"] = "ready"
 
     def review(self, purpose, graph=None, base=None, *, allow_lifecycle_blockers=False):
@@ -518,594 +583,61 @@ class Workflow:
 
     def generate(self, prior, feedback, revision=False):
         s = self.state
+        staged = (
+            not revision
+            and not prior
+            and bool((s.get("source") or {}).get("options", {}).get("staged_generation"))
+        )
+        truncated_retried = False
         for attempt in range(3):
             purpose = "task_graph_revision" if revision or attempt else "task_graph_generation"
             self.begin("generate", purpose)
             try:
-                raw = self.model.request(
-                    s, purpose, graph=prior, feedback=feedback, progress=self.save
-                )
+                if staged and attempt == 0:
+                    raw = generate_staged_graph(s, self.model, progress=self.save, feedback=feedback)
+                else:
+                    raw = self.model.request(
+                        s, purpose, graph=prior, feedback=feedback, progress=self.save
+                    )
                 s["graph"] = raw
                 s["generated"] = True
-                self.passed({"request_id": s["calls"][-1]["request_id"]})
+                self.passed(
+                    {
+                        "request_id": s["calls"][-1]["request_id"],
+                        **({"staged_generation": True} if staged and attempt == 0 else {}),
+                    }
+                )
                 self.begin("structure")
                 s["graph"] = structure(raw)
                 self.passed({"tasks": len(s["graph"]["tasks"])})
                 return
             except (LLMError, ValueError) as exc:
-                repairable = self.key == "structure" or getattr(exc, "code", "") in {
-                    "invalid_model_json",
-                    "invalid_model_response",
-                }
+                code = getattr(exc, "code", "")
+                truncated = code == "model_truncated" and not truncated_retried
+                repairable = (
+                    self.key == "structure"
+                    or code in {"invalid_model_json", "invalid_model_response"}
+                    or truncated
+                )
                 if not repairable or attempt == 2:
                     raise
-                prior = s["graph"]
-                feedback = f"上次结构验证未通过，请纠正错误并完整返回 JSON。{str(exc)[:1200]}"
+                if truncated:
+                    truncated_retried = True
+                    feedback = (
+                        "上次输出被截断（model_truncated），请精简任务描述、理由和逐字引文长度，"
+                        "保留全部需求、验收与真实依赖，并完整返回 JSON。"
+                    )
+                else:
+                    prior = s["graph"]
+                    feedback = f"上次结构验证未通过，请纠正错误并完整返回 JSON。{str(exc)[:1200]}"
                 s["attempts"].append(
                     {
                         "stage": self.key,
                         "error": feedback,
-                        "request_id": s["calls"][-1]["request_id"],
+                        "request_id": s["calls"][-1]["request_id"] if s.get("calls") else "",
                     }
                 )
                 s["stages"][self.key].update(status="failed", errors=[str(exc)], completed_at=now())
-
-    def repair_generated(self, graph, requests, *, references_only=False):
-        """Repair a private draft. Manual edits and historical restores never enter."""
-        s = self.state
-        source = s["source"]
-        candidate, fixes = repair_exact(graph, source, references_only=references_only)
-        self.begin("dag")
-        dag(candidate)
-        self.begin("trace")
-        errors = collect_reference_errors(candidate, source)
-        # A task retry or a resumed request budget cannot resubmit any edge.
-        attempted = {i for call in requests for i in call.get("edge_indices", [])}
-        pending = [e for e in errors["edges"] if e["edge_index"] not in attempted]
-        try:
-            for batch in edge_ref_batches(candidate, pending):
-                require(len(requests) < MAX_REQUESTS, "L3 依赖引文修复请求预算已用完")
-                self.begin("trace", "task_graph_revision")
-                targets = [f"{r['source_task_id']} → {r['target_task_id']}" for r in batch]
-                call = dict(
-                    round=0,
-                    retry=True,
-                    targets=targets,
-                    mode="repair_edge_refs",
-                    edge_indices=[r["edge_index"] for r in batch],
-                )
-                requests.append(call)
-                start = len(s["calls"])
-                try:
-                    result = self.model.request(
-                        s, "task_graph_revision", repair_edge_refs=batch, progress=self.save
-                    )
-                    fixes.extend(apply_edge_refs(candidate, batch, result, source))
-                    call["status"] = "applied"
-                except (ValueError, LLMError):
-                    call["status"] = "failed"
-                    raise
-                finally:
-                    if len(s["calls"]) > start:
-                        call["request_id"] = s["calls"][-1]["request_id"]
-                    s["attempts"].append(
-                        dict(stage="trace", error="L3 依赖引文无法唯一定位", **call)
-                    )
-            return self._validate_repairs(candidate, fixes, requests, references_only)
-        except (ValueError, LLMError) as exc:
-            remaining = collect_reference_errors(candidate, source)
-            if any(remaining.values()):
-                raise _reference_block(remaining, exc) from exc
-            raise
-
-    def _validate_repairs(self, candidate, fixes, requests, references_only):
-        s = self.state
-        repaired = set()
-        while True:
-            self.begin("dag")
-            dag(candidate)
-            try:
-                self.begin("trace")
-                trace(candidate, s["source"])
-                self.begin("estimate")
-                estimates(candidate, s["agents"], source=s["source"])
-                return structure(candidate), fixes
-            except ValueError as exc:
-                tid = str(exc).split(" ", 1)[0]
-                task = next((t for t in candidate["tasks"] if t["task_id"] == tid), None)
-                if (
-                    references_only
-                    or not task
-                    or tid in repaired
-                    or str(exc).startswith(f"{tid} → ")
-                    or len(requests) >= MAX_REQUESTS
-                ):
-                    raise
-                feedback = str(exc)[:900]
-            repaired.add(tid)
-            self.begin(self.key, "task_graph_revision")
-            call = dict(round=0, retry=True, targets=[tid])
-            requests.append(call)
-            start = len(s["calls"])
-            try:
-                result = self.model.request(
-                    s,
-                    "task_graph_revision",
-                    repair_task=task,
-                    feedback=feedback,
-                    progress=self.save,
-                )
-            finally:
-                if len(s["calls"]) > start:
-                    call["request_id"] = s["calls"][-1]["request_id"]
-                s["attempts"].append(dict(stage=self.key, error=feedback, **call))
-            replacement = parse(Task, result)
-            editable = (
-                {"requirement_ids", "acceptance_ids", "design_ids", "source_refs"}
-                if self.key == "trace"
-                else {
-                    "owner_role",
-                    "suggested_agent",
-                    "eligible_agents",
-                    "role_assignment_reason",
-                    "estimate_basis",
-                    "estimated_effort_person_days",
-                    "optimistic_effort",
-                    "most_likely_effort",
-                    "pessimistic_effort",
-                    "estimate_confidence",
-                }
-            )
-            require(replacement["task_id"] == tid, "局部修复任务编号不匹配")
-            valid = s["source"]["requirements"]
-            known = {
-                "requirement_ids": set(valid),
-                "design_ids": allowed_designs(s["source"], task["requirement_ids"]),
-                "acceptance_ids": {x for r in valid.values() for x in r["acceptance"]},
-            }
-            for key in editable:
-                if key in known:
-                    lost = (set(task[key]) & known[key]) - set(replacement[key])
-                    require(
-                        not lost,
-                        f"{tid} 局部修复不得丢失有效的 {key} {sorted(lost)}",
-                    )
-                task[key] = replacement[key]
-            fixes.extend(repair_refs(tid, task["source_refs"], s["source"]))
-            fixes.append(f"{tid} 单项修复：{feedback}")
-
-    def diagnose(self, graph, timing=None):
-        s = self.state
-        report = diagnose_graph(
-            graph, stage_flow=s.get("stage_flow"), schedule=timing, source=s["source"]
-        )
-        s["diagnostics"] = report
-        for item in report["warnings"]:
-            message = f"{item['code']} · {item['evidence']}"
-            if message not in s["warnings"]:
-                s["warnings"].append(message)
-        return report
-
-    def project_graph(self, graph, timing=None, *, collect_evidence=False):
-        s = self.state
-        s["stage_flow"] = build_stage_flow(graph, timing)
-        if any(
-            stage["stage_key"] == "deployment_release" and stage["task_ids"]
-            for stage in s["stage_flow"]["stages"]
-        ):
-            # A proposed release must not disappear to evade the subsequent coverage check.
-            s["source"]["options"]["release_required"] = True
-        report = self.diagnose(graph, timing)
-        if collect_evidence and all(i["code"] in REVISION_BLOCKERS for i in report["blockers"]):
-            return
-        self.require_diagnostics()
-
-    def require_diagnostics(self):
-        report = self.state["diagnostics"]
-        if not report["passed"]:
-            self.key = "dag"
-            raise ValueError(
-                " / ".join(f"{i['code']} · {i['evidence']}" for i in report["blockers"])
-            )
-
-    def check_graph(self, base, allow_refinement):
-        s = self.state
-        prior_warnings = list(s["warnings"])
-        options = s["source"]["options"]
-        action = s["history"][-1]["action"]
-        automatic = allow_refinement and (mode_for(options) != "advisory" or action == "refine")
-        reserved = {t["task_id"] for t in s["graph"]["tasks"]}
-        rounds, requests = [], []
-        graph = s["graph"]
-        fixes = []
-
-        def size_report():
-            report = inspect_tasks(graph, options)
-            reason = None
-            if rounds or any(call["round"] for call in requests):
-                status = "executed"
-            elif not automatic:
-                status = "skipped"
-                reason = {
-                    "edit": "manual_edit",
-                    "rollback": "rollback",
-                    "regenerate": "regenerate",
-                }.get(action, "auto_refine_disabled")
-            elif report["eligible_count"]:
-                status, reason = "skipped", "not_started"
-            elif report["oversized_count"]:
-                status, reason = "skipped", "no_eligible_tasks"
-            else:
-                status = "not_needed"
-            report.update(
-                automatic=automatic,
-                rounds=rounds,
-                requests=requests,
-                repairs=fixes,
-                execution_status=status,
-                skip_reason=reason,
-            )
-            s["granularity_report"] = report
-            return report
-
-        size_report()
-        if allow_refinement:
-            candidate, fixes = self.repair_generated(graph, requests, references_only=not automatic)
-            if fixes:
-                s["graph"] = graph = candidate
-                s["history"][-1]["repairs"] = fixes
-                _record_changes(s, base)
-        s["matrix"] = self.check_links(graph)
-        self.begin("estimate")
-        warnings = estimates(graph, s["agents"], source=s["source"])
-        while True:
-            report = size_report()
-            targets = report["eligible_count"]
-            if not automatic or not targets or len(rounds) >= MAX_ROUNDS:
-                break
-            self.begin("estimate", "task_graph_revision")
-            candidate, changes, calls = refine_round(
-                graph, report, reserved.copy(), s, self.model, self.save, requests
-            )
-            order, _ = dag(candidate)
-            matrix = trace(candidate, s["source"])
-            warnings = estimates(candidate, s["agents"], source=s["source"])
-            reserved.update(t["task_id"] for t in candidate["tasks"])
-            rounds.append(
-                dict(
-                    request_id=s["calls"][-1]["request_id"],
-                    changes=changes,
-                    requests=calls,
-                    before=digest(graph),
-                    after=digest(candidate),
-                )
-            )
-            s["history"][-1]["refinements"] = rounds
-            graph = s["graph"] = candidate
-            s["matrix"] = matrix
-            s["stages"]["structure"]["validation_result"]["tasks"] = len(graph["tasks"])
-            s["stages"]["dag"]["validation_result"] = dict(
-                order=order, edges=len(graph["dependencies"])
-            )
-            s["stages"]["trace"]["validation_result"] = self.trace_summary(graph, matrix)
-            _record_changes(s, base)
-        for item in rounds:
-            for change in item["changes"]:
-                before, after = change["before_days"], change["after_days"]
-                if abs(after - before) > 0.25 * before:
-                    warnings.append(
-                        f"{change['original_task_id']} 拆分前后工作量变化超过 25%（{before:g} → {after:g} 人日），请核对估算依据"
-                    )
-        warnings.extend(item["message"] for item in report["findings"])
-        if automatic and targets:
-            warnings.append(f"已达 {MAX_ROUNDS} 轮自动拆分上限，请人工核对剩余超限任务后再确认")
-        self.passed(
-            {"tasks": len(graph["tasks"]), "granularity": report["level"], "rounds": len(rounds)},
-            warnings,
-        )
-        record = s["history"][-1]
-        enabled = (
-            action in AUTO_REVISION_ACTIONS
-            and options.get("auto_revise", False)
-            and len(record.get("auto_revisions", [])) < MAX_AUTO_DIAGNOSTIC_REVISIONS
-        )
-        record["after"] = digest(graph)
-        self.assess_graph(base, collect_evidence=enabled)
-        if enabled and (feedback := revision_evidence(s)):
-            self.auto_revise(base, feedback, prior_warnings)
-        self.require_diagnostics()
-        self.key = "review"
-        require(
-            s["review"]["passed"] and not s["review"]["blockers"],
-            " / ".join(s["review"]["blockers"]) or s["review"]["summary"],
-        )
-        s["graph_hash"] = digest(s["graph"])
-        self.wait("waiting_confirmation", "confirm")
-
-    def assess_graph(self, base, *, collect_evidence):
-        graph = self.state["graph"]
-        self.project_graph(graph, collect_evidence=collect_evidence)
-        self.begin("review", "task_graph_review")
-        self.review("task_graph_review", graph, base, allow_lifecycle_blockers=collect_evidence)
-
-    def auto_revise(self, base, feedback, prior_warnings):
-        """One full-graph request. Never feed its result back to generate() or local refinement."""
-        s = self.state
-        record = s["history"][-1]
-        before = {k: s[k] for k in ("graph", "review", "diagnostics", "stage_flow", "revision")}
-        evidence = feedback["diagnostics"]
-        audit = dict(
-            stage="auto_revision",
-            purpose="task_graph_revision",
-            status="running",
-            reasons=feedback["reasons"],
-            evidence=feedback,
-            fingerprints=[i["fingerprint"] for i in evidence["blockers"] + evidence["warnings"]],
-            before=record["after"],
-            after=record["after"],
-            request_id=None,
-            initial_review_request_id=s["calls"][-1]["request_id"],
-            revalidation={},
-        )
-        record.setdefault("auto_revisions", []).append(audit)
-        s["attempts"].append(audit)
-        checks = audit["revalidation"]
-        previous_stages = copy.deepcopy(s["stages"])
-        start = len(s["calls"])
-        try:
-            self.begin("generate", "task_graph_revision")
-            try:
-                raw = self.model.request(
-                    s,
-                    "task_graph_revision",
-                    graph=before["graph"],
-                    feedback=feedback,
-                    progress=self.save,
-                )
-            finally:
-                if len(s["calls"]) > start:
-                    audit["request_id"] = s["calls"][start]["request_id"]
-            self.passed({"request_id": audit["request_id"]})
-            self.begin("structure")
-            audit["candidate_hash"] = digest(raw)
-            candidate = structure(raw)
-            checks["structure"] = True
-            self.passed({"tasks": len(candidate["tasks"])})
-            matrix = self.check_links(candidate, checks)
-            self.begin("estimate")
-            warnings = estimates(candidate, s["agents"], source=s["source"])
-            size = inspect_tasks(candidate, s["source"]["options"])
-            checks["estimate"] = True
-        except Exception as exc:
-            checks[self.key] = False
-            audit.update(status="rolled_back", failed_stage=self.key, error=_error_detail(exc))
-            s["stages"] = previous_stages
-            raise
-
-        # Commit only after all hard field checks. Keep the first graph for incremental review.
-        s.update(
-            graph=candidate,
-            matrix=matrix,
-            warnings=prior_warnings,
-            review=None,
-            diagnostics=None,
-            stage_flow=None,
-        )
-        s["granularity_report"].update(size)
-        warnings.extend(i["message"] for i in size["findings"])
-        self.passed(
-            {
-                "tasks": len(candidate["tasks"]),
-                "granularity": size["level"],
-                "rounds": len(s["granularity_report"]["rounds"]),
-            },
-            warnings,
-        )
-        _record_changes(s, base)
-        audit["after"] = record["after"]
-        try:
-            self.assess_graph(before, collect_evidence=True)
-        except Exception as exc:
-            audit.update(status="failed", failed_stage=self.key, error=_error_detail(exc))
-            raise
-        finally:
-            if s["calls"][-1]["purpose"] == "task_graph_review":
-                checks["review_request_id"] = s["calls"][-1]["request_id"]
-            if s["stage_flow"] is not None:
-                checks["qa_evidence"] = qa_evidence(candidate, s["stage_flow"])
-            checks.update(
-                stage_flow=s["stage_flow"] is not None,
-                diagnostics=(s["diagnostics"] or {}).get("passed", False),
-                review=(s["review"] or {}).get("passed", False),
-                review_mode=(s["review"] or {}).get("review_mode"),
-                diagnostic_blockers=(s["diagnostics"] or {}).get("blockers", []),
-                warning_fingerprints=[
-                    i["fingerprint"] for i in (s["diagnostics"] or {}).get("warnings", [])
-                ],
-                review_blockers=(s["review"] or {}).get("blockers", []),
-            )
-        audit["status"] = "passed" if checks["diagnostics"] and checks["review"] else "blocked"
-
-    def check_links(self, graph, checks=None):
-        s = self.state
-        self.begin("dag")
-        order, _ = dag(graph)
-        if checks is not None:
-            checks["dag"] = True
-        self.passed({"order": order, "edges": len(graph["dependencies"])})
-        self.begin("trace")
-        matrix = trace(graph, s["source"])
-        if checks is not None:
-            checks["trace"] = True
-        self.passed(self.trace_summary(graph, matrix))
-        return matrix
-
-    def trace_summary(self, graph, matrix):
-        return {
-            "covered": len(self.state["source"]["requirements"]),
-            "bindings": len(matrix),
-            "quotes": sum(
-                len(row["source_refs"]) for row in graph["tasks"] + graph["dependencies"]
-            ),
-        }
-
-    def recheck_source(self):
-        s = self.state
-        require(s["source"]["sha256"] == digest(s["source"]["files"]), "来源原文已变更，请重新校验")
-        if s["input"].get("run_id"):
-            fresh = prepare(self._check_upstream(s["input"]), catalog=s["agents"])
-            require(
-                fresh["sha256"] == s["source"]["sha256"], "来源已变更，请返回需求阶段核对最新审批"
-            )
-
-    def check_prior_stages(self):
-        s = self.state
-        for k in STAGES:
-            if k == self.key:
-                break
-            stage = s["stages"][k]
-            require(
-                stage["revision"] == s["revision"] and stage["status"] in {"passed", "warning"},
-                f"{k} 尚未通过本版本审查",
-            )
-
-    def adjudicate(self, request):
-        s = self.state
-        record = s["history"][-1]
-        self.key = "review"
-        self.check_prior_stages()
-        # Attribute failed rechecks to the hard gate, never to a waivable review item.
-        self.key = "input"
-        self.recheck_source()
-        self.key = "openspec"
-        validate_openspec(s["source"])
-        self.key = "semantics"
-        semantic_checks(s["source"])
-        semantic = s["semantic_review"]
-        require(semantic["passed"] and not semantic["blockers"], "规格语义审查未通过")
-        self.key = "structure"
-        graph = structure(s["graph"])
-        self.key = "dag"
-        dag(graph)
-        self.key = "trace"
-        matrix = trace(graph, s["source"])
-        self.key = "estimate"
-        estimates(graph, s["agents"], source=s["source"])
-        previous_hash = s["history"][-2].get("after")
-        require(
-            graph == s["graph"] and (not previous_hash or digest(graph) == previous_hash),
-            "任务图已变化，请重新审查",
-        )
-        self.project_graph(graph)
-        self.begin("review", record["actor"])
-        decision = parse(
-            ReviewAdjudication,
-            {
-                **{k: record[k] for k in ("actor", "reason", "at", "revision")},
-                "decisions": request["decisions"],
-            },
-        )
-        review = adjudicated_review(s["review"], decision)
-        s.update(
-            matrix=matrix,
-            graph_hash=digest(graph),
-            review=review,
-            problem=None,
-        )
-        record.update(
-            after=s["graph_hash"], decisions=decision["decisions"], review_hash=digest(review)
-        )
-        self.passed(review, review["warnings"])
-        s["stages"]["review"]["status"] = "warning"
-        self.wait("waiting_confirmation", "confirm")
-
-    def recheck(self):
-        s = self.state
-        self.recheck_source()
-        require(digest(s["graph"]) == s["graph_hash"], "任务图已变更，请重新审查")
-        require(s["review"]["passed"] and not s["review"]["blockers"], "独立审查未通过")
-        self.check_prior_stages()
-
-    def confirm(self, request):
-        s = self.state
-        self.begin("confirm", request["actor"])
-        self.recheck()
-        decision = _decision(request, s["revision"])
-        size_decision = _size_decision(s, request)
-        decision.update(size_decision)
-        s["history"][-1].update(size_decision)
-        self.passed(decision)
-        self.begin("schedule")
-        source = s["source"]
-        timing, path, resources = schedule(
-            s["graph"],
-            s["agents"],
-            s["input"]["calendar"],
-            source["options"].get("scope_map"),
-            **team_options(source),
-            enable_skill_sharing=source["options"].get("enable_skill_sharing", False),
-        )
-        self.passed(
-            {"completion": timing["completion_date"], "critical_path": path}, resources["conflicts"]
-        )
-        metadata = dict(
-            plan_id=s["id"],
-            plan_version=s["revision"],
-            source_version=source["source_version"],
-            source_hash=source["sha256"],
-            generator_version=GENERATOR,
-            generated_at=now(),
-            origin=s["origin"],
-            calls=s["calls"],
-            graph_hash=s["graph_hash"],
-        )
-        self.project_graph(s["graph"], timing)
-        plan = dict(
-            **s["graph"],
-            stage_flow=s["stage_flow"],
-            diagnostics=s["diagnostics"],
-            schema_version="2.0.0",
-            metadata=metadata,
-            source=source,
-            review_result=s["review"],
-            traceability_matrix=s["matrix"],
-            resource_plan=resources,
-            critical_path=path,
-            schedule=timing,
-            confirmation=decision,
-            approval=None,
-            documents={"hashes": {}},
-            validation_result={
-                "passed": True,
-                "checks": list(STAGES)[:-1],
-                "warnings": s["warnings"],
-            },
-            lifecycle={"state": "awaiting_approval", "frozen": False, "history": s["history"]},
-        )
-        for key in ("tasks", "orchestration"):
-            self.begin(key)
-            self.passed(render(plan, key + "_md"))
-        self.begin("quality")
-        self.passed(verify(plan))
-        s["plan"] = plan
-        self.wait("awaiting_approval", "approve")
-
-    def approve(self, request):
-        s = self.state
-        self.begin("approve", request["actor"])
-        self.recheck()
-        plan = s["plan"]
-        verify(plan)
-        require(plan["metadata"]["graph_hash"] == s["graph_hash"], "审批版本与已审查任务图不同")
-        test = s["origin"] == "test" or s["source"]["metadata"].get("run_mode") == "mock"
-        status = "test_approved" if test else "published"
-        plan["approval"] = _decision(request, s["revision"])
-        plan["lifecycle"].update(state=status, frozen=True, history=s["history"])
-        result = render(plan, "orchestration_md")
-        s["stages"]["orchestration"]["validation_result"] = result
-        verify(plan)
-        self.passed(plan["approval"])
-        s["status"] = status
 
     def run(self, state, request, base=None):
         self.state = s = state
@@ -1115,10 +647,32 @@ class Workflow:
             if self.test:
                 s["origin"] = "test"
             if action == "cancel":
-                s.update(status="cancelled", plan=None)
+                s.update(status="cancelled", plan=None, repair=None, problem=None)
                 for stage in s["stages"].values():
                     if stage["status"] in {"waiting_human", "running"}:
                         stage.update(status="rolled_back", completed_at=now())
+            elif action == "repair":
+                try:
+                    self._repair_request(base)
+                except WorkflowCancelled:
+                    raise
+                except Exception as exc:
+                    # 修复请求本身失败时，必须保留原始阻塞问题，否则下一次重试会丢失真正要修的内容。
+                    original_problem = copy.deepcopy(base.get("problem"))
+                    self.key = (original_problem or {}).get("stage_id") or "input"
+                    self.block(exc)
+                    if isinstance(original_problem, dict):
+                        original_problem["repair_error"] = self.state["problem"]["detail"]
+                        self.state["problem"] = original_problem
+                    return s
+            elif action == "repair_answer":
+                self._repair_answer(request)
+            elif action == "repair_reject":
+                self._repair_reject(request)
+            elif action == "repair_confirm":
+                self._confirm_repair(request, base)
+            elif action == "repair_cancel":
+                self._repair_cancel(request)
             elif action == "adjudicate":
                 self.adjudicate(request)
             elif action == "confirm":
@@ -1129,7 +683,13 @@ class Workflow:
                 if action == "generate":
                     self.recheck_source()
                 else:
-                    self.validate(base if action not in {"new", "validate"} else None)
+                    reuse_semantics = action in {"edit", "regenerate", "refine"} or (
+                        action == "rollback" and list(STAGES).index(request["stage"]) >= 3
+                    )
+                    self.validate(
+                        base if action not in {"new", "validate"} else None,
+                        reuse_semantics=reuse_semantics,
+                    )
                     if action in {"new", "validate"} and not request.get("generate"):
                         return s
                     if action == "rollback" and list(STAGES).index(request["stage"]) < 3:
@@ -1165,6 +725,8 @@ class Workflow:
                 self.check_graph(
                     base, action in {"new", "generate", "validate", "revise", "refine"}
                 )
+        except WorkflowCancelled:
+            self._apply_cancellation()
         except Exception as exc:
             self.block(exc)
         return s

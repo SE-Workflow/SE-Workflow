@@ -1492,7 +1492,7 @@ def render_orchestration_md(plan: OrchestrationPlan) -> str:
             f"删除 {change.get('removed_count', 0)}，未变 {change.get('unchanged_count', 0)}。"
         )
         lines.append("")
-    lines.append("1. 规格变更后重新运行 `python -m spec2plan.cli`，生成新的 `tasks.json` / `orchestration.json`。")
+    lines.append("1. 规格变更后重新通过 M5 V2 工作流生成新的 `tasks.json` / `orchestration.json`。")
     lines.append("2. 用 `--agents agents.json` 调整角色、效率或增删 Agent，比较 makespan、瓶颈与资源等待变化。")
     lines.append("3. 只改工期估算时，保留任务 ID 与依赖不变，便于对比两版排期。")
     lines.append("4. 每次输出带输入指纹、生成时间与指标，可作为回归基线；不要手工编辑 JSON 后再声称是工具输出。")

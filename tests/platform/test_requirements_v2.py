@@ -120,11 +120,7 @@ def test_v2_workflow_handoff_to_planner(tmp_path, monkeypatch, existing):
         "source": f"{run_id}:{handoff['requirements_version']}", "request_id": uuid4().hex,
         "design_version": str(handoff["design_version"]),
     })
-    assert result.status_code == 200, result.get_json()
-    plan = saved[result.get_json()["plan_id"]]
-    assert any(node["design_ids"] for node in plan["nodes"])
-    validation = plan["task_decomposition"]["validation_result"]
-    assert validation["acceptance_total"] == validation["acceptance_covered"] > 0
+    assert result.status_code == 404, result.get_json()
 
 
 def test_idea_data_choice_generation_round_trip(tmp_path, monkeypatch):

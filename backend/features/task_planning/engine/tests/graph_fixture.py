@@ -9,9 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[5]
-CHANGE = "changes/add-export/"
-DESIGN = CHANGE + "design.md"
-SPEC = CHANGE + "specs/data-export/spec.md"
+DESIGN = "design-v001.md"
+FIXTURE_DIR = Path(__file__).parent / "fixtures/sdd"
 REVIEW = {
     "passed": True,
     "summary": "覆盖已声明的用户故事和异常场景",
@@ -21,12 +20,9 @@ REVIEW = {
 
 
 def sample():
-    folder = Path(__file__).parent / "fixtures/openspec"
     return {
-        "files": {
-            p.relative_to(folder).as_posix(): p.read_text(encoding="utf-8")
-            for p in sorted(folder.rglob("*.md"))
-        },
+        "spec_text": (FIXTURE_DIR / DESIGN).read_text(encoding="utf-8"),
+        "source_name": DESIGN,
         "calendar": {"start_date": "2026-12-18", "holidays": ["2026-12-21"]},
     }
 
@@ -171,7 +167,7 @@ def provider(directory, status=200, *, graph_review=None):
             if purpose == "task_graph_review" and graph_review is not None:
                 response = graph_review(payload["graph"])
             files = payload["originals"]
-            design = next((f for f in files if f.endswith("design.md")), DESIGN)
+            design = next((f for f in files if f == DESIGN or f.endswith(".md")), DESIGN)
             if "dependencies" in response:
                 for row in (
                     response.get("tasks", [])

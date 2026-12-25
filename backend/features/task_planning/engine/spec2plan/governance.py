@@ -4,7 +4,7 @@
 不可解释的启发式：
 
 - Spec Kit / BMAD 的 clarify + readiness gate：规格不完整时先把缺口显式化；
-- OpenSpec 的变更基线思想：每次输出都绑定输入指纹，便于后续对比；
+- 规格基线指纹：每次输出都绑定输入指纹，便于后续对比；
 - Agent Orchestrator 的执行波次：把依赖图转成可并行派发的批次；
 - SHADOW / CPM 的调度自检：对排期结果做一致性审计，而不是只相信渲染表。
 

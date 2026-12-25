@@ -187,17 +187,31 @@ function DecompositionForm({ context }: { context: DecompositionContext }) {
       if (context.design_version) {
         payload.design_version = context.design_version
       }
-      let row = await createM5Workflow(payload)
+      const handleQueueWait = (attempt: number, maxAttempts: number) => {
+        setState((current) => ({
+          ...current,
+          statusText: `生成服务忙，正在排队等待空余槽位（第 ${attempt}/${maxAttempts} 次重试）…`,
+        }))
+      }
+      let row = await createM5Workflow(payload, {
+        async: true,
+        generate: true,
+        onQueueWait: handleQueueWait,
+      })
       if (row.problem) {
         throw new Error(
           row.problem.detail || row.problem.cause || 'M5 V2 工作流创建失败。',
         )
       }
       if (row.status === 'ready') {
-        row = await runM5Action(row.id, {
-          action: 'generate',
-          sequence: row.sequence,
-        })
+        row = await runM5Action(
+          row.id,
+          {
+            action: 'generate',
+            sequence: row.sequence,
+          },
+          { async: true, onQueueWait: handleQueueWait },
+        )
         if (row.problem) {
           throw new Error(
             row.problem.detail || row.problem.cause || 'M5 V2 任务图生成失败。',
@@ -412,6 +426,7 @@ export function DecompositionPage() {
   const runId = searchParams.get('run') || ''
   const version = searchParams.get('version') || ''
   const design = searchParams.get('design') || undefined
+  const hasSourceParams = Boolean(runId.trim() && version.trim())
   const contextKey = `${runId}:${version}:${design || ''}`
   const [state, setState] = useState<{
     key: string
@@ -421,6 +436,10 @@ export function DecompositionPage() {
   const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
+    if (!hasSourceParams) {
+      document.title = '任务分解 · SE Workflow Studio'
+      return
+    }
     let active = true
     getDecompositionContext(runId, version, design)
       .then((context) => {
@@ -440,7 +459,55 @@ export function DecompositionPage() {
     return () => {
       active = false
     }
-  }, [runId, version, design, contextKey, reloadKey])
+  }, [hasSourceParams, runId, version, design, contextKey, reloadKey])
+
+  if (!hasSourceParams) {
+    return (
+      <Box sx={{ maxWidth: 860 }}>
+        <Typography
+          variant="overline"
+          color="primary"
+          sx={{ fontWeight: 700, letterSpacing: 1.6 }}
+        >
+          M5 V2 · 任务分解 + 编排
+        </Typography>
+        <Typography
+          component="h1"
+          variant="h4"
+          sx={{ mt: 0.5, mb: 2, fontWeight: 650 }}
+        >
+          任务分解
+        </Typography>
+        <Card>
+          <CardContent sx={{ p: { xs: 2.5, md: 3.5 } }}>
+            <Typography component="h2" variant="h6" sx={{ fontWeight: 650 }}>
+              请选择已审批的设计规格，或直接粘贴 SDD 文档
+            </Typography>
+            <Typography
+              color="text.secondary"
+              sx={{ mt: 1.25, lineHeight: 1.8 }}
+            >
+              本页用于承接模块 1（需求与设计）审批完成后的自动交接。如需直接粘贴或载入模块 1
+              SDD 标准文档（design-v001.md）生成 M5 V2 任务计划，请前往「任务分解与编排」页；
+              如需从想法开始形成规格，请先前往「需求与规格」页。
+            </Typography>
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.5}
+              sx={{ mt: 2.5 }}
+            >
+              <Button component="a" href="/tools/planner" variant="contained">
+                前往任务分解与编排
+              </Button>
+              <Button component="a" href="/requirements" variant="outlined">
+                前往需求与规格
+              </Button>
+            </Stack>
+          </CardContent>
+        </Card>
+      </Box>
+    )
+  }
 
   const current = state?.key === contextKey ? state : null
 

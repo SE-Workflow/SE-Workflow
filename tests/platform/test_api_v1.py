@@ -1,23 +1,11 @@
-"""统一 /api/v1 入口测试。"""
+"""统一 /api/v1 入口测试（M5 V2 为唯一任务分解入口）。"""
 
 from __future__ import annotations
 
-import json
 import os
 import unittest
-from pathlib import Path
 
 from backend.app.main import app
-
-FIXTURE = (
-    Path(__file__).resolve().parents[2]
-    / "backend"
-    / "integrations"
-    / "se_workflow_studio"
-    / "fixtures"
-    / "course-demo"
-    / "TaskPlan.json"
-)
 
 
 class ApiV1Tests(unittest.TestCase):
@@ -37,13 +25,16 @@ class ApiV1Tests(unittest.TestCase):
         payload = catalog.get_json()
         self.assertTrue(payload["ok"])
         self.assertIn("endpoints", payload["data"])
-        self.assertIn("/api/v1/plans/analyze", {item["path"] for item in payload["data"]["endpoints"]})
+        paths = {item["path"] for item in payload["data"]["endpoints"]}
+        self.assertIn("/api/v1/task-plans/workflows", paths)
 
         spec = self.client.get("/api/v1/openapi.json")
         self.assertEqual(spec.status_code, 200)
         data = spec.get_json()
         self.assertEqual(data["openapi"], "3.1.0")
-        self.assertIn("/plans/analyze", data["paths"])
+        self.assertIn("/task-plans/workflows", data["paths"])
+        self.assertNotIn("/task-plans/from-spec", data["paths"])
+        self.assertNotIn("/task-plans/generate", data["paths"])
 
         docs = self.client.get("/api/v1/docs")
         self.assertEqual(docs.status_code, 200)
@@ -78,155 +69,30 @@ class ApiV1Tests(unittest.TestCase):
         self.assertTrue(authorized.get_json()["ok"])
         self.assertEqual(self.client.get("/api/v1/health").status_code, 200)
 
-    def test_task_backend_health(self) -> None:
+    def test_task_backend_health_is_m5_only(self) -> None:
         response = self.client.get("/api/v1/task-plans/health")
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()["data"]
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["engine"], "spec2plan")
-        self.assertEqual(payload["taskplan_schema_version"], "1.0.0")
-        self.assertIn("spec2plan-taskplan@", payload["generator"])
+        self.assertEqual(payload["engine"], "spec2plan-m5-v2")
+        self.assertEqual(payload["taskplan_schema_version"], "2.0.0")
+        self.assertEqual(payload["generator"], "graph_workflow@2")
 
-    def test_task_plan_from_spec_accepts_verification_plan(self) -> None:
-        response = self.client.post(
-            "/api/v1/task-plans/from-spec",
-            json={
-                "spec_text": (
-                    "# 登录设计\n\n## 需求\n\n"
-                    "- FR-001 系统必须支持邮箱登录。"
-                    "验收：登录成功返回 200，错误密码返回 401。\n"
-                    "- FR-002 系统必须记录登录审计日志。"
-                    "验收：审计日志包含用户、时间、结果。\n"
-                ),
-                "project_name": "登录",
-                "verification_plan": {
-                    "requirements": {
-                        "FR-001": {
-                            "method": "Test",
-                            "statement": "登录成功返回 200，错误密码返回 401。",
-                            "commands": ["pytest tests/test_login.py"],
-                        },
-                        "FR-002": {
-                            "method": "Inspection",
-                            "statement": "审计日志包含用户、时间、结果。",
-                        },
-                    }
-                },
-                "scope_map": {"FR-001": ["src/auth/"]},
-            },
-        )
-        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
-        payload = response.get_json()["data"]
-        validation = payload["task_plan"]["validation_result"]
-        self.assertGreaterEqual(validation["acceptance_total"], 2)
-        tasks = payload["task_plan"]["tasks"]
-        automated = [
-            task for task in tasks
-            if task["phase"] == "verification" and task.get("verification_commands")
-        ]
-        self.assertTrue(automated)
-        implementation = [
-            task for task in tasks
-            if "FR-001" in (task.get("requirement_ids") or [])
-            and task["phase"] == "implementation"
-        ]
-        self.assertTrue(implementation)
-        self.assertTrue(
-            any("src/auth/" in task.get("scope_paths", []) for task in implementation)
-        )
-
-    def test_task_plan_from_spec_rejects_malformed_verification_plan(self) -> None:
-        response = self.client.post(
-            "/api/v1/task-plans/from-spec",
-            json={
-                "spec_text": "# 登录设计\n\n- FR-001 系统必须支持邮箱登录。",
-                "verification_plan": {
-                    "requirements": {
-                        "FR-001": {
-                            "method": "Test",
-                            "statement": "登录成功。",
-                            "unsupported": "runner",
-                        }
-                    }
-                },
-            },
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("不支持", response.get_json()["error"])
-
-    def test_task_plan_from_spec_accepts_acceptance_contract(self) -> None:
-        response = self.client.post(
-            "/api/v1/task-plans/from-spec",
-            json={
-                "spec_text": (
-                    "# 登录设计\n\n## 需求\n\n"
-                    "- FR-001 系统必须支持邮箱登录，并在成功后返回会话 Cookie。\n"
-                ),
-                "project_name": "登录",
-                "acceptance_contract": {
-                    "requirements": {
-                        "FR-001": [
-                            {
-                                "text": "登录成功返回 200 且包含会话 Cookie",
-                                "method": "Test",
-                                "commands": ["pytest tests/test_auth.py -q"],
-                                "probes": ["harness/login.ok"],
-                            }
-                        ]
-                    }
-                },
-            },
-        )
-        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
-        payload = response.get_json()["data"]
-        validation = payload["task_plan"]["validation_result"]
-        self.assertEqual(validation["acceptance_total"], 1)
-        self.assertEqual(validation["release_baseline"]["status"], "ready")
-        source = payload["task_plan"]["source"]["requirements"][0]
-        self.assertEqual(
-            source["acceptance"][0]["text"],
-            "登录成功返回 200 且包含会话 Cookie",
-        )
-
-    def test_task_plan_from_spec_rejects_malformed_acceptance_contract(self) -> None:
-        response = self.client.post(
-            "/api/v1/task-plans/from-spec",
-            json={
-                "spec_text": "# 登录设计\n\n- FR-001 系统必须支持邮箱登录。",
-                "acceptance_contract": {
-                    "requirements": {"FR-001": [{"text": "", "method": "Test"}]}
-                },
-            },
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("验收", response.get_json()["error"])
-
-    def test_task_plan_from_spec_rejects_unknown_acceptance_requirement(self) -> None:
-        response = self.client.post(
-            "/api/v1/task-plans/from-spec",
-            json={
-                "spec_text": "# 登录设计\n\n## 需求\n\n- FR-001 系统必须支持邮箱登录。\n",
-                "acceptance_contract": {
-                    "requirements": {"FR-999": ["不存在的验收"]}
-                },
-            },
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("未知需求 ID", response.get_json()["error"])
-
-    def test_task_plan_import(self) -> None:
-        task_plan = json.loads(FIXTURE.read_text(encoding="utf-8"))
-        response = self.client.post(
-            "/api/v1/task-plans/import",
-            json={"task_plan": task_plan},
-        )
+    def test_model_routing_read_endpoint(self) -> None:
+        response = self.client.get("/api/v1/model-routing")
         self.assertEqual(response.status_code, 200)
-        payload = response.get_json()["data"]
-        self.assertTrue(payload["plan_id"])
-        self.assertEqual(payload["task_plan_id"], task_plan["plan_id"])
-        fetched = self.client.get(f"/api/v1/task-plans/{payload['plan_id']}")
-        self.assertEqual(fetched.status_code, 200)
-        self.assertEqual(len(fetched.get_json()["data"]["tasks"]), len(task_plan["tasks"]))
+        payload = response.get_json()
+        self.assertTrue(payload["ok"])
+        self.assertIn("purposes", payload["data"])
+
+    def test_legacy_task_plan_endpoints_are_gone(self) -> None:
+        for path in (
+            "/api/v1/task-plans/from-spec",
+            "/api/v1/task-plans/generate",
+            "/api/v1/task-plans/import",
+        ):
+            response = self.client.post(path, json={"spec_text": "- FR-001 必须登录。"})
+            self.assertIn(response.status_code, (404, 405), path)
 
 
 if __name__ == "__main__":

@@ -52,7 +52,7 @@ def test_file_backed_v1_export_uses_only_verified_local_history(tmp_path):
     state = FlowState(run_id="old", mode="mock", stage=Stage.COMPLETED, raw_idea="想法", libraries={},
                       configuration={"workflow": {"mode": "core"}}, artifacts=[item],
                       change={"history": "untrusted"})
-    directory = tmp_path / "workflows.openspec-history" / sha256(b"old").hexdigest()[:16]
+    directory = tmp_path / "workflows.sdd-history" / sha256(b"old").hexdigest()[:16]
     directory.mkdir(parents=True)
     path = directory / digest
     path.write_bytes(content)

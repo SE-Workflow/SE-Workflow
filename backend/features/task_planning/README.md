@@ -10,8 +10,10 @@
 
 ## 说明
 
+- M5 V2 正式工作流是任务分解与编排的唯一入口；`engine/` 保留 V2 所需的 `spec2plan` 底层模型、排期、日历与文档渲染能力。
 - M5 可以独立安装和运行，`engine/pyproject.toml` 保留。
 - 平台代码需要 M5 时通过 `backend.features.task_planning.adapter` 定位引擎。
+- 输入统一为模块 1 标准 SDD 设计规格 Markdown（以 `design-v001.md` 为唯一标准）。
 - 扩展需求的测试路径和 CI 安装命令会在后续阶段更新。
 
 ## 运行测试

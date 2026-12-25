@@ -259,3 +259,41 @@ def to_verification_plan(contract: dict[str, Any]) -> dict[str, Any]:
                 "请合并为可复现的验证入口。"
             )
     return {"source": normalized["source"], "requirements": rows}
+
+
+def validate_verification_plan(payload: Any) -> dict[str, Any]:
+    """校验人工验证计划的结构；M5 V2 入口与服务层共用同一契约。"""
+    if not isinstance(payload, dict):
+        raise ValueError("验证计划必须是 JSON 对象。")
+    rows = payload.get("requirements", payload)
+    if not isinstance(rows, dict):
+        raise ValueError("验证计划必须包含 requirements 对象，或本身就是需求映射对象。")
+    allowed = {"method", "statement", "environment", "commands", "probes"}
+    for req_id, row in rows.items():
+        if not isinstance(req_id, str) or not req_id.strip():
+            raise ValueError("验证计划的 requirement_id 必须是非空字符串。")
+        if not isinstance(row, dict):
+            raise ValueError(f"{req_id} 的验证计划必须是对象。")
+        unknown = set(row) - allowed
+        if unknown:
+            raise ValueError(f"{req_id} 包含不支持的验证计划字段：{sorted(unknown)}。")
+        method = str(row.get("method") or "").strip()
+        statement = str(row.get("statement") or "").strip()
+        if not method or not statement:
+            raise ValueError(f"{req_id} 必须同时提供 method 和 statement。")
+        for field_name in ("commands", "probes"):
+            values = row.get(field_name, [])
+            if not isinstance(values, list) or any(
+                not isinstance(item, str) or not item.strip() for item in values
+            ):
+                raise ValueError(f"{req_id} 的 {field_name} 必须是非空字符串数组。")
+        environment = row.get("environment", "")
+        if not isinstance(environment, str):
+            raise ValueError(f"{req_id} 的 environment 必须是字符串。")
+    return {
+        "source": str(payload.get("source") or "").strip(),
+        "requirements": {
+            str(req_id).strip(): dict(row) for req_id, row in rows.items()
+        },
+    }
+

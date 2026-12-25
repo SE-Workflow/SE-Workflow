@@ -1,5 +1,6 @@
 import type { ChangeEvent, FormEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   Alert,
   Box,
@@ -18,6 +19,7 @@ import {
 } from '@mui/material'
 import {
   createM5Workflow,
+  detectsReleaseScope,
   isM5WorkflowId,
   runM5Action,
 } from '../api/m5Workflow'
@@ -32,8 +34,7 @@ import {
 const FALLBACK_FORM: PlannerForm = {
   spec_text: '',
   project_name: '',
-  source_name: 'spec.md',
-  input_mode: 'auto',
+  source_name: 'design-v001.md',
   granularity: 'medium',
   acceptance_contract: '',
   verification_plan: '',
@@ -55,6 +56,8 @@ const STATUS_LABELS: Record<string, string> = {
   published: '已发布',
   test_approved: '仅测试审批',
   cancelled: '已取消',
+  interrupted: '已中断',
+  failed: '执行失败',
 }
 
 const MAX_CHARS_FALLBACK = 2_000_000
@@ -116,11 +119,13 @@ function PlanCard({ plan }: { plan: RecentPlan }) {
               color={
                 plan.status === 'published'
                   ? 'success'
-                  : plan.status === 'awaiting_approval'
+                  : plan.status === 'awaiting_approval' || plan.status === 'running'
                     ? 'primary'
-                    : plan.status === 'blocked'
+                    : plan.status === 'blocked' || plan.status === 'interrupted'
                       ? 'warning'
-                      : 'default'
+                      : plan.status === 'failed'
+                        ? 'error'
+                        : 'default'
               }
               variant="outlined"
             />
@@ -158,10 +163,13 @@ export function PlannerPage() {
   const [fileHint, setFileHint] = useState(FILE_HINT)
 
   // M5 V2 正式工作流专用状态
+  const [searchParams] = useSearchParams()
+  const isManualMode = searchParams.get('manual') === '1'
   const [upstreamValue, setUpstreamValue] = useState('')
   const [granularityMode, setGranularityMode] = useState<'advisory' | 'auto' | 'strict'>('advisory')
   const [autoRevise, setAutoRevise] = useState(false)
   const [skillSharing, setSkillSharing] = useState(false)
+  const [stagedGeneration, setStagedGeneration] = useState(false)
   const [startDate, setStartDate] = useState('')
   const [resourcesJson, setResourcesJson] = useState('')
   const [calendarJson, setCalendarJson] = useState('')
@@ -177,6 +185,11 @@ export function PlannerPage() {
       document.title = previousTitle
     }
   }, [])
+
+  useEffect(() => {
+    if (!isManualMode) return
+    specTextRef.current?.focus()
+  }, [isManualMode])
 
   useEffect(() => {
     let cancelled = false
@@ -228,7 +241,7 @@ export function PlannerPage() {
         ...previous,
         spec_text: text,
         source_name:
-          !previous.source_name.trim() || previous.source_name === 'spec.md'
+          !previous.source_name.trim() || previous.source_name === 'design-v001.md'
             ? file.name
             : previous.source_name,
       }))
@@ -256,6 +269,9 @@ export function PlannerPage() {
       granularity_mode: granularityMode,
       auto_revise: autoRevise,
       enable_skill_sharing: skillSharing,
+    }
+    if (stagedGeneration) {
+      input.staged_generation = true
     }
     if (upstreamValue) {
       const [runId, version] = upstreamValue.split(':')
@@ -303,15 +319,28 @@ export function PlannerPage() {
         ? '正在通过 M5 V2 正式工作流验证规格并调用大模型生成任务图，请稍候…'
         : '正在通过 M5 V2 正式工作流验证规格与语义审查，请稍候…',
     )
+    const handleQueueWait = (attempt: number, maxAttempts: number) => {
+      setProgressText(
+        `生成服务忙，正在排队等待空余槽位（第 ${attempt}/${maxAttempts} 次重试）…`,
+      )
+    }
     try {
       const payload = buildM5Payload()
-      let row = await createM5Workflow(payload)
+      let row = await createM5Workflow(payload, {
+        async: true,
+        generate: alsoGenerate,
+        onQueueWait: handleQueueWait,
+      })
       if (alsoGenerate && row.status === 'ready') {
         setProgressText('规格验证通过，正在调用大模型生成任务图与独立审查，请稍候…')
-        row = await runM5Action(row.id, {
-          action: 'generate',
-          sequence: row.sequence,
-        })
+        row = await runM5Action(
+          row.id,
+          {
+            action: 'generate',
+            sequence: row.sequence,
+          },
+          { async: true, onQueueWait: handleQueueWait },
+        )
       }
       window.location.assign(`/result/${row.id}`)
     } catch (reason) {
@@ -369,7 +398,7 @@ export function PlannerPage() {
               lineHeight: 1.9,
             }}
           >
-            以模块 1 输出的 SDD（《软件设计规格》）为标准输入，统一走 M5 V2 正式任务图工作流；OpenSpec 风格文本仅作为可选的粘贴兼容输入。提交后由大模型生成多层业务任务图、15 阶段全生命周期视图与独立审查报告。
+            以模块 1 输出的 SDD（《软件设计规格》，如 design-v001.md）为唯一输入标准，统一走 M5 V2 正式任务图工作流。提交后由大模型生成多层业务任务图、15 阶段全生命周期视图与独立审查报告。
           </Typography>
         </Box>
         <Button component="a" href="/requirements" variant="outlined">
@@ -403,7 +432,7 @@ export function PlannerPage() {
               输入
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              {m5Model ? `任务图模型 · ${m5Model} · ` : ''}上限 {maxChars} 字符 · 模块 1 SDD 标准（.md / .txt）· OpenSpec 风格文本可粘贴兼容
+              {m5Model ? `任务图模型 · ${m5Model} · ` : ''}上限 {maxChars} 字符 · 模块 1 SDD 标准（.md / .txt）
             </Typography>
           </Stack>
 
@@ -413,8 +442,7 @@ export function PlannerPage() {
               spacing={1}
               sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}
             >
-              <Chip label="模块 1 SDD 标准文档（主输入）" size="small" color="primary" variant="filled" />
-              <Chip label="OpenSpec 风格文本（粘贴兼容）" size="small" variant="outlined" />
+              <Chip label="模块 1 SDD 标准文档（唯一输入格式）" size="small" color="primary" variant="filled" />
             </Stack>
 
             {approvedDesigns.length > 0 && (
@@ -427,7 +455,7 @@ export function PlannerPage() {
                 size="small"
                 sx={{ mb: 2 }}
               >
-                <MenuItem value="">导入本地 SDD / 粘贴 OpenSpec 风格文本</MenuItem>
+                <MenuItem value="">导入本地 SDD 设计规格</MenuItem>
                 {approvedDesigns.map((item) => (
                   <MenuItem key={item.value} value={item.value}>
                     {item.name} · 需求 v{item.version}
@@ -440,7 +468,7 @@ export function PlannerPage() {
             
             <TextField
               id="planner-spec-text"
-              label="模块 1 SDD 设计规格（OpenSpec 风格文本也可粘贴）"
+              label="模块 1 SDD 设计规格"
               value={form.spec_text}
               onChange={(event) => updateField('spec_text', event.target.value)}
               disabled={Boolean(upstreamValue)}
@@ -466,7 +494,7 @@ export function PlannerPage() {
               color="text.secondary"
               sx={{ mt: 1, lineHeight: 1.8 }}
             >
-              粘贴模块 1 输出的 SDD 标准文档（<Box component="code" sx={CODE_SX}># 软件设计规格 SDD-###</Box>、<Box component="code" sx={CODE_SX}>### DES-###</Box> 模块、<Box component="code" sx={CODE_SX}>**职责**</Box> / <Box component="code" sx={CODE_SX}>**接口**</Box> / <Box component="code" sx={CODE_SX}>**依赖模块**</Box> / <Box component="code" sx={CODE_SX}>**关联需求**</Box> / <Box component="code" sx={CODE_SX}>**验收**</Box> 与 <Box component="code" sx={CODE_SX}>## 需求与设计追溯</Box>），或通过上方审批版本下拉/文件载入；OpenSpec 风格文本可直接粘贴作为可选兼容输入。所有输入统一进入{' '}
+              粘贴模块 1 输出的 SDD 标准文档（<Box component="code" sx={CODE_SX}># 软件设计规格 SDD-###</Box>、<Box component="code" sx={CODE_SX}>### DES-###</Box> 模块、<Box component="code" sx={CODE_SX}>**职责**</Box> / <Box component="code" sx={CODE_SX}>**接口**</Box> / <Box component="code" sx={CODE_SX}>**依赖模块**</Box> / <Box component="code" sx={CODE_SX}>**关联需求**</Box> / <Box component="code" sx={CODE_SX}>**验收**</Box> 与 <Box component="code" sx={CODE_SX}>## 需求与设计追溯</Box>），或通过上方审批版本下拉/文件载入。所有输入统一进入{' '}
               <Box component="strong">M5 V2 正式工作流</Box>（规格校验 → 大模型任务图生成与审查 → 15 阶段全生命周期视图），不再走旧版离线分解。
             </Typography>
 
@@ -615,6 +643,16 @@ export function PlannerPage() {
                   }
                   label="启用技能分担排期"
                 />
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={stagedGeneration}
+                      onChange={(e) => setStagedGeneration(e.target.checked)}
+                    />
+                  }
+                  label="大型规格分模块生成"
+                />
                 <TextField
                   type="date"
                   label="排期起点"
@@ -625,6 +663,24 @@ export function PlannerPage() {
                   sx={{ minWidth: 165 }}
                 />
               </Stack>
+              {detectsReleaseScope(form.spec_text) && !autoRevise && (
+                <Alert
+                  severity="warning"
+                  sx={{ mt: 1.5 }}
+                  action={
+                    <Button
+                      color="inherit"
+                      size="small"
+                      type="button"
+                      onClick={() => setAutoRevise(true)}
+                    >
+                      立即勾选自动修订
+                    </Button>
+                  }
+                >
+                  检测到规格包含上线/发布要求（将强制校验发布门禁与测试收口闭环）。建议勾选「根据诊断与审查证据自动修订一次」，以减少发布门禁阻塞。
+                </Alert>
+              )}
             </Box>
 
             <Box
@@ -769,15 +825,6 @@ export function PlannerPage() {
               >
                 仅验证规格（M5 V2）
               </Button>
-              <Button
-                type="button"
-                variant="outlined"
-                color="secondary"
-                disabled={submitting}
-                onClick={() => void runM5Submit(true)}
-              >
-                M5 V2 大模型生成任务图
-              </Button>
               {submitting && (
                 <Typography role="status" variant="body2" color="text.secondary">
                   {progressText}
@@ -841,7 +888,7 @@ export function PlannerPage() {
                 color="text.secondary"
                 sx={{ mt: 1, lineHeight: 1.8 }}
               >
-                从上面的输入框粘贴模块 1 输出的 SDD 标准文档（OpenSpec 风格文本亦可），生成第一份 M5 V2 任务计划；也可以回到{' '}
+                从上面的输入框粘贴模块 1 输出的 SDD 标准文档，生成第一份 M5 V2 任务计划；也可以回到{' '}
                 <Box component="a" href="/requirements">
                   需求与规格
                 </Box>{' '}

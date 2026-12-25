@@ -10,6 +10,7 @@ import math
 import re
 
 from .models import Agent, Task
+from .scheduler import ROLE_COLORS, ROLE_LABELS, ROLE_SKILLS, default_agent_catalog
 
 WORKSTREAM_ORDER = [
     "接口与契约",
@@ -84,39 +85,6 @@ _DOC_NOUN_MODAL_CN_RE = re.compile(
     r"^\s*(?:文档|说明|手册|接口文档)\s*(?:必须|应当|需要|应|将)\s*"
     r"(?:更新|编写|补充|完善|修改|添加|创建)"
 )
-
-ROLE_LABELS = {
-    "api-engineer": "接口工程师",
-    "core-engineer": "核心实现工程师",
-    "data-engineer": "数据工程师",
-    "cli-engineer": "CLI 工程师",
-    "security-engineer": "安全工程师",
-    "test-engineer": "测试工程师",
-    "docs-engineer": "文档工程师",
-    "release-manager": "发布经理",
-}
-
-ROLE_SKILLS = {
-    "api-engineer": ["api", "interface", "schema", "validation"],
-    "core-engineer": ["implementation", "service", "algorithm", "integration"],
-    "data-engineer": ["data", "storage", "migration", "schema"],
-    "cli-engineer": ["cli", "ux", "command", "documentation"],
-    "security-engineer": ["security", "privacy", "threat-model", "review"],
-    "test-engineer": ["unit-test", "integration-test", "e2e", "performance"],
-    "docs-engineer": ["docs", "observability", "runbook", "release-notes"],
-    "release-manager": ["release", "rollout", "signoff", "prr"],
-}
-
-ROLE_COLORS = {
-    "api-engineer": "#2563eb",
-    "core-engineer": "#7c3aed",
-    "data-engineer": "#0d9488",
-    "cli-engineer": "#0891b2",
-    "security-engineer": "#be123c",
-    "test-engineer": "#059669",
-    "docs-engineer": "#d97706",
-    "release-manager": "#dc2626",
-}
 
 _KEYWORDS = {
     "测试与验证": (
@@ -340,20 +308,7 @@ def ordered_workstreams(tasks: list[Task]) -> list[str]:
 
 def default_agents() -> list[Agent]:
     """返回完整角色集；CLI 未配置 agents 时会按任务实际角色裁剪。"""
-    return [
-        Agent(
-            id=role,
-            name=ROLE_LABELS.get(role, role),
-            role=role,
-            skills=list(ROLE_SKILLS.get(role, [])),
-            efficiency=1.0,
-            color=ROLE_COLORS.get(role, "#64748b"),
-        )
-        for role in (
-            "api-engineer", "core-engineer", "data-engineer", "cli-engineer",
-            "security-engineer", "test-engineer", "docs-engineer", "release-manager",
-        )
-    ]
+    return default_agent_catalog()
 
 
 def agents_for_tasks(tasks: list[Task]) -> list[Agent]:

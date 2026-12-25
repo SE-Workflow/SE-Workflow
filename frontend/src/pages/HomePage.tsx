@@ -53,18 +53,18 @@ const STAGES = [
     tag: 'M5 V2',
     title: '任务分解与编排',
     description:
-      '以模块 1 SDD 标准文档为主输入（OpenSpec 风格文本可粘贴兼容），通过 M5 V2 正式工作流生成任务图、独立审查与 15 阶段编排。',
+      '以模块 1 SDD 标准文档（design-v001.md）为唯一输入，通过 M5 V2 正式工作流生成任务图、独立审查与 15 阶段编排。',
     output: '产出：任务图 / 任务分解文档 / 任务编排文档',
     action: '打开任务分解 →',
     href: '/tools/planner',
   },
   {
     number: '03',
-    tag: '已接入 HEFT',
+    tag: 'M5 V2',
     title: 'Agent 编排',
     description:
-      'HEFT 按 Agent 容量和资源约束计算排期。可在工作流程图查看指派，并在「Agent 排期」查看甘特图、关键链和资源等待。',
-    output: '产出：编排图 / 排期 / 可编辑编排文档',
+      '按工作日历、Agent 容量与资源约束计算排期。可在任务工作台查看指派、15 阶段视图、关键路径、资源等待与编排文档。',
+    output: '产出：编排图 / 排期 / 编排文档',
     action: '查看编排工具 →',
     href: '/tools/planner',
   },

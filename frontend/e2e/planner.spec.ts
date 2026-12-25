@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { PLANNER_V2_PLAN_ID } from '../src/test/fixtures/planner'
 import { mockPlannerApi } from './support/planner'
 
-const SPEC_LABEL = '模块 1 SDD 设计规格（OpenSpec 风格文本也可粘贴）'
+const SPEC_LABEL = '模块 1 SDD 设计规格'
 
 test.describe('planner page', () => {
   test('shows SDD V2 defaults, advanced inputs and recent V2 plans', async ({
@@ -14,7 +14,7 @@ test.describe('planner page', () => {
     await expect(
       page.getByRole('heading', { level: 1, name: '任务分解与编排' }),
     ).toBeVisible()
-    await expect(page.getByLabel('来源文件名')).toHaveValue('spec.md')
+    await expect(page.getByLabel('来源文件名')).toHaveValue('design-v001.md')
     await expect(page.getByRole('combobox', { name: '分解粒度' })).toContainText(
       '中粒度（默认）',
     )
@@ -22,14 +22,8 @@ test.describe('planner page', () => {
       page.getByRole('combobox', { name: '输入识别' }),
     ).toHaveCount(0)
     await expect(
-      page.getByText('模块 1 SDD 标准文档（主输入）'),
+      page.getByText('模块 1 SDD 标准文档（唯一输入格式）'),
     ).toBeVisible()
-    await expect(
-      page.getByText('OpenSpec 风格文本（粘贴兼容）'),
-    ).toBeVisible()
-    await expect(
-      page.getByRole('button', { name: '导入 OpenSpec 目录' }),
-    ).toHaveCount(0)
     await page
       .getByText('可选：日历、资源容量、人工验收契约 / 验证计划 / 写域映射（JSON）')
       .click()

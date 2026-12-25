@@ -6,8 +6,7 @@ export const plannerContextFixture: PlannerContext = {
   form: {
     spec_text: '',
     project_name: '',
-    source_name: 'spec.md',
-    input_mode: 'auto',
+    source_name: 'design-v001.md',
     granularity: 'medium',
     acceptance_contract: '',
     verification_plan: '',
@@ -17,11 +16,6 @@ export const plannerContextFixture: PlannerContext = {
     { value: 'coarse', label: '粗粒度（模块级任务）' },
     { value: 'medium', label: '中粒度（默认）' },
     { value: 'fine', label: '细粒度（子任务更多）' },
-  ],
-  input_modes: [
-    { value: 'auto', label: '自动识别 Markdown / 交接 JSON' },
-    { value: 'markdown', label: '按设计规格 Markdown 处理' },
-    { value: 'handoff', label: '按模块 1 交接 JSON 处理' },
   ],
   max_chars: 2_000_000,
   plans: [

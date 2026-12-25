@@ -19,7 +19,7 @@
 这份文档只给“关联需求 ID”，没有需求正文；如果按通用需求列表解析，会把
 `DES-###` 或“关联需求”当成需求条目，验收也会全部丢失。这里把它还原成
 模块 1 的结构化交接（design handoff + requirements spec），供 M5 V2 正式工作流
-的 ``openspec_input._adapt_m1`` 使用：验收只来自 ``**验收**`` 原文，不补造。
+的 ``design_input.prepare`` 使用：验收只来自 ``**验收**`` 原文，不补造。
 """
 
 from __future__ import annotations
