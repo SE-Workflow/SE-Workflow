@@ -3,7 +3,6 @@ M1 shared readiness, service_busy 409 code, and staged module-by-module generati
 
 from __future__ import annotations
 
-import http.server
 import json
 import sqlite3
 import sys

@@ -69,6 +69,9 @@ test.describe('React result page shell', () => {
 
     await page.goto(`/result/${M5_ID}`)
 
+    await expect(page.getByText('发布审批待处理')).toBeVisible()
+    await page.getByRole('button', { name: '关闭弹窗' }).click()
+
     await expect(
       page.getByRole('heading', { level: 1, name: '每日待办' }),
     ).toBeVisible()

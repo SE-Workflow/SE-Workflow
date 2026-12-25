@@ -10,7 +10,7 @@ import math
 import re
 
 from .models import Agent, Task
-from .scheduler import ROLE_COLORS, ROLE_LABELS, ROLE_SKILLS, default_agent_catalog
+from .scheduler import default_agent_catalog
 
 WORKSTREAM_ORDER = [
     "接口与契约",

@@ -9,15 +9,13 @@ from uuid import uuid4
 from spec2plan.plugins.model_review.client import LLMError
 from spec2plan.work_calendar import normalize_calendar
 from .design_input import digest, prepare, require, semantic_checks, validate_input
-from .granularity import MAX_ROUNDS, inspect_tasks, mode_for
-from .graph_contract import Graph, dag, estimates, parse, structure, trace
-from .graph_diagnostics import REVISION_BLOCKERS, diagnose_graph, qa_evidence
-from .graph_documents import render, verify
+from .granularity import MAX_ROUNDS
+from .graph_contract import Graph, parse, structure
+from .graph_diagnostics import diagnose_graph
 from .graph_model import GraphModel, WorkflowCancelled, now
-from .graph_schedule import GENERATOR, directory, schedule
-from .refinement_batches import MAX_REQUESTS, max_refinement_requests, refine_round
+from .graph_schedule import directory
+from .refinement_batches import MAX_REQUESTS
 from .review_verifier import check_decisions, review_context, verify_graph_review
-from .stage_flow import build_stage_flow
 from .staged_generation import generate_staged_graph
 from .workflow_common import (
     ACTION_LABELS,
@@ -36,7 +34,6 @@ from .workflow_common import (
     _decision,
     _error_detail,
     _record_changes,
-    _reference_block,
     _size_decision,
     _stage,
     repair_target,
@@ -64,6 +61,7 @@ __all__ = [
     "ReferenceBlock",
     "Workflow",
     "check_action",
+    "diagnose_graph",
     "initial",
     "repair_target",
     "revision_evidence",

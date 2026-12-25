@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[5]
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(MODULE_ROOT), str(ROOT / "backend/features/design_spec/engine")]
 
-from graph_fixture import REVIEW, graph, provider, sample  # noqa: E402
+from graph_fixture import provider, sample  # noqa: E402
 from taskplan_service.api import create_app  # noqa: E402
 from taskplan_service.graph_store import Conflict, Versions  # noqa: E402
 from taskplan_service.graph_workflow import (  # noqa: E402
@@ -25,7 +25,7 @@ from taskplan_service.graph_workflow import (  # noqa: E402
     Workflow,
     initial,
 )
-from taskplan_service import graph_api, service  # noqa: E402
+from taskplan_service import service  # noqa: E402
 
 BASE = "/api/v1/task-plans/workflows"
 HUMAN = dict(actor="回归测试", reason="核对并确认", confirmed=True)

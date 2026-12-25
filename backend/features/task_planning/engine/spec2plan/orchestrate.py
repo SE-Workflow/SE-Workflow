@@ -13,11 +13,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from .governance import audit_plan, build_execution_waves
-from .models import Agent, Assignment, Edge, OrchestrationPlan, Task
+from .models import Agent, Edge, OrchestrationPlan, Task
 from .scheduler import (
-    PRIORITY_WEIGHT,
-    Strategy,
-    _bottom_levels,
     _cpm_slack,
     _critical_chain,
     allocate_slots,
