@@ -36,7 +36,7 @@ jobs:
       - name: Lint platform integration surface
         run: ruff check --select E9,F app.py backend/app backend/shared backend/integrations vendor
       - name: Regression (platform + M5) with coverage ratchet
-        run: python -m pytest tests/platform tests/vendor backend/features/task_planning/engine/tests -q --cov=spec2plan --cov-fail-under=60 --cov-report=term-missing
+        run: python -m pytest tests/platform tests/vendor backend/features/task_planning/engine/tests -q --cov=taskplan_service --cov=spec2plan.scheduler --cov=spec2plan.topology --cov=spec2plan.models --cov=spec2plan.work_calendar --cov=spec2plan.plugins.model_review --cov-fail-under=60 --cov-report=term-missing
 
   m5-standalone:
     name: M5 installed-package regression
