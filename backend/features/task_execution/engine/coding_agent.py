@@ -640,6 +640,7 @@ class CodingAgent:
             messages = self._with_json_protocol(base_messages)
         started = time.perf_counter()
         usage: dict = {}
+        self.run_usage = usage  # 异常退出时仍可统计已完成的请求。
         last_text = ""
         turns = 0
         self._native_started = False
@@ -946,7 +947,7 @@ class CodingAgent:
                 "\n1. 不要相信执行 Agent 的总结，必须自己读取文件并运行命令/测试核实。"
                 "\n2. 不得修改工作区文件；只使用只读工具和 run_command。"
                 "\n3. 在 run_command 或 read_file 的 acceptance_ids 中标明本次实际检查覆盖的 ID。"
-                "只有最终用于确认该验收项通过的成功检查才填写 acceptance_ids；失败、试错或仅探测环境的命令不要填写 acceptance_ids，否则平台会判定该验收项未通过。"
+                "正式检查在调用前填写实际覆盖的 acceptance_ids，环境探测不绑定。断言失败或超时应如实提交失败及原因，禁止原样反复执行；修复后必须针对原项有效复测。"
                 "标记「须运行命令」的条目必须执行核对实际结果的命令，仅阅读源代码或打印成功文字无效。"
                 "提交时每个验收 ID 对应一个 check，evidence 简述观察结果，平台会附上真实工具记录。"
                 "\n4. 任意一条未通过、无法核实或缺少有效证据时，passed 必须为 false，并写明 error。"
