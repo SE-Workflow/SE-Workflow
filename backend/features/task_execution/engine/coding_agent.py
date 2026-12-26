@@ -1611,7 +1611,7 @@ def _failed_event_reason(event: dict) -> str:
     parts.append(str(tool))
     if tool == "run_command":
         code = result.get("exit_code")
-        parts.append(f"退出码 {code}" if code is not None else "命令未返回退出码")
+        parts.append(f"退出码 {code} (exit_code={code})" if code is not None else "命令未返回退出码")
         if result.get("timed_out"):
             parts.append("超时")
         if result.get("retry_commands"):
