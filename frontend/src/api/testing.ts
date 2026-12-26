@@ -19,6 +19,23 @@ export interface QualitySummary {
   failed?: boolean
 }
 
+export interface TestingRunStatus {
+  running: boolean
+  started_at?: string | null
+  finished_at?: string | null
+  exit_code?: number | null
+  log_tail?: string
+  command?: string
+}
+
 export function getTestingSummary(): Promise<QualitySummary> {
   return requestJson<QualitySummary>('/api/testing/summary')
+}
+
+export function getTestingRunStatus(): Promise<TestingRunStatus> {
+  return requestJson<TestingRunStatus>('/api/testing/status')
+}
+
+export function startTestingRun(): Promise<TestingRunStatus> {
+  return requestJson<TestingRunStatus>('/api/testing/run', { method: 'POST' })
 }

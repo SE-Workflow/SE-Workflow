@@ -50,7 +50,8 @@ include = ["spec2plan*", "taskplan_service*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+# 不预设 -q：调用方（quality_gate/run_all.py、CI）自带 -q 时再叠加会变成 -qq，
+# pytest 会抑制最终的 "N passed" 汇总行，导致门禁输出只剩点号、无法核对数量。
 filterwarnings = [
   "ignore::DeprecationWarning",
 ]

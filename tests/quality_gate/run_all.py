@@ -36,44 +36,51 @@ class _Counter:
     def __init__(self) -> None:
         self.passed = 0
         self.collected = 0
+        self.failed = 0
+        self.skipped = 0
 
     def pytest_collection_modifyitems(self, items) -> None:
         # 页面标称的是「用例数」，即收集到的用例，跳过与 xfail 也算在内。
         self.collected = len(items)
 
     def pytest_runtest_logreport(self, report) -> None:
-        if report.when == "call" and report.passed:
+        # 失败与错误都要计入 failed，否则会被算成「跳过」，页面统计失真。
+        if report.failed:
+            self.failed += 1
+        elif report.skipped:
+            self.skipped += 1
+        elif report.when == "call" and report.passed:
             self.passed += 1
 
 
 def main() -> int:
     failed = False
-    actual: dict[str, int] = {}
-    passed_counts: dict[str, int] = {}
+    suites: list[dict] = []
     for name, paths, label in SUITES:
         shown = ", ".join(str(path.relative_to(ROOT)) for path in paths)
         print(f"\n=== {name}  {shown} ===")
         counter = _Counter()
-        failed = failed or pytest.main([*[str(path) for path in paths], "-q", "--no-header",
-                                        "-p", "no:cacheprovider"], plugins=[counter]) != 0
-        actual[label] = counter.collected
-        passed_counts[label] = counter.passed
+        code = pytest.main([*[str(path) for path in paths], "-q", "--no-header",
+                            "-p", "no:cacheprovider"], plugins=[counter])
+        failed = failed or code != 0
+        suites.append({
+            "name": name, "label": label,
+            "collected": counter.collected, "passed": counter.passed,
+            "failed": counter.failed, "skipped": counter.skipped,
+        })
+        print(f"{name}：收集 {counter.collected}，通过 {counter.passed}，"
+              f"失败 {counter.failed}，跳过 {counter.skipped}")
 
     summary = {
         "schema_version": 1,
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "suites": [
-            {
-                "name": name,
-                "label": label,
-                "collected": actual[label],
-                "passed": passed_counts[label],
-            }
-            for name, _paths, label in SUITES
-        ],
-        "total_collected": sum(actual.values()),
-        "total_passed": sum(passed_counts.values()),
-        "skipped": sum(actual.values()) - sum(passed_counts.values()),
+        "suites": suites,
+        "total_collected": sum(suite["collected"] for suite in suites),
+        "total_passed": sum(suite["passed"] for suite in suites),
+        "total_failed": sum(suite["failed"] for suite in suites),
+        "total_skipped": sum(suite["skipped"] for suite in suites),
+        # 兼容旧字段：历史上 skipped 表示「未通过」，会把失败也算进去
+        "skipped": sum(suite["skipped"] for suite in suites),
         "failed": failed,
     }
     try:

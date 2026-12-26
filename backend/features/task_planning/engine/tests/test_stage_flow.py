@@ -210,7 +210,7 @@ def test_reverse_edges_and_multiple_handoffs():
 
 
 def test_historical_plans():
-    plan = json.loads((FIXTURES / "legacy-taskplan-v2.json").read_text())
+    plan = json.loads((FIXTURES / "legacy-taskplan-v2.json").read_text(encoding="utf-8"))
     assert "stage_flow" not in plan and parse(TaskPlan, plan)["stage_flow"] is None
     verify(plan)
     plan["stage_flow"] = None
@@ -250,7 +250,7 @@ def test_revision_rebuilds_projection():
 @pytest.fixture
 def arithmetic():
     """Portable SDD with the sample's IDs, roles, estimates and 40 FS transfers."""
-    data = json.loads((FIXTURES / "arithmetic-flow.json").read_text())
+    data = json.loads((FIXTURES / "arithmetic-flow.json").read_text(encoding="utf-8"))
     g = graph()
     base, edge = g["tasks"][0], g["dependencies"][0]
     g["modules"][0]["name"] = "四则练习"
