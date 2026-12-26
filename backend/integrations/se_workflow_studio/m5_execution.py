@@ -8,22 +8,33 @@ import threading
 import time
 from collections import Counter
 from contextlib import contextmanager
+from pathlib import Path
 from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
 
 import backend.features.task_planning.adapter  # noqa: F401
+from backend.features.task_execution.engine.agent_task_executor import AgentTaskExecutor
 from backend.features.task_execution.engine.execution_runtime import ExecutionManager
 from backend.features.task_execution.engine.task_executor import ExecutorError, HttpTaskExecutor
-from backend.shared.config import load_settings
+from backend.shared.config import ROOT, load_settings
 from taskplan_service import graph_api
 from taskplan_service.graph_documents import verify
-from taskplan_service.openspec_input import digest, prepare, require
+from taskplan_service.design_input import digest, prepare, require
 
 bp = Blueprint("m5_execution", __name__)
 ACTIVE = ("running", "waiting_human", "stopping")
 SIMULATION_DELAY = 0.45
+AGENT_RUN_TIMEOUT = 12 * 60 * 60
 log = logging.getLogger(__name__)
+
+
+def display_workspace(path: str | Path) -> str:
+    resolved = Path(path).resolve()
+    try:
+        return resolved.relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        return str(resolved)
 
 
 def checked_plan(row, mode):
@@ -46,7 +57,7 @@ def checked_plan(row, mode):
         and meta["source_hash"] == row["source"]["sha256"],
         "发布记录与计划不一致，请重新核对版本",
     )
-    if mode == "http":
+    if mode in ("http", "agent"):
         require(
             row["status"] == "published"
             and meta["origin"] == row["origin"] == "provider"
@@ -75,7 +86,7 @@ def execution_plan(plan):
                 id=t["task_id"],
                 name=t["task_name"],
                 agent=agent,
-                agent_name=agents[agent]["name"],
+                agent_name=(agents.get(agent) or {}).get("name", agent),
                 priority=t["priority"],
                 description=t["task_description"],
                 acceptance="\n".join(t["acceptance_criteria"]),
@@ -105,14 +116,41 @@ class ReleaseManager(ExecutionManager):
     """One isolated executor per run. Never replay an uncertain remote write automatically."""
 
     def __init__(self, plan=None, executor=None):
+        if executor is None:
+            max_adjustments = 3
+        elif getattr(executor, "execution_mode", "") == "agent":
+            retries = getattr(getattr(executor, "settings", None), "agent_max_retries", 0)
+            try:
+                retries_int = max(0, int(retries))
+            except (TypeError, ValueError):
+                retries_int = 0
+            max_adjustments = 1 + retries_int
+        else:
+            max_adjustments = 1
         super().__init__(
             executor,
-            agent_catalog=plan["resource_plan"]["agents"] if plan else {},
-            max_adjustments=1 if executor else 3,
+            agent_catalog=(
+                plan["resource_plan"]["agents"] if plan is not None else None
+            ),
+            max_adjustments=max_adjustments,
             block_on_skip=True,
         )
         self.plan = plan
         self.specs = {t["task_id"]: t for t in plan["tasks"]} if plan else {}
+        self.agents = (
+            plan["resource_plan"]["agents"]
+            if plan and (plan.get("resource_plan") or {}).get("agents")
+            else {}
+        )
+
+    def _prepare_workspace(self, state):
+        if self.executor is None or not hasattr(self.executor, "prepare_run"):
+            return
+        try:
+            path = self.executor.prepare_run(state["plan_id"], state["run_id"])
+            state["workspace"] = display_workspace(path)
+        except Exception as exc:  # noqa: BLE001 - 真正执行时会以任务失败方式反馈
+            log.warning("无法准备 M5 执行工作区：%s", exc)
 
     def begin(self, row, inject):
         mapped = execution_plan(self.plan)
@@ -129,18 +167,31 @@ class ReleaseManager(ExecutionManager):
             tick=0,
             endpoint_hash=digest(state.pop("executor_endpoint")),
         )
+        self._prepare_workspace(state)
+        with self._lock:
+            self._sessions[row["id"]] = state
         return state
 
     def advance(self, state, action="step", note=""):
         pid = state["plan_id"]
-        self._sessions[pid] = state
+        with self._lock:
+            self._sessions[pid] = state
+            self._session_executors[pid] = self.executor
+        self._prepare_workspace(state)
         if action == "step":
             return self.step(pid)
         if action == "stop":
             return self.stop(pid)
         if action == "retry":
             state["conflict_task"] = None
-            state["tasks"][state["current_task"]]["result"] = None
+            current = state.get("current_task")
+            if current in (state.get("tasks") or {}):
+                task = state["tasks"][current]
+                task["last_feedback"] = {
+                    "result": task.get("result"),
+                    "note": str(note or ""),
+                }
+                task["result"] = None
         return self.decide(pid, action, note)
 
     def _execute_task(self, task, session):
@@ -164,20 +215,27 @@ class ReleaseManager(ExecutionManager):
             "design_ids",
             "acceptance_criteria",
         )
-        context = {key: spec[key] for key in fields}
+        context = {key: spec.get(key) for key in fields}
         context.update(
             revision=session["revision"],
             sequence=session["sequence"],
             graph_hash=session["graph_hash"],
             attempt=task["attempts"],
-            source_quotes=[r["quote"] for r in spec["source_refs"]],
+            agent_role=str(
+                (self.agents.get(task["agent"]) or {}).get("role")
+                or spec.get("owner_role")
+                or ""
+            ),
+            module_id=str(spec.get("module_id") or ""),
+            source_quotes=[r["quote"] for r in spec.get("source_refs") or []],
             requirements={
                 rid: self.plan["source"]["requirements"][rid]
-                for rid in spec["requirement_ids"]
+                for rid in spec.get("requirement_ids") or []
+                if rid in self.plan["source"]["requirements"]
             },
             handoffs=[
                 {
-                    k: e[k]
+                    k: e.get(k)
                     for k in (
                         "source_task_id",
                         "predecessor_deliverable",
@@ -185,7 +243,7 @@ class ReleaseManager(ExecutionManager):
                     )
                 }
                 for e in self.plan["dependencies"]
-                if e["target_task_id"] == task["id"]
+                if e.get("target_task_id") == task["id"]
             ],
         )
         result = super()._execute_task(dict(task, m5=context), session)
@@ -208,9 +266,31 @@ class ReleaseManager(ExecutionManager):
 
     def _handle_issue(self, session, task, issue):
         if self.executor:
-            issue["detail"] = "已暂停派发，请核对远端结果后再决定是否重试。" + (
-                issue["detail"] if issue["kind"] == "executor_human" else ""
-            )
+            if getattr(self.executor, "execution_mode", "") == "agent":
+                detail = (
+                    "内置真实 Agent 执行未通过，已暂停派发。"
+                    "请核对失败原因与工作区结果后再决定是否重试。"
+                )
+                if issue["kind"] == "executor_human" and issue.get("detail"):
+                    detail += " " + str(issue["detail"])
+                issue["detail"] = detail
+                limit = self._max_adjustments(session)
+                if issue.get("kind") in {"executor", "executor_human"}:
+                    # API 密钥失效、网络错误或显式人工介入不消耗自动返工，直接暂停。
+                    task["adjustments"] = max(int(task.get("adjustments") or 0), limit - 1)
+                elif int(task.get("adjustments") or 0) + 1 < limit:
+                    # 自动返工前保留上一轮失败摘要与验收项，供下一轮定向修复。
+                    prev_note = ""
+                    if isinstance(task.get("last_feedback"), dict):
+                        prev_note = str(task["last_feedback"].get("note") or "")
+                    task["last_feedback"] = {
+                        "result": task.get("result"),
+                        "note": prev_note,
+                    }
+            else:
+                issue["detail"] = "已暂停派发，请核对远端结果后再决定是否重试。" + (
+                    issue["detail"] if issue["kind"] == "executor_human" else ""
+                )
         return super()._handle_issue(session, task, issue)
 
 
@@ -357,7 +437,7 @@ def change(repo, row, settings, payload):
     action = payload.get("action")
     mode = payload.get("mode")
     require(action in ("start", "stop", "retry", "skip", "abort"), "不支持的执行操作")
-    require(mode in ("simulated", "http"), "请选择执行方式")
+    require(mode in ("simulated", "http", "agent"), "请选择执行方式")
     require(
         type(payload.get("sequence")) is int and payload["sequence"] == row["sequence"],
         "版本已变化，请刷新",
@@ -371,17 +451,31 @@ def change(repo, row, settings, payload):
                 settings.execution_backend == "http" and settings.execution_configured,
                 "未配置 HTTP Agent 执行服务",
             )
-            require(
-                payload.get("confirmed") is True and not payload.get("inject_conflict"),
-                "请确认真实执行，真实模式不支持模拟冲突",
-            )
+            if action == "start":
+                require(
+                    payload.get("confirmed") is True and not payload.get("inject_conflict"),
+                    "请确认真实执行，真实模式不支持模拟冲突",
+                )
             executor = HttpTaskExecutor(
                 settings.execution_endpoint,
                 api_key=settings.execution_api_key,
                 timeout=settings.execution_timeout,
             )
+        elif mode == "agent":
+            require(
+                bool(getattr(settings, "coding_configured", False)),
+                "未配置内置 Agent 执行模型，请先配置 LLM_API_KEY 或 CODING_LLM_API_KEY",
+            )
+            if action == "start":
+                require(
+                    payload.get("confirmed") is True and not payload.get("inject_conflict"),
+                    "请确认真实执行，真实模式不支持模拟冲突",
+                )
+            executor = AgentTaskExecutor(settings, plan=plan)
         manager = ReleaseManager(plan, executor)
-    timeout = settings.execution_timeout if executor else 0
+    timeout = float(getattr(settings, "execution_timeout", 300.0) or 0) if executor else 0
+    if executor is not None and getattr(executor, "execution_mode", "") == "agent":
+        timeout = max(timeout, AGENT_RUN_TIMEOUT)
     with runs(repo, True) as db:
         require(current_sequence(db, pid) == row["sequence"], "版本已更新，请刷新")
         state = latest(db, pid)
@@ -464,6 +558,19 @@ def execution(pid):
         ).fetchall()
     if state:
         state.pop("endpoint_hash", None)
+    plan_data = row.get("plan") if isinstance(row.get("plan"), dict) else {}
+    source_meta = (
+        (plan_data.get("source") or {}).get("metadata") or {}
+        if isinstance(plan_data, dict)
+        else {}
+    )
+    agent_ready = (
+        row["status"] == "published"
+        and row.get("origin") == "provider"
+        and isinstance(source_meta, dict)
+        and source_meta.get("run_mode") != "mock"
+        and bool(getattr(settings, "coding_configured", False))
+    )
     return jsonify(
         sequence=row["sequence"],
         session=state,
@@ -471,4 +578,8 @@ def execution(pid):
         http_ready=row["status"] == "published"
         and settings.execution_backend == "http"
         and settings.execution_configured,
+        agent_ready=agent_ready,
+        agent_model=(
+            str(getattr(settings, "effective_coding_model", "")) if agent_ready else ""
+        ),
     )

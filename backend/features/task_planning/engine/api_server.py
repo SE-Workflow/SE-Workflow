@@ -2,7 +2,7 @@
 
 Run from the repository root:
 
-    python 05taskplan_project/api_server.py
+    python backend/features/task_planning/engine/api_server.py
 
 or after installation:
 

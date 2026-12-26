@@ -16,7 +16,10 @@
         "id": "T01", "name": "…", "description": "…",
         "acceptance": "…", "agent": "pm", "agent_name": "PM Agent"
       },
-      "context": {"upstream_results": {"T00": {...}}}
+      "context": {
+        "upstream_results": {"T00": {...}},
+        "m5": {...}  # 可选：M5 发布任务的任务输入、交付物、需求/验收引文与交接
+      }
     }
 
 响应::
@@ -124,14 +127,18 @@ class HttpTaskExecutor:
         if not self.endpoint:
             raise ExecutorError("未配置 EXECUTION_ENDPOINT，无法调用真实执行服务")
 
+        request_context = {"upstream_results": context.get("upstream_results", {})}
+        m5_context = context.get("m5")
+        if not isinstance(m5_context, dict):
+            m5_context = task.get("m5")
+        if isinstance(m5_context, dict) and m5_context:
+            request_context["m5"] = m5_context
         payload = {
             "run_id": context.get("run_id", ""),
             "plan_id": context.get("plan_id", ""),
             "requirement": context.get("requirement", ""),
             "task": {key: task.get(key) for key in _TASK_FIELDS if key in task},
-            "context": {
-                "upstream_results": context.get("upstream_results", {}),
-            },
+            "context": request_context,
         }
         headers = {"Content-Type": "application/json"}
         if self.api_key:

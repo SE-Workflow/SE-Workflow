@@ -1,0 +1,579 @@
+"""内置代码 Agent 的单任务执行器。
+
+M5 任务执行直接复用平台已有的 ``CodingAgent`` 与受控工作区：
+- 执行 Agent 在本次运行的独立工作区内读写文件、运行命令与测试；
+- 独立验收 Agent 只读检查工作区并逐条核验任务验收标准；
+- 不调用外部 HTTP 执行服务，也不需要启动额外进程。
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import replace
+from typing import Any, Callable
+
+from .agent_workspace import AgentWorkspace, WorkspaceError, workspace_for_run
+from .coding_agent import (
+    AgentCancelled,
+    AgentConfigError,
+    AgentError,
+    CodingAgent,
+    normalize_verification,
+    split_acceptance,
+)
+from .task_executor import ExecutorError
+from backend.shared.engine.llm_client import LLMClient, LLMError
+
+
+def _setting(settings: Any, name: str, default: Any = "") -> Any:
+    value = getattr(settings, name, None)
+    return default if value is None else value
+
+
+class AgentTaskExecutor:
+    """让 M5 的单一任务协议直接驱动内置代码 Agent。"""
+
+    execution_mode = "agent"
+
+    def __init__(
+        self,
+        settings: Any,
+        *,
+        plan: dict | None = None,
+        llm_factory: Callable | None = None,
+    ) -> None:
+        self.settings = settings
+        self.plan = plan if isinstance(plan, dict) else {}
+        self._llm_factory = llm_factory
+        self._workspaces: dict[tuple[str, str], AgentWorkspace] = {}
+        self._workspace_paths: dict[tuple[str, str], str] = {}
+
+    # ------------------------------------------------------------------
+    @property
+    def endpoint(self) -> str:
+        """用于 M5 的运行配置指纹；不包含密钥。"""
+        base_url = _setting(
+            self.settings,
+            "effective_coding_base_url",
+            _setting(self.settings, "base_url", ""),
+        )
+        model = _setting(
+            self.settings,
+            "effective_coding_model",
+            _setting(self.settings, "model", ""),
+        )
+        return f"builtin-agent:{base_url}:{model}"
+
+    @property
+    def model(self) -> str:
+        return str(
+            _setting(
+                self.settings,
+                "effective_coding_model",
+                _setting(self.settings, "model", ""),
+            )
+        )
+
+    def _workspace_root(self):
+        root = getattr(self.settings, "workspace_root", None)
+        if root:
+            return root
+        from backend.shared.config import ROOT
+
+        return ROOT / "workspaces"
+
+    def prepare_run(self, plan_id: str, run_id: str) -> str:
+        """准备并返回本次运行的工作区路径。"""
+        workspace = self._workspace(plan_id, run_id)
+        return str(workspace.root)
+
+    def workspace_display(self, plan_id: str, run_id: str) -> str:
+        return self._workspace_paths.get((str(plan_id), str(run_id)), "")
+
+    def _workspace(self, plan_id: str, run_id: str) -> AgentWorkspace:
+        key = (str(plan_id), str(run_id))
+        workspace = self._workspaces.get(key)
+        if workspace is not None:
+            return workspace
+        path = workspace_for_run(self._workspace_root(), plan_id, run_id)
+        workspace = AgentWorkspace(
+            path,
+            allow_install=bool(_setting(self.settings, "agent_allow_install", False)),
+            command_timeout=float(
+                _setting(self.settings, "agent_command_timeout", 120.0)
+            ),
+        )
+        self._workspaces[key] = workspace
+        self._workspace_paths[key] = str(workspace.root)
+        return workspace
+
+    # ------------------------------------------------------------------
+    def _secrets(self) -> list[str]:
+        return [
+            str(value)
+            for value in (
+                _setting(self.settings, "api_key", ""),
+                _setting(self.settings, "coding_api_key", ""),
+                _setting(self.settings, "execution_api_key", ""),
+                _setting(self.settings, "api_access_key", ""),
+            )
+            if value
+        ]
+
+    def _redact(self, text: Any) -> str:
+        value = str(text or "")
+        for secret in self._secrets():
+            if secret and len(secret) >= 6:
+                value = value.replace(secret, "***")
+        return value
+
+    def _make_llm(self) -> LLMClient:
+        if self._llm_factory is not None:
+            return self._llm_factory(self.settings)
+        settings = self.settings
+        client_settings = replace(
+            settings,
+            api_key=_setting(
+                settings,
+                "effective_coding_api_key",
+                _setting(settings, "api_key", ""),
+            ),
+            base_url=_setting(
+                settings,
+                "effective_coding_base_url",
+                _setting(settings, "base_url", ""),
+            ),
+            model=_setting(
+                settings,
+                "effective_coding_model",
+                _setting(settings, "model", ""),
+            ),
+            temperature=float(_setting(settings, "coding_temperature", 0.1)),
+            timeout=float(_setting(settings, "coding_timeout", 180.0)),
+        )
+        return LLMClient(client_settings)
+
+    # ------------------------------------------------------------------ 上下文
+    def _design_context(self) -> str:
+        source = self.plan.get("source") if isinstance(self.plan, dict) else {}
+        if not isinstance(source, dict):
+            source = {}
+        parts: list[str] = []
+        goal = str(source.get("goal") or "").strip()
+        if goal:
+            parts.append(f"项目目标：{goal}")
+        scope = str(source.get("scope") or "").strip()
+        if scope:
+            parts.append(f"项目范围：{scope}")
+        files = source.get("files")
+        if isinstance(files, dict):
+            for name, content in files.items():
+                text = str(content or "").strip()
+                if text:
+                    parts.append(f"设计规格文件 {name}：\n{text}")
+        elif isinstance(files, list):
+            for index, item in enumerate(files, 1):
+                if isinstance(item, dict):
+                    name = item.get("name") or item.get("path") or f"文件{index}"
+                    content = item.get("content") or item.get("text") or ""
+                else:
+                    name, content = f"文件{index}", item
+                text = str(content or "").strip()
+                if text:
+                    parts.append(f"设计规格文件 {name}：\n{text}")
+        if not parts:
+            documents = self.plan.get("documents") if isinstance(self.plan, dict) else {}
+            if isinstance(documents, dict):
+                for key in ("tasks_md", "orchestration_md"):
+                    text = str(documents.get(key) or "").strip()
+                    if text:
+                        parts.append(f"任务计划文档 {key}：\n{text}")
+        return "\n\n".join(parts)[:30000]
+
+    def _plan_summary(self) -> list[dict]:
+        if not isinstance(self.plan, dict):
+            return []
+        tasks = self.plan.get("tasks") or []
+        if not isinstance(tasks, list):
+            return []
+        dependencies: dict[str, list[str]] = {}
+        for edge in self.plan.get("dependencies") or []:
+            if not isinstance(edge, dict):
+                continue
+            source = edge.get("source_task_id")
+            target = edge.get("target_task_id")
+            if source and target:
+                dependencies.setdefault(str(target), []).append(str(source))
+        schedule = self.plan.get("schedule") or {}
+        assignments: dict[str, str] = {}
+        if isinstance(schedule, dict):
+            for slot in schedule.get("assignments") or []:
+                if isinstance(slot, dict) and slot.get("task_id"):
+                    assignments[str(slot["task_id"])] = str(slot.get("agent_id") or "")
+        agents = (self.plan.get("resource_plan") or {}).get("agents") or {}
+        result = []
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            task_id = str(task.get("task_id") or task.get("id") or "")
+            if not task_id:
+                continue
+            agent_id = assignments.get(task_id) or str(
+                task.get("suggested_agent") or task.get("owner_role") or ""
+            )
+            agent_meta = agents.get(agent_id) if isinstance(agents, dict) else {}
+            agent_name = (
+                str(agent_meta.get("name") or agent_id)
+                if isinstance(agent_meta, dict)
+                else agent_id
+            )
+            result.append(
+                {
+                    "id": task_id,
+                    "name": str(task.get("task_name") or task.get("name") or task_id),
+                    "agent_name": agent_name or agent_id,
+                    "depends_on": list(dict.fromkeys(dependencies.get(task_id, []))),
+                }
+            )
+        return result
+
+    # ------------------------------------------------------------------ 任务
+    def _acceptance_checks(self, task: dict, m5: dict) -> tuple[str, list[dict]]:
+        task_id = str(task.get("id") or "task")
+        raw_items = m5.get("acceptance_criteria") or []
+        if isinstance(raw_items, str):
+            raw_items = [raw_items]
+        items = [str(item).strip() for item in raw_items if str(item).strip()]
+        if not items:
+            acceptance_ids = [
+                str(item) for item in (m5.get("acceptance_ids") or []) if str(item).strip()
+            ]
+            requirements = m5.get("requirements") or {}
+            if isinstance(requirements, dict):
+                for requirement in requirements.values():
+                    if not isinstance(requirement, dict):
+                        continue
+                    acceptance = requirement.get("acceptance") or {}
+                    if not isinstance(acceptance, dict):
+                        continue
+                    for identifier in acceptance_ids:
+                        text = str(acceptance.get(identifier) or "").strip()
+                        if text and text not in items:
+                            items.append(text)
+        if not items:
+            items = split_acceptance(str(task.get("acceptance") or ""))
+        if not items:
+            deliverables = [
+                str(item).strip()
+                for item in (m5.get("deliverables") or [])
+                if str(item).strip()
+            ]
+            title = str(task.get("name") or task_id)
+            items = [
+                (
+                    "交付物已写入工作区且内容完整：" + "、".join(deliverables[:6]) + "。"
+                    if deliverables
+                    else f"任务「{title}」声明的交付内容已写入工作区并可核对。"
+                ),
+                "交付物与任务说明一致，可被后续任务读取使用或复核。",
+            ]
+        checks = [
+            {
+                "id": f"local:{task_id}:{index:02d}",
+                "text": text,
+                "requires_command": True,
+            }
+            for index, text in enumerate(dict.fromkeys(items), 1)
+        ]
+        return "；".join(item["text"] for item in checks), checks
+
+    def _task_payload(self, task: dict, m5: dict) -> dict:
+        acceptance, checks = self._acceptance_checks(task, m5)
+        verification_parts: list[str] = []
+        method = str(m5.get("verification_method") or "").strip()
+        if method:
+            verification_parts.append(f"验证方法：{method}")
+        acceptance_ids = [
+            str(item) for item in (m5.get("acceptance_ids") or []) if str(item).strip()
+        ]
+        if acceptance_ids:
+            verification_parts.append(
+                "关联验收编号：" + "、".join(acceptance_ids[:40])
+            )
+        quotes = [
+            str(item).strip()
+            for item in (m5.get("source_quotes") or [])
+            if str(item).strip()
+        ]
+        if quotes:
+            verification_parts.append(
+                "来源规格摘录：" + " | ".join(quotes[:6])[:2000]
+            )
+        verification_parts.append(
+            "验收证据绑定规则：仅把最终确认验收项通过的成功 run_command 绑定 acceptance_ids；"
+            "失败、试错或环境不兼容的命令不要绑定 acceptance_ids，"
+            "Windows 下使用单条跨平台命令（如 python 脚本.py），不要使用 bash 的 ;、&&、$?。"
+        )
+        payload = {
+            "id": str(task.get("id") or ""),
+            "name": str(task.get("name") or task.get("id") or ""),
+            "agent": str(task.get("agent") or ""),
+            "agent_name": str(task.get("agent_name") or task.get("agent") or ""),
+            "agent_role": str(task.get("agent_role") or m5.get("agent_role") or ""),
+            "priority": str(task.get("priority") or ""),
+            "description": str(task.get("description") or ""),
+            "acceptance": acceptance,
+            "acceptance_checks": checks,
+            "acceptance_ids": acceptance_ids,
+            "requirement_ids": list(m5.get("requirement_ids") or []),
+            "design_ids": list(m5.get("design_ids") or []),
+            "deliverables": list(m5.get("deliverables") or []),
+            "inputs": list(m5.get("task_inputs") or []),
+            "verification_method": method,
+            "verification_statement": "\n".join(verification_parts),
+            "module": str(m5.get("module_id") or task.get("module") or ""),
+        }
+        return payload
+
+    def _feedback(self, task: dict) -> list[dict]:
+        summary = task.get("last_feedback")
+        if not isinstance(summary, dict):
+            return []
+        previous = summary.get("result")
+        previous = previous if isinstance(previous, dict) else {}
+        checks = [
+            {
+                "item": str(item.get("item") or "验收项"),
+                "passed": bool(item.get("passed")),
+                "error": str(item.get("error") or ""),
+                "evidence": str(item.get("evidence") or ""),
+            }
+            for item in (previous.get("checks") or [])
+            if isinstance(item, dict)
+        ]
+        texts: list[str] = []
+        if previous.get("error"):
+            texts.append(f"上次失败原因：{previous['error']}")
+        elif previous.get("summary"):
+            texts.append(f"上次执行摘要：{previous['summary']}")
+        note = str(summary.get("note") or "").strip()
+        if note:
+            texts.append(f"人工补充要求：{note}")
+        if not checks and not texts:
+            return []
+        return [{"summary": "；".join(texts) or "上一轮未通过。", "checks": checks}]
+
+    def _compact_tool_evidence(self, events: Any) -> list[dict]:
+        if not isinstance(events, list):
+            return []
+        compact: list[dict] = []
+        for event in events[-8:]:
+            if not isinstance(event, dict):
+                continue
+            args = event.get("args") if isinstance(event.get("args"), dict) else {}
+            result = event.get("result") if isinstance(event.get("result"), dict) else {}
+            tool = str(event.get("tool") or "")
+            entry: dict[str, Any] = {
+                "tool": tool,
+                "ok": bool(event.get("ok")),
+                "passed": bool(event.get("passed")),
+            }
+            if tool == "run_command":
+                entry["command"] = self._redact(args.get("command"))[:240]
+                if type(result.get("exit_code")) is int:
+                    entry["exit_code"] = result["exit_code"]
+                if result.get("timed_out"):
+                    entry["timed_out"] = True
+                if result.get("error"):
+                    entry["error"] = self._redact(result.get("error"))[:300]
+                elif result.get("output"):
+                    entry["output"] = self._redact(result.get("output"))[:400]
+            elif tool == "read_file":
+                entry["path"] = self._redact(args.get("path"))[:200]
+                if result.get("error"):
+                    entry["error"] = self._redact(result.get("error"))[:300]
+            compact.append(entry)
+        return compact
+
+    # ------------------------------------------------------------------ 执行
+    def execute(self, task: dict, context: dict) -> dict:
+        plan_id = str(context.get("plan_id") or "")
+        run_id = str(context.get("run_id") or "")
+        if not plan_id or not run_id:
+            raise ExecutorError("缺少执行会话信息，无法启动内置 Agent。")
+        m5 = task.get("m5") or context.get("m5") or {}
+        if not isinstance(m5, dict):
+            m5 = {}
+        try:
+            workspace = self._workspace(plan_id, run_id)
+        except (OSError, WorkspaceError) as exc:
+            raise ExecutorError(f"无法准备工作区：{self._redact(exc)}") from exc
+        try:
+            llm = self._make_llm()
+        except Exception as exc:  # noqa: BLE001
+            raise ExecutorError(
+                f"无法创建编码模型客户端：{self._redact(exc)}"
+            ) from exc
+
+        payload = self._task_payload(task, m5)
+        requirement = str(context.get("requirement") or "")
+        design_context = self._design_context()
+        plan_summary = self._plan_summary()
+        upstream = context.get("upstream_results") or {}
+        agent_context = {
+            "requirement": requirement,
+            "design_context": design_context,
+            "plan": plan_summary,
+            "upstream_results": upstream,
+        }
+        started = time.perf_counter()
+        max_turns = int(_setting(self.settings, "agent_max_turns", 80))
+        max_tokens = int(_setting(self.settings, "agent_max_tokens", 16384))
+        max_commands = int(_setting(self.settings, "agent_max_commands", 80))
+        tool_protocol = str(_setting(self.settings, "agent_tool_protocol", "auto") or "auto")
+        secrets = self._secrets()
+
+        try:
+            executor = CodingAgent(
+                workspace,
+                llm,
+                mode="execute",
+                max_turns=max_turns,
+                max_tokens=max_tokens,
+                max_commands=max_commands,
+                tool_protocol=tool_protocol,
+                secrets=secrets,
+            )
+            agent_result = executor.run(
+                payload, agent_context, feedback=self._feedback(task)
+            )
+        except AgentCancelled as exc:
+            raise ExecutorError("内置 Agent 执行已取消。") from exc
+        except (AgentConfigError, LLMError, AgentError) as exc:
+            raise ExecutorError(self._redact(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise ExecutorError(
+                f"内置 Agent 执行异常：{self._redact(exc)}"
+            ) from exc
+
+        verification_error = ""
+        verify_usage: dict = {}
+        try:
+            verifier = CodingAgent(
+                workspace,
+                llm,
+                mode="verify",
+                max_turns=max(8, max_turns // 2),
+                max_tokens=max_tokens,
+                max_commands=max_commands,
+                tool_protocol=tool_protocol,
+                secrets=secrets,
+            )
+            human_note = str(
+                ((task.get("last_feedback") or {}).get("note") or "")
+                if isinstance(task.get("last_feedback"), dict)
+                else ""
+            ).strip()
+            verify_context = {
+                **agent_context,
+                "agent_summary": agent_result.summary,
+                "human_note": human_note,
+            }
+            verify_result = verifier.run(payload, verify_context)
+            verify_usage = verify_result.usage
+            verification = normalize_verification(
+                verify_result.final,
+                payload["acceptance_checks"],
+                verify_result.tool_events,
+            )
+        except Exception as exc:  # noqa: BLE001
+            verification_error = self._redact(exc)
+            verification = normalize_verification(
+                {},
+                payload["acceptance_checks"],
+                [],
+                error=f"独立验收 Agent 未能完成验收：{verification_error}",
+            )
+
+        checks: list[dict] = []
+        for item in verification.get("checks") or []:
+            checks.append(
+                {
+                    "acceptance_id": str(item.get("acceptance_id") or ""),
+                    "item": str(item.get("item") or "验收项"),
+                    "passed": bool(item.get("passed")),
+                    "error": self._redact(item.get("error"))[:1000],
+                    "evidence": self._redact(item.get("evidence"))[:1000],
+                    "tool_evidence": self._compact_tool_evidence(
+                        item.get("tool_evidence")
+                    ),
+                }
+            )
+        passed = bool(verification.get("passed")) and bool(checks)
+        if not passed and checks and all(item["passed"] for item in checks):
+            checks.append(
+                {
+                    "acceptance_id": "",
+                    "item": "独立验收结论",
+                    "passed": False,
+                    "error": self._redact(
+                        verification.get("summary") or "独立验收未通过。"
+                    )[:1000],
+                    "evidence": "",
+                }
+            )
+        duration_ms = int((time.perf_counter() - started) * 1000)
+
+        changed: list[str] = []
+        try:
+            changed = workspace.changed_files()
+        except Exception:  # noqa: BLE001
+            changed = []
+        commit: dict = {}
+        if passed:
+            try:
+                commit = workspace.commit(
+                    f"task {payload['id']}: {payload['name']}"
+                )
+            except Exception as exc:  # noqa: BLE001
+                commit = {"ok": False, "error": self._redact(exc)}
+
+        usage: dict[str, int] = {}
+        for source in (agent_result.usage, verify_usage):
+            if not isinstance(source, dict):
+                continue
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                value = source.get(key)
+                if isinstance(value, (int, float)):
+                    usage[key] = usage.get(key, 0) + int(value)
+
+        error = ""
+        if not checks:
+            error = self._redact(
+                verification.get("summary") or "独立验收未返回结果。"
+            )[:1000]
+        return {
+            "summary": self._redact(agent_result.summary)[:4000],
+            "output": self._redact((agent_result.final or {}).get("notes"))[:4000],
+            "artifacts": changed,
+            "checks": checks,
+            "error": error,
+            "needs_human": False,
+            "agent": str(task.get("agent_name") or task.get("agent") or ""),
+            "duration_ms": duration_ms,
+            "mode": "agent",
+            "verified": passed,
+            "verification": {
+                "passed": passed,
+                "summary": self._redact(verification.get("summary"))[:2000],
+                "checks": checks,
+                "error": verification_error[:1000],
+            },
+            "checkpoint": str(commit.get("commit") or ""),
+            "checkpoint_error": (
+                ""
+                if commit.get("ok", True)
+                else self._redact(commit.get("error"))[:1000]
+            ),
+            "usage": usage,
+        }

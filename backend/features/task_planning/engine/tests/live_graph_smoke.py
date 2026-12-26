@@ -2,8 +2,6 @@
 
 import argparse
 import json
-import os
-import subprocess
 import sys
 import zipfile
 from dotenv import load_dotenv
@@ -15,6 +13,7 @@ from graph_fixture import ROOT, sample
 MODULE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE_ROOT))
 from taskplan_service.graph_api import package
+from taskplan_service.graph_documents import verify
 from taskplan_service.graph_workflow import Workflow, initial
 
 
@@ -33,34 +32,19 @@ def check_export(state, folder):
     )
     assert test["plan"]["tasks"] == state["graph"]["tasks"]
     assert test["plan"]["dependencies"] == state["graph"]["dependencies"]
-    archive = folder / "openspec.zip"
+    archive = folder / "task-plan.zip"
     archive.write_bytes(package(test["plan"]))
+    prefix = f"task-plan/{test['plan']['metadata']['plan_id']}/"
     with zipfile.ZipFile(archive) as z:
+        names = set(z.namelist())
+        assert prefix + "TaskPlan.json" in names
+        assert prefix + "tasks.md" in names and prefix + "orchestration.md" in names
+        assert prefix + sample()["source_name"] in names
         z.extractall(folder)
-    change = state["source"]["change_id"]
-    cli = ROOT / "node_modules/@fission-ai/openspec/bin/openspec.js"
-
-    def run(*args):
-        env = dict(os.environ, OPENSPEC_TELEMETRY="0", CI="1", NO_COLOR="1")
-        result = subprocess.run(
-            ["node", str(cli), *args, "--json"],
-            cwd=folder,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            env=env,
-            timeout=20,
-            check=True,
-        )
-        return json.loads(result.stdout)
-
-    valid = run("validate", change, "--type", "change", "--strict", "--no-interactive")
-    assert valid["items"][0]["valid"]
-    apply = run("instructions", "apply", "--change", change)
-    assert apply["progress"]["total"] == len(test["plan"]["tasks"])
+    exported = json.loads((folder / "task-plan" / test["plan"]["metadata"]["plan_id"] / "TaskPlan.json").read_text(encoding="utf-8"))
+    verify(exported)
     report = {
-        "strict": valid,
-        "progress": apply["progress"],
+        "task_plan": test["plan"]["metadata"]["plan_id"],
         "status": test["status"],
         "confirmed_by_test": True,
         "checks": test["stages"],
@@ -69,7 +53,7 @@ def check_export(state, folder):
     (folder / "checks.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    print("OpenSpec", apply["progress"], "export", folder)
+    print("task-plan", test["plan"]["metadata"]["plan_id"], "export", folder)
 
 
 def main():

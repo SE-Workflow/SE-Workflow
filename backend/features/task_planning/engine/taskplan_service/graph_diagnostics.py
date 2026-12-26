@@ -5,7 +5,7 @@ from collections import defaultdict, deque
 from graphlib import CycleError, TopologicalSorter
 from math import fsum
 
-from .openspec_input import digest, requires_release
+from .design_input import digest, requires_release
 from .stage_flow import CLOSING, map_task_stages
 
 QA = CLOSING | {"test_plan_design"}
@@ -86,15 +86,31 @@ class GraphIndex:
                         self.required[a, b].add(item)
         for key in sorted(seen, key=lambda x: tuple(v or "" for v in x)):
             a, b, output, item = key
-            if output not in self.tasks[a].get("deliverables", []) or item not in self.tasks[b].get(
-                "task_inputs", []
-            ):
+            pred_deliverables = self.tasks[a].get("deliverables", [])
+            succ_inputs = self.tasks[b].get("task_inputs", [])
+            missing_output = output not in pred_deliverables
+            missing_input = item not in succ_inputs
+            if missing_output or missing_input:
+                reasons = []
+                if missing_output:
+                    in_outputs = output in self.tasks[a].get("task_outputs", [])
+                    hint = "（仅出现在 task_outputs，须改用 deliverables 逐字元素）" if in_outputs else ""
+                    avail = "、".join(pred_deliverables[:6]) or "无"
+                    reasons.append(
+                        f"predecessor_deliverable「{output}」不在 {a}.deliverables 中{hint}（可选：{avail}）"
+                    )
+                if missing_input:
+                    avail_in = "、".join(succ_inputs[:6]) or "无"
+                    reasons.append(
+                        f"successor_input「{item}」不在 {b}.task_inputs 中（可选：{avail_in}）"
+                    )
                 self.errors.append(
                     (
                         "INVALID_HANDOFF",
                         "handoff",
                         [a, b],
-                        f"{a} → {b} 方向或交接错误，交付物 {output} 与输入 {item} 须分别逐字存在",
+                        f"{a} → {b} 方向或交接错误，交付物 {output} 与输入 {item} 须分别逐字存在："
+                        + "；".join(reasons),
                         ["mismatch", a, b, output, item],
                     )
                 )
@@ -135,9 +151,20 @@ class GraphIndex:
                         )
                     )
 
+    def format_errors(self, limit=20):
+        if not self.errors:
+            return ""
+        if len(self.errors) == 1:
+            return self.errors[0][3]
+        shown = self.errors[:limit]
+        lines = [f"{idx}. {err[3]}" for idx, err in enumerate(shown, 1)]
+        rest = len(self.errors) - len(shown)
+        suffix = f"\n…另有 {rest} 项错误" if rest > 0 else ""
+        return f"共 {len(self.errors)} 项依赖与交接错误：\n" + "\n".join(lines) + suffix
+
     def validate(self):
         if self.errors:
-            raise ValueError(self.errors[0][3])
+            raise ValueError(self.format_errors())
         return self.order, self.pred
 
     def path(self, src, dst, *, indirect=False):

@@ -5,69 +5,11 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from taskplan_service import service
 from taskplan_service.api import create_app
-from taskplan_service.taskplan import approve_taskplan, verify_delivery_manifest
-from taskplan_service.taskplan_schema import validate_taskplan
-from spec2plan.pipeline import GenerationOptions
-
-SPEC = """# 登录设计
-
-## 需求
-
-- FR-001 系统必须支持邮箱登录，并在成功后返回会话 Cookie。
-验收：登录成功返回 200 且包含会话 Cookie。
-"""
-
-CONTRACT = {
-    "requirements": {
-        "FR-001": [
-            {
-                "text": "登录成功返回 200 且包含会话 Cookie",
-                "method": "Test",
-                "commands": ["pytest tests/test_auth.py -q"],
-                "probes": ["harness/login.ok"],
-            }
-        ]
-    }
-}
+from taskplan_service.graph_contract import schema
 
 
-def test_generate_and_validate_are_standalone() -> None:
-    bundle = service.generate_from_spec(
-        SPEC,
-        project_name="独立登录规格",
-        source_name="login.md",
-    )
-    plan = bundle.task_plan
-    validate_taskplan(plan)
-    assert plan["tasks"]
-    assert plan["documents"]["tasks_md"]
-    assert plan["validation_result"]["acceptance_total"] >= 1
-    assert plan["validation_result"]["passed"] is True
-    assert verify_delivery_manifest(plan)["valid"] is True
-
-
-def test_manual_approval_preserves_audit_and_execution_gate() -> None:
-    bundle = service.generate_from_spec(
-        SPEC,
-        project_name="独立契约",
-        source_name="contract.md",
-        options=GenerationOptions(acceptance_contract=CONTRACT),
-    )
-    plan = bundle.task_plan
-    assert plan["validation_result"]["execution_ready"] is False
-    approved = approve_taskplan(
-        plan,
-        reviewer="reviewer",
-        scope="预发单批次",
-    )
-    assert approved["validation_result"]["execution_ready"] is True
-    assert approved["validation_result"]["approval"]["reviewer"] == "reviewer"
-    assert verify_delivery_manifest(approved)["valid"] is True
-
-
-def test_api_runs_without_studio_and_approves_plan() -> None:
+def test_standalone_api_exposes_only_m5_v2() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         app = create_app(
             testing=True,
@@ -75,16 +17,24 @@ def test_api_runs_without_studio_and_approves_plan() -> None:
             settings_dir=Path(tmp) / "settings",
         )
         client = app.test_client()
-        response = client.post(
-            "/api/v1/task-plans/from-spec",
-            json={"spec_text": SPEC, "acceptance_contract": CONTRACT},
+        health = client.get("/api/v1/health")
+        assert health.status_code == 200
+        assert health.get_json()["data"]["engine"] == "spec2plan-m5-v2"
+        assert client.get("/api/v1/task-plans/schema").get_json() == schema()
+        assert client.post("/api/v1/task-plans/from-spec", json={}).status_code == 404
+        assert client.post("/api/v1/task-plans/generate", json={}).status_code == 404
+
+
+def test_standalone_workflow_input_gate_without_studio() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        app = create_app(
+            testing=True,
+            data_dir=Path(tmp) / "data",
+            settings_dir=Path(tmp) / "settings",
         )
-        assert response.status_code == 200, response.get_json()
-        plan = response.get_json()["data"]["task_plan"]
-        assert plan["validation_result"]["passed"] is True
-        approved = client.post(
-            f"/api/v1/task-plans/{plan['plan_id']}/approve",
-            json={"reviewer": "qa", "scope": "预发"},
+        response = app.test_client().post(
+            "/api/v1/task-plans/workflows",
+            json={"spec_text": "# Demo\n## 需求\n- FR-001 必须记录请求。\n验收：返回编号。"},
         )
-        assert approved.status_code == 200, approved.get_json()
-        assert approved.get_json()["data"]["execution_ready"] is True
+        assert response.status_code == 422
+        assert response.get_json()["data"]["problem"]["stage_id"] == "input"

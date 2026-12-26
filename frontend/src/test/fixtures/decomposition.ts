@@ -29,5 +29,5 @@ export const decompositionContextFixture: DecompositionContext = {
   request_id: 'a'.repeat(32),
   manual_url: '/tools/planner?manual=1',
   source_url: '/requirements#run-1234567890abcdef1234567890abcd',
-  generate_url: '/api/planner/decomposition',
+  workflow_url: '/api/v1/task-plans/workflows',
 }

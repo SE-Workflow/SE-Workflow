@@ -480,7 +480,7 @@ def test_arithmetic_explicit_gates(arithmetic):
         message="补回 ENV → ACCEPT",
     )
     for revision in (2, 3):
-        with replies(REVIEW, dict(REVIEW, items=[item])):
+        with replies(dict(REVIEW, items=[item])):
             state = Workflow(model=model(), test=True, extra_agents=extra).run(
                 initial(state, request), request, state
             )
@@ -661,3 +661,19 @@ def test_old_qa_and_redundancy_snapshots_still_verify():
     plan["diagnostics"]["warnings"][0]["evidence"] = "伪造旧证据"
     with pytest.raises(ValueError, match="图诊断"):
         verify(plan)
+
+
+def test_dag_validate_reports_all_handoff_errors_with_deliverable_hints():
+    g = graph()
+    # Error 1: predecessor_deliverable only in task_outputs, not in deliverables
+    g["tasks"][0]["task_outputs"].append("仅在输出中的简称")
+    g["dependencies"][0]["predecessor_deliverable"] = "仅在输出中的简称"
+    # Error 2: missing edge for matching deliverable -> task_input
+    g["dependencies"].pop()
+    with pytest.raises(ValueError) as exc_info:
+        dag(g)
+    msg = str(exc_info.value)
+    assert "共 2 项依赖与交接错误" in msg
+    assert "仅出现在 task_outputs" in msg
+    assert "可选：" in msg
+    assert "缺少前置交付物" in msg

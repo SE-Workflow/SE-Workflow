@@ -16,11 +16,20 @@ from .granularity import PRESETS
 from .graph_contract import EdgeRefRepairBatch, Graph, Review, ReviewItem, Task, Text, parse
 from .task_refinement import Batch
 from .model_routing import ModelRoutingStore
-from .openspec_input import require
+from .design_input import require
+from .blocking_repair import REPAIR_PROMPT, RepairProposal
+from .staged_generation import (
+    CROSS_EDGES_PROMPT,
+    MODULE_SLICE_PROMPT,
+    SKELETON_PROMPT,
+    CrossModuleEdges,
+    GraphSkeleton,
+    ModuleTaskSlice,
+)
 
 
 class SemanticReviewItem(ReviewItem):
-    """Specification references can include Unicode headings and OpenSpec paths."""
+    """Specification references can include Unicode headings and SDD module paths."""
 
     nodes: list[Text] = Field(default_factory=list, description="原规格中的需求、场景或设计引用")
 
@@ -44,8 +53,10 @@ PROMPTS = {
     "spec_semantic_review": """独立审查设计能否实现每个需求，检查相互冲突、不可测验收、异常和边界、缺失设计、功能与非功能约束及模糊占位。
 如提供 items，item_id 用 R1、R2 等编号，nodes 填原文中的需求、场景或设计引用，可含中文和路径分隔符，无适用引用时填空数组。不要填写 filtered_items 或人工裁决。
 审查当前规格能否据此分解、实施和验证。对照 originals 全文核实索引中的摘要、共享判据和不同操作阶段。SDD-LOCAL 是未编号原文的本地索引。
-区分规划时缺失的必要决策与执行阶段的前置交付物。后者有明确的获取方式、完成时点、通过标准和未满足时的处置时，列入 warnings 并指出依赖，不得当作已完成。缺少可执行判据或确实冲突仍须阻塞。
-仅将给定范围内无法实施或验证的实质性缺口列为阻塞，每条写明原文编号、影响及最小补充内容。合理的测试替身可用于异常注入。不要假设规格外的新业务要求，非阻塞建议放 warnings。检查的是规格本身，不要要求提前提供任务图。""",
+阻塞判定必须能引用原文编号或原文引用（需求、验收或 DES 模块）证明存在以下实质性缺陷之一：1）两个及以上规范性要求、设计或验收直接矛盾，按字面无法同时满足；2）某条验收在声明的技术选型与架构下没有可执行判据或注定不可验证；3）核心功能、接口或数据流缺失，导致某项需求无法实施；4）用 TBD/待补充/待确认占位替代了会改变需求或验收语义的关键行为决策。
+以下实现级细节只放 warnings，不得列为 blocker：具体超时秒数、字段或响应体的精确命名与布局、非关键错误码的细粒度映射、页面挂载点或函数签名、请求头格式细节、输入长度与字符集、测试工具补充等；实现阶段可以合理且一致地局部确定，不改变需求与验收语义。原文已列为“待确认”的条目，不影响需求可实现性和验收可验证性时也只作为 warning；只有它造成上述实质性矛盾或无法验证时才阻塞。
+区分规划时缺失的必要决策与执行阶段的前置交付物。后者有明确的获取方式、完成时点、通过标准和未满足时的处置时，列入 warnings 并指出依赖，不得当作已完成。
+仅将真正无法实施或验证的实质性缺口列为 blocker，每条写明原文编号、影响及最小补充内容。合理的测试替身、桩、异常注入和可控时钟属于可执行判据，不得仅以测试客户端限制为由阻塞；只有声明的测试技术栈与验收要求存在无法弥补的能力缺口时才阻塞。不要假设规格外的新业务要求，非阻塞建议放 warnings。检查的是规格本身，不要要求提前提供任务图。passed 仅取决于是否存在实质性 blocker，不得把 warnings 或可由实现局部确定的细节升级为阻塞。""",
     "task_graph_review": """独立审查完整任务图。按需求和场景逐项核对是否真的实现和验证，逐字引文是否相关，
 是否有遗漏或重复、无依据依赖、逆向或遗漏的必要依赖、估算/角色/资源不合理。指出受影响任务 ID、证据和具体修复方法。
 review_context.diagnostics 提供指标和结构提醒，按 fingerprint 去重。不得仅凭提醒升级为阻塞，不要为补齐阶段制造任务。
@@ -92,8 +103,10 @@ owner_role 和 suggested_agent 必须取自 agents 目录。资源要求列出�
 若 options.project_agents 非空，仅从项目团队中选择执行者。可用 mandatory_skills 列出跨角色执行必须全部具备的专业技能，未填时按 required_skills 全部专业技能判断。preferred_skills 仅用于合格人选排序。不得用 implementation 等通用词作为转派依据。
 owner_role 是主责，suggested_agent 是该角色的首选执行者。eligible_agents 默认留空，仅在明确指定合格候选人时填写，须含首选且不重复。独立测试、安全和发布不得分担给开发角色，开发也不得占用这些独立角色。
 区分工作量和工期，给出有理由的乐观、最可能、悲观人日和置信度 0 到 1，乐观 ≤ 估算 ≤ 悲观。
-仅在后置输入实际需要前置交付物时给出 FS 边。predecessor_deliverable 逐字复制前置任务的 deliverables 元素，不能只出现在 task_outputs 中。successor_input 逐字复制后置任务的 task_inputs 元素。
+仅在后置输入实际需要前置交付物时给出 FS 边。predecessor_deliverable 逐字复制前置任务的 deliverables 元素，不能只出现在 task_outputs 中。successor_input 逐字复制后置任务的 task_inputs 元素。凡是后置任务的 task_inputs 与前置任务的 deliverables 逐字相同的每一项，都必须各自建立一条对应的依赖边。
 每个任务和依赖都要给出 source_refs。只可逐字摘取 originals 内对应文件中的唯一连续原文，保留空格、标点、语言，不能用重写、翻译或合成文档。
+quote 必须在全文恰好出现一次；短句重复时须连同前后紧邻的原文摘取更长唯一片段，不得依赖行号区分重复文本。
+source_refs 数组的每个元素都必须是引用对象（source_file、section、heading_path、line、quote、source_type），严禁把任务对象、下一个任务内容或说明文字放入 source_refs。
 文件路径为 originals 的完整键。无标题时 section 和 heading_path 使用文件名。行号从 1 开始。start/end 由服务端定位，可省略。
 有 prior 或反馈时按修改说明返回完整修订图，保留无需修改的任务和 ID。请精简字段内容和逐字引文长度，避免响应超长触发 model_truncated。"""
     + DECOMPOSITION_RULES
@@ -141,13 +154,19 @@ def _finite(number):
     return value
 
 
+class WorkflowCancelled(Exception):
+    """Raised at safe checkpoints when an in-flight workflow has a cancel intent."""
+
+
 class GraphModel:
-    def __init__(self, routing=None):
+    def __init__(self, routing=None, *, cancel_check=None, cancel_event=None):
         self.routing = routing or ModelRoutingStore()
+        self.cancel_check = cancel_check
+        self.cancel_event = cancel_event
 
     def refinement_budget(self):
         provider = self.routing.resolve("task_graph_revision")
-        return output_token_limit(provider.get("max_tokens", 8192))
+        return output_token_limit(provider.get("max_tokens", 65536))
 
     def request(
         self,
@@ -160,21 +179,44 @@ class GraphModel:
         repair_task=None,
         repair_edge_refs=None,
         review_context=None,
+        repair_context=None,
+        staged_mode=None,
+        staged_context=None,
         progress=lambda: None,
     ):
         source = state["source"]
         review = purpose in PROMPTS
+        repair = purpose == "blocking_repair"
         contract = Review if review else Graph
         if purpose == "spec_semantic_review":
             contract = SemanticReview
         prompt = PROMPTS.get(purpose)
+        if repair:
+            require(repair_context is not None, "缺少阻塞修复上下文")
+            contract = RepairProposal
+            prompt = REPAIR_PROMPT
         if review_context and review_context["review_mode"] == "incremental":
             prompt += INCREMENTAL_REVIEW
-        if not review and refinement is None and repair_task is None and repair_edge_refs is None:
+        if (
+            not review
+            and not repair
+            and staged_mode is None
+            and refinement is None
+            and repair_task is None
+            and repair_edge_refs is None
+        ):
             level = source["options"].get("granularity", "medium")
             prompt = GRAPH_PROMPT.format(**PRESETS[level], guidance=GUIDANCE[level])
             if purpose == "task_graph_revision" and isinstance(feedback, dict):
                 prompt += AUTO_REVISION_PROMPT
+        if staged_mode is not None:
+            staged_contracts = {
+                "skeleton": (GraphSkeleton, SKELETON_PROMPT),
+                "module_slice": (ModuleTaskSlice, MODULE_SLICE_PROMPT + DECOMPOSITION_RULES),
+                "cross_edges": (CrossModuleEdges, CROSS_EDGES_PROMPT),
+            }
+            require(staged_mode in staged_contracts, f"未知分阶段生成模式 {staged_mode}")
+            contract, prompt = staged_contracts[staged_mode]
         if refinement is not None:
             require(purpose == "task_graph_revision", "局部拆分须使用任务图修订路由")
             contract, prompt = Batch, REFINE_PROMPT
@@ -185,6 +227,7 @@ class GraphModel:
             contract = Task
             prompt = """只修正 repair_task 中 feedback 指出的追溯、引文、角色或估算错误，输出一个完整的任务对象。
 保持编号、模块、工作包、父任务、输入、交付物和资源不变。保留原有有效需求与验收编号。只引用 originals 连续原文。
+source_refs 的 quote 必须逐字连续摘自对应原文，禁止改写、压缩、拼接或省略标点；quote 必须在全文中恰好出现一次，短句重复时连同前后原文摘取更长唯一片段，不能用行号 1 占位。每个来源引用应是与任务职责相关的完整原句。
 角色和 Agent 须符合 agents。三点估算单调且有依据。"""
         if repair_edge_refs is not None:
             require(
@@ -192,11 +235,12 @@ class GraphModel:
                 "依赖引文修复须单独使用修订路由",
             )
             contract = EdgeRefRepairBatch
-            prompt = """只修复 repair_edge_refs 列出的错误引文。按上下游任务与交接语义，仅从对应 candidates 的上下文摘取原文。
+            prompt = """只修复 repair_edge_refs 列出的错误引文。读取 originals 中对应文件的完整原文，按上下游任务与交接语义，仅从原文摘取唯一连续原句。
 每条边恰好返回一次，原样保留 edge_index、source_task_id、target_task_id。严禁改变端点、交付物、输入、原因或交接映射。
-按错误顺序逐条返回等量 source_refs，保留文件名，优先选唯一连续完整原句，重复时给出准确 line（从 1 开始）和完整 heading_path。
+按错误顺序逐条返回等量 source_refs，保留文件名，优先选唯一连续完整原句。quote 必须在整篇原文件中恰好出现一次（含标点与空格）；若短句重复，必须从 candidates 的上下文或原文中连同前后紧邻文字摘取更长唯一片段，不得原样返回重复短句，也不得以 line=1 占位。
+line 填该唯一引文在原文中的真实行号（从 1 开始）；heading_path 为包含该引文的完整标题链（从文档标题到当前小节）。
 不得猜测或默认选首项，不得输出任务或其他字段。"""
-        elif not review and source["design_links"]:
+        elif not review and not repair and source["design_links"]:
             prompt += """
 按 design_links 逐项核对：任务的每条需求至少绑定一项对应设计，design_ids 只含本任务需求对应的设计。
 跨模块调用用依赖边表达。原有有效的设计编号须保留，移除与本任务全部需求均无关的设计编号。
@@ -208,8 +252,14 @@ class GraphModel:
             + "\n"
             + json.dumps(contract.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
         )
-        if repair_edge_refs is not None:
-            data = {"repair_edge_refs": repair_edge_refs}
+        if repair:
+            data = repair_context
+        elif repair_edge_refs is not None:
+            data = {
+                "repair_edge_refs": repair_edge_refs,
+                "originals": source["files"],
+                "scope": source["scope"],
+            }
         else:
             data = {
                 "requirements": source["requirements"],
@@ -233,6 +283,8 @@ class GraphModel:
                 data["graph" if review else "prior"] = graph
             if refinement is not None:
                 data["refinement"] = refinement
+            if staged_context is not None:
+                data["staged_context"] = staged_context
         messages = [
             {"role": "system", "content": system},
             {
@@ -264,14 +316,23 @@ class GraphModel:
             ):
                 raise ValueError("已开启 LLM_MOCK_MODE，正式任务图禁止使用模拟数据，请关闭后重试")
             progress()
-            budget = output_token_limit(provider.get("max_tokens", 8192))
+            if self.cancel_check:
+                self.cancel_check()
+            budget = output_token_limit(provider.get("max_tokens", 65536))
+            chat_kwargs = {
+                "max_tokens": budget,
+                "temperature": provider.get("temperature", 0.2),
+                "timeout_seconds": provider.get("timeout_seconds", 600),
+            }
+            if self.cancel_event is not None:
+                chat_kwargs["cancel_event"] = self.cancel_event
             result = chat_completion(
                 provider,
                 messages,
-                max_tokens=budget,
-                temperature=provider.get("temperature", 0.2),
-                timeout_seconds=provider.get("timeout_seconds", 120),
+                **chat_kwargs,
             )
+            if self.cancel_check:
+                self.cancel_check()
             secret = provider.get("api_key")
             if secret and secret in json.dumps(result, ensure_ascii=False):
                 raise ValueError("服务响应含敏感信息，已阻断保存")
@@ -300,9 +361,22 @@ class GraphModel:
                 require(not data["adjudication"], "模型不得提供人工裁决")
                 if purpose == "spec_semantic_review":
                     _summarize_semantic_items(data)
+            elif repair:
+                data = parse(contract, data)
             call["status"] = "passed"
             return data
+        except WorkflowCancelled:
+            call.update(status="cancelled", error="cancelled")
+            raise
         except Exception as exc:
+            if (
+                isinstance(exc, LLMError)
+                and exc.code == "model_cancelled"
+            ) or (self.cancel_event is not None and self.cancel_event.is_set()):
+                call.update(status="cancelled", error="cancelled")
+                if self.cancel_check:
+                    self.cancel_check()
+                raise WorkflowCancelled() from exc
             code = getattr(exc, "code", type(exc).__name__)
             call.update(status="failed", error=code)
             if isinstance(exc, LLMError) and code == "model_http":

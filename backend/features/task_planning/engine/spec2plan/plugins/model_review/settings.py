@@ -29,6 +29,8 @@ from .client import MAX_OUTPUT_TOKENS, LLMError, chat_completion, output_token_l
 # 兼容旧版本地设置文件和已加密 API Key 的 AAD；不是产品名，改名会导致旧密文无法解密。
 FORMAT = "specflow-model-settings-v1"
 MAX_PROVIDERS = 20
+DEFAULT_PROVIDER_MAX_TOKENS = 16384
+DEFAULT_PROVIDER_TIMEOUT_SECONDS = 300
 PROVIDER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 RESERVED_PROVIDER_IDS = {"deterministic", "env"}
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -269,8 +271,8 @@ class ModelSettingsStore:
             "api_key_enc": self._encrypt(row["api_key"]) if row.get("api_key") else "",
             "json_mode": bool(row.get("json_mode", True)),
             "temperature": float(row.get("temperature", 0.2)),
-            "max_tokens": int(row.get("max_tokens", 4096)),
-            "timeout_seconds": int(row.get("timeout_seconds", 120)),
+            "max_tokens": int(row.get("max_tokens", DEFAULT_PROVIDER_MAX_TOKENS)),
+            "timeout_seconds": int(row.get("timeout_seconds", DEFAULT_PROVIDER_TIMEOUT_SECONDS)),
         }
 
     def _decode_record(self, row: Any) -> dict[str, Any]:
@@ -301,8 +303,8 @@ class ModelSettingsStore:
             "api_key": api_key,
             "json_mode": bool(row.get("json_mode", True)),
             "temperature": float(row.get("temperature", 0.2)),
-            "max_tokens": int(row.get("max_tokens", 4096)),
-            "timeout_seconds": int(row.get("timeout_seconds", 120)),
+            "max_tokens": int(row.get("max_tokens", DEFAULT_PROVIDER_MAX_TOKENS)),
+            "timeout_seconds": int(row.get("timeout_seconds", DEFAULT_PROVIDER_TIMEOUT_SECONDS)),
         }
 
     # ------------------------------------------------------------------ state
@@ -405,8 +407,8 @@ class ModelSettingsStore:
             "api_key": api_key,
             "json_mode": os.environ.get("LLM_JSON_MODE", "1").strip() not in {"0", "false", "False"},
             "temperature": float(os.environ.get("LLM_TEMPERATURE", "0.2") or 0.2),
-            "max_tokens": output_token_limit(int(os.environ.get("LLM_MAX_TOKENS") or 8192)),
-            "timeout_seconds": int(os.environ.get("LLM_TIMEOUT", "120") or 120),
+            "max_tokens": output_token_limit(int(os.environ.get("LLM_MAX_TOKENS") or 65536)),
+            "timeout_seconds": int(os.environ.get("LLM_TIMEOUT", "600") or 600),
         }
 
     def view(self) -> dict[str, Any]:
@@ -494,14 +496,14 @@ class ModelSettingsStore:
                 json_mode = bool(row.get("json_mode", True))
                 try:
                     temperature = float(row.get("temperature", 0.2))
-                    max_tokens = int(row.get("max_tokens", 4096))
-                    timeout_seconds = int(row.get("timeout_seconds", 120))
+                    max_tokens = int(row.get("max_tokens", DEFAULT_PROVIDER_MAX_TOKENS))
+                    timeout_seconds = int(row.get("timeout_seconds", DEFAULT_PROVIDER_TIMEOUT_SECONDS))
                 except (TypeError, ValueError) as exc:
                     raise ModelSettingsError(400, "invalid_model_options", "模型参数必须是数字。") from exc
                 if not 0.0 <= temperature <= 2.0 or not 1 <= max_tokens <= MAX_OUTPUT_TOKENS:
                     raise ModelSettingsError(400, "invalid_model_options", "temperature 或 max_tokens 超出范围。")
-                if not 5 <= timeout_seconds <= 300:
-                    raise ModelSettingsError(400, "invalid_model_options", "timeout_seconds 必须在 5-300 之间。")
+                if not 5 <= timeout_seconds <= 600:
+                    raise ModelSettingsError(400, "invalid_model_options", "timeout_seconds 必须在 5-600 之间。")
                 old = previous.get(provider_id)
                 api_key = ""
                 if row.get("clear_key"):

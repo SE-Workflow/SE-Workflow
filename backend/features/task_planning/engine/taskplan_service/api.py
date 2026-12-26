@@ -1,14 +1,16 @@
-"""Standalone M5 API server.
+"""Standalone M5 V2 API server.
 
 This is a real service, not a Flask blueprint mounted in the Studio process:
 
-    python 05taskplan_project/api_server.py
+    python backend/features/task_planning/engine/api_server.py
     # or, after ``pip install -e ".[api]"``
     spec2plan-api
 
-It exposes the formal OpenSpec workflow, independent version storage,
-provider configuration, purpose routing and V1 compatibility endpoints. It
-does not import ``app.py``, ``engine`` or any Studio-specific storage.
+It exposes only the formal M5 V2 workflow API (``/api/v1/task-plans/workflows``),
+independent version storage, provider configuration and purpose routing. V1
+offline generation endpoints and legacy TaskPlan CRUD endpoints have been
+removed. It does not import ``app.py``, ``engine`` or any Studio-specific
+storage.
 
 Security defaults:
 - bind to 127.0.0.1;
@@ -20,7 +22,6 @@ Security defaults:
 from __future__ import annotations
 
 import argparse
-import copy
 import hmac
 import json
 import logging
@@ -34,6 +35,7 @@ from uuid import uuid4
 
 from flask import Blueprint, Flask, Response, current_app, g, jsonify, request
 from werkzeug.exceptions import HTTPException
+from werkzeug.routing import BaseConverter
 
 from spec2plan.plugins.model_review.client import LLMError, chat_completion
 from spec2plan.plugins.model_review.settings import (
@@ -41,26 +43,14 @@ from spec2plan.plugins.model_review.settings import (
     ModelSettingsError,
     ModelSettingsStore,
 )
-from spec2plan.pipeline import GenerationOptions
 
 from . import service, graph_api
-from .api_store import TaskPlanStore, TaskPlanStoreError
-from .model_advisory import plan_review, spec_insights
 from .model_routing import ModelRoutingError, ModelRoutingStore
-from .taskplan_schema import (
-    GENERATOR_NAME,
-    GENERATOR_VERSION,
-    TASKPLAN_JSON_SCHEMA,
-    TASKPLAN_SCHEMA_VERSION,
-    freeze_taskplan,
-    validate_taskplan,
-)
-from .taskplan import approval_history, approve_taskplan, audit_imported_taskplan
 
 LOGGER = logging.getLogger("taskplan.api")
 API_PREFIX = "/api/v1"
 BODY_LIMIT = 8 * 1024 * 1024
-MAX_SPEC_CHARS = 2_000_000
+TASKPLAN_SCHEMA_VERSION = "2.0.0"
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 PUBLIC_PATHS = {
     API_PREFIX,
@@ -72,11 +62,13 @@ PUBLIC_PATHS = {
     f"{API_PREFIX}/model-presets",
 }
 
-
-class GenerationBusyError(RuntimeError):
-    """Raised when every generation slot is occupied."""
-
 bp = Blueprint("taskplan_api_v1", __name__, url_prefix=API_PREFIX)
+
+
+class _V2PlanIdConverter(BaseConverter):
+    """只匹配 M5 V2 计划号（p + 32 位十六进制），避免把已下线的旧路由名误判成 405。"""
+
+    regex = r"p[0-9a-f]{32}"
 
 
 # ---------------------------------------------------------------------------
@@ -84,10 +76,6 @@ bp = Blueprint("taskplan_api_v1", __name__, url_prefix=API_PREFIX)
 # ---------------------------------------------------------------------------
 def _state() -> dict[str, Any]:
     return current_app.extensions["taskplan_api"]
-
-
-def _store() -> TaskPlanStore:
-    return _state()["store"]
 
 
 def _settings() -> ModelSettingsStore:
@@ -103,13 +91,7 @@ def _api_key() -> str:
 
 
 def _is_loopback() -> bool:
-    """判断浏览器直连地址，不把本机反向代理误判为终端用户。
-
-    默认只信任 ``request.remote_addr``。若部署在 nginx/网关后，必须显式
-    设置 ``TASKPLAN_TRUST_PROXY=1``；可选 ``TASKPLAN_TRUSTED_PROXIES``
-    限定代理地址。收到 X-Forwarded-For 时按最左客户端地址判断，避免
-    代理把远程请求伪装成本机请求。
-    """
+    """判断浏览器直连地址，不把本机反向代理误判为终端用户。"""
     remote = str(request.remote_addr or "")
     if remote not in LOOPBACK:
         return False
@@ -128,14 +110,9 @@ def _is_loopback() -> bool:
         "True",
         "yes",
     }:
-        # 未显式声明代理时，X-Forwarded-For 可能来自恶意客户端，不能放行。
         return False
     trusted = current_app.config.get("TASKPLAN_TRUSTED_PROXIES") or ""
-    trusted_set = {
-        item.strip()
-        for item in str(trusted).split(",")
-        if item.strip()
-    }
+    trusted_set = {item.strip() for item in str(trusted).split(",") if item.strip()}
     if trusted_set and remote not in trusted_set:
         return False
     return client in LOOPBACK
@@ -167,43 +144,11 @@ def _text(value: Any, field: str, *, maximum: int, required: bool = False) -> st
     return result
 
 
-def _int(value: Any, field: str, *, default: int = 0, minimum: int = 0, maximum: int = 10000) -> int:
-    if value in (None, ""):
-        return default
-    if isinstance(value, bool):
-        raise ValueError(f"{field} 必须是整数。")
-    try:
-        result = int(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field} 必须是整数。") from exc
-    if not minimum <= result <= maximum:
-        raise ValueError(f"{field} 必须在 {minimum}-{maximum} 之间。")
-    return result
-
-
-def _expected_revision(payload: dict[str, Any] | None = None) -> int | None:
-    header = str(request.headers.get("If-Match") or "").strip().strip('"')
-    if header:
-        try:
-            return int(header)
-        except ValueError:
-            return -1
-    payload = payload or {}
-    value = payload.get("revision")
-    if value is None and isinstance(payload.get("meta"), dict):
-        value = payload["meta"].get("revision")
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return -1
-
-
-def _same_spec(left: str, right: str) -> bool:
-    return re.sub(r"\s+", " ", str(left or "")).strip() == re.sub(
-        r"\s+", " ", str(right or "")
-    ).strip()
+def _data_dir() -> Path:
+    configured = str(os.environ.get("TASKPLAN_DATA_DIR") or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / ".spec2plan" / "taskplans"
 
 
 # ---------------------------------------------------------------------------
@@ -245,8 +190,7 @@ def _envelope(response):
     path = request.path.rstrip("/") or API_PREFIX
     if path in {f"{API_PREFIX}/openapi.json", f"{API_PREFIX}/docs", f"{API_PREFIX}/task-plans/schema"}:
         return response
-    if response.headers.get("X-Taskplan-Raw") == "1":
-        response.headers.pop("X-Taskplan-Raw", None)
+    if path.endswith("/documents/json"):
         return response
     if response.mimetype != "application/json" or response.status_code == 204:
         return response
@@ -287,118 +231,6 @@ def _log_request(response):
 
 
 # ---------------------------------------------------------------------------
-# payload / generation helpers
-# ---------------------------------------------------------------------------
-def _generation_options(payload: dict[str, Any], *, project_name: str) -> GenerationOptions:
-    acceptance_contract = payload.get("acceptance_contract") or payload.get(
-        "acceptance_map"
-    )
-    verification_plan = payload.get("verification_plan") or payload.get("verification")
-    scope_map = payload.get("scope_map") or payload.get("scope")
-    for field, value in (
-        ("acceptance_contract", acceptance_contract),
-        ("verification_plan", verification_plan),
-        ("scope_map", scope_map),
-    ):
-        if value is not None and not isinstance(value, dict):
-            raise ValueError(f"{field} 必须是 JSON 对象。")
-    max_tasks = _int(payload.get("max_tasks"), "max_tasks", default=120, maximum=500)
-    return GenerationOptions(
-        project=project_name,
-        owner=_text(payload.get("owner"), "owner", maximum=120),
-        approver=_text(payload.get("approver"), "approver", maximum=120),
-        granularity=_text(payload.get("granularity") or "medium", "granularity", maximum=32),
-        max_tasks=max_tasks,
-        acceptance_contract=acceptance_contract,
-        acceptance_contract_label="API acceptance_contract" if acceptance_contract else "",
-        verification_plan=verification_plan,
-        verification_plan_label="API verification_plan" if verification_plan else "",
-        scope_map=scope_map,
-    )
-
-
-def _acquire_generation_slot() -> None:
-    slots: threading.BoundedSemaphore = _state()["generation_slots"]
-    if not slots.acquire(blocking=False):
-        raise GenerationBusyError("generation_busy")
-
-
-def _release_generation_slot() -> None:
-    slots: threading.BoundedSemaphore = _state()["generation_slots"]
-    slots.release()
-
-
-def _generate_from_spec(payload: dict[str, Any], *, spec_text: str, project_name: str, source_name: str):
-    if len(spec_text) > MAX_SPEC_CHARS:
-        raise ValueError(f"spec_text 过长（上限 {MAX_SPEC_CHARS} 字符）。")
-    _acquire_generation_slot()
-    try:
-        return service.generate_from_spec(
-            spec_text,
-            project_name=project_name,
-            source_name=source_name,
-            plan_id=payload.get("plan_id"),
-            options=_generation_options(payload, project_name=project_name),
-        )
-    finally:
-        _release_generation_slot()
-
-
-def _generate_from_handoff(payload: dict[str, Any], *, project_name: str):
-    outer = payload.get("handoff")
-    if isinstance(outer, dict) and isinstance(outer.get("handoff"), dict):
-        handoff = outer["handoff"]
-        spec = outer.get("spec") or payload.get("spec")
-    else:
-        handoff = outer
-        spec = payload.get("spec")
-    if handoff is not None and not isinstance(handoff, dict):
-        raise ValueError("handoff 必须是 JSON 对象或 null。")
-    if not isinstance(spec, dict):
-        raise ValueError("spec 必须是模块 1 的 RequirementsSpec JSON 对象。")
-    _acquire_generation_slot()
-    try:
-        return service.generate_from_handoff(
-            handoff=handoff,
-            spec=spec,
-            project_name=project_name,
-            run_id=_text(payload.get("run_id"), "run_id", maximum=128),
-            plan_id=payload.get("plan_id"),
-            options=_generation_options(payload, project_name=project_name),
-        )
-    finally:
-        _release_generation_slot()
-
-
-def _resolve_provider(payload: dict[str, Any], purpose: str) -> dict[str, Any]:
-    provider_id = _text(payload.get("provider_id"), "provider_id", maximum=64)
-    return _routing().resolve(purpose, provider_id or None)
-
-
-def _review_plan(
-    payload: dict[str, Any],
-    *,
-    plan_id: str,
-    spec_text: str,
-    task_plan: dict[str, Any],
-    persist: bool,
-) -> dict[str, Any]:
-    provider = _resolve_provider(payload, "plan_review")
-    advisory = plan_review(provider, spec_text, task_plan)
-    if persist:
-        _store().add_advisory(plan_id, advisory)
-    return advisory
-
-
-def _model_failure_payload(exc: Exception) -> dict[str, Any]:
-    if isinstance(exc, LLMError):
-        return {"status": "failed", "code": exc.code, "message": exc.message, "advisory": True}
-    if isinstance(exc, (ModelRoutingError, ModelSettingsError)):
-        return {"status": "failed", "code": exc.code, "message": exc.message, "advisory": True}
-    return {"status": "failed", "code": "model_error", "message": str(exc)[:500], "advisory": True}
-
-
-# ---------------------------------------------------------------------------
 # catalog / health / docs
 # ---------------------------------------------------------------------------
 @bp.get("")
@@ -416,13 +248,13 @@ def catalog():
         )
     return jsonify(
         {
-            "name": "Spec2Plan M5 API",
-            "version": "v1",
+            "name": "Spec2Plan M5 V2 API",
+            "version": "v2",
             "base_url": f"{request.url_root.rstrip('/')}{API_PREFIX}",
             "docs": f"{request.url_root.rstrip('/')}{API_PREFIX}/docs",
             "openapi": f"{request.url_root.rstrip('/')}{API_PREFIX}/openapi.json",
             "auth": "X-API-Key" if _api_key() else "none (loopback only)",
-            "model_mode": "provider + purpose routing; advisory calls never mutate the plan",
+            "workflow_api": f"{API_PREFIX}/task-plans/workflows",
             "endpoints": sorted(endpoints, key=lambda item: (item["path"], item["methods"])),
         }
     )
@@ -443,13 +275,12 @@ def health():
         settings_error = str(exc)[:300]
     return jsonify(
         {
-            "status": "ok",
+            "status": "ok" if m5_available else "degraded",
             "version": "2.0.0",
-            "engine": "spec2plan",
+            "engine": "spec2plan-m5-v2",
             "m5_available": m5_available,
             "taskplan_schema_version": TASKPLAN_SCHEMA_VERSION,
-            "workflow_schema_version":"2.0.0",
-            "generator": f"{GENERATOR_NAME}@{GENERATOR_VERSION}",
+            "workflow_schema_version": TASKPLAN_SCHEMA_VERSION,
             "auth": "X-API-Key" if _api_key() else "loopback-only",
             "model_providers": len(model_view.get("providers") or []),
             "active_provider": model_view.get("active_provider"),
@@ -474,18 +305,20 @@ def openapi():
                 "operationId": f"{method.lower()}_{rule.endpoint.replace('.', '_').replace('<', '').replace('>', '')}",
                 "responses": {
                     "200": {"description": "成功"},
+                    "202": {"description": "异步任务或取消意图已受理"},
                     "400": {"description": "请求或契约无效"},
                     "401": {"description": "缺少或错误的 X-API-Key"},
                     "409": {"description": "revision 冲突或计划已存在"},
+                    "422": {"description": "门禁未通过或需要人工确认"},
                     "502": {"description": "模型服务调用失败"},
                 },
             }
     spec = {
         "openapi": "3.1.0",
         "info": {
-            "title": "Spec2Plan M5 API",
-            "version": "1.0.0",
-            "description": "独立任务分解与编排 API：确定性 TaskPlan + 可插拔模型 advisory。",
+            "title": "Spec2Plan M5 V2 API",
+            "version": "2.0.0",
+            "description": "M5 V2 正式任务图工作流 API：任务分解、独立审查、确认排期与冻结发布。",
         },
         "servers": [{"url": API_PREFIX}],
         "components": {
@@ -503,16 +336,16 @@ def openapi():
 def docs():
     return Response(
         """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<title>Spec2Plan M5 API</title>
+<title>Spec2Plan M5 V2 API</title>
 <style>body{font:14px/1.7 system-ui,sans-serif;max-width:1100px;margin:40px auto;padding:0 20px;color:#1e293b}
 code{background:#f1f0ff;padding:2px 6px;border-radius:5px;color:#4f46e5}h1{margin-bottom:4px}
 li{margin:5px 0}.muted{color:#64748b}.box{background:#faf9ff;border:1px solid #e6e2ff;border-radius:10px;padding:16px;margin:18px 0}</style>
-<h1>Spec2Plan M5 API</h1>
-<p class="muted">独立任务分解与编排服务：<code>/api/v1</code></p>
+<h1>Spec2Plan M5 V2 API</h1>
+<p class="muted">独立任务分解与编排服务：<code>/api/v1</code> · 工作流入口 <code>/api/v1/task-plans/workflows</code></p>
 <div class="box">
 <p><b>鉴权</b>：配置 <code>TASKPLAN_API_KEY</code> 后，每个请求加 <code>X-API-Key</code>。未配置时只接受本机请求。</p>
-<p><b>统一响应</b>：<code>{"ok": true, "data": ..., "request_id": "..."}</code>；TaskPlan JSON/Markdown 下载为原始文件。</p>
-<p><b>模型边界</b>：模型只输出 advisory；确定性 TaskPlan、排期、审计和发布门禁不被模型改写。</p>
+<p><b>统一响应</b>：<code>{"ok": true, "data": ..., "request_id": "..."}</code>；工作流 ZIP 下载为原始文件。</p>
+<p><b>唯一入口</b>：M5 V2 工作流；V1 离线生成和旧 TaskPlan CRUD 接口已移除。</p>
 <p><b>OpenAPI</b>：<a href="/api/v1/openapi.json">/api/v1/openapi.json</a></p>
 </div>
 <h2>接口列表</h2><ul id="list"><li>加载中…</li></ul>
@@ -539,9 +372,7 @@ def model_presets():
 
 @bp.get("/task-plans/schema")
 def task_plan_schema():
-    if request.args.get("version")=="2":
-        return jsonify(graph_api.schema())
-    return jsonify(TASKPLAN_JSON_SCHEMA)
+    return jsonify(graph_api.schema())
 
 
 # ---------------------------------------------------------------------------
@@ -579,8 +410,16 @@ def save_model_routing():
 @bp.post("/model-routing/test")
 def test_model_routing():
     payload = _payload()
-    purpose = _text(payload.get("purpose") or "plan_review", "purpose", maximum=64, required=True)
-    provider = _routing().resolve(purpose, _text(payload.get("provider_id"), "provider_id", maximum=64) or None)
+    purpose = _text(
+        payload.get("purpose") or "task_graph_generation",
+        "purpose",
+        maximum=64,
+        required=True,
+    )
+    provider = _routing().resolve(
+        purpose,
+        _text(payload.get("provider_id"), "provider_id", maximum=64) or None,
+    )
     response = chat_completion(
         provider,
         [{"role": "user", "content": "Reply with exactly OK. Do not explain."}],
@@ -602,407 +441,64 @@ def test_model_routing():
 
 
 # ---------------------------------------------------------------------------
-# task plan generation / retrieval
+# task plan catalog (M5 V2 workflows only)
 # ---------------------------------------------------------------------------
 @bp.get("/task-plans")
 def task_plan_catalog():
-    workflows = [dict(plan_id=row["id"],task_plan_id=row["id"],status=row["status"],title=row["title"],
-                      frozen=row["status"] in ("published","test_approved"),schema_version="2.0.0")
-                 for row in graph_api.versions().recent()]
-    return jsonify(workflows + _store().list_plans())
-
-
-@bp.post("/task-plans/from-spec")
-def task_plan_from_spec():
-    payload = _payload()
-    if not graph_api.legacy_preview():
-        return graph_api.from_payload(payload)
-    spec_text = str(
-        payload.get("spec_text")
-        or payload.get("design_spec")
-        or payload.get("spec")
-        or payload.get("text")
-        or ""
-    )
-    if not spec_text.strip():
-        return _error(400, "empty_spec", "spec_text 不能为空。")
-    if len(spec_text) > MAX_SPEC_CHARS:
-        return _error(400, "spec_too_large", f"spec_text 超过 {MAX_SPEC_CHARS} 字符。")
-    source_name = _text(
-        payload.get("source_name") or payload.get("filename") or "spec.md",
-        "source_name",
-        maximum=200,
-        required=True,
-    )
-    project_name = _text(payload.get("project_name"), "project_name", maximum=200)
-    bundle = _generate_from_spec(
-        payload,
-        spec_text=spec_text,
-        project_name=project_name,
-        source_name=source_name,
-    )
-    task_plan = bundle.task_plan
-    plan_id = str(task_plan.get("plan_id") or "")
-    record = _store().create(task_plan, spec_text=spec_text, plan_id=plan_id)
-    warnings = list(bundle.warnings or [])
-    advisory = None
-    if payload.get("model_review"):
-        try:
-            advisory = _review_plan(
-                payload,
-                plan_id=plan_id,
-                spec_text=spec_text,
-                task_plan=task_plan,
-                persist=True,
-            )
-        except Exception as exc:  # advisory must not fail deterministic generation
-            LOGGER.exception("from-spec advisory review failed")
-            advisory = _model_failure_payload(exc)
-            warnings.append(f"模型复核失败：{advisory.get('message')}")
-    record = _store().get_record(plan_id) or record
     return jsonify(
-        {
-            "plan_id": plan_id,
-            "record_revision": record["record_revision"],
-            "task_plan_id": task_plan.get("plan_id"),
-            "stats": {
-                "task_count": len(task_plan.get("tasks") or []),
-                "validation": task_plan.get("validation_result"),
-            },
-            "validation": task_plan.get("validation_result"),
-            "warnings": warnings,
-            "advisory": advisory,
-            "task_plan": task_plan,
-        }
+        [
+            {
+                "plan_id": row["id"],
+                "task_plan_id": row["id"],
+                "status": row["status"],
+                "title": row["title"],
+                "frozen": row["status"] in ("published", "test_approved"),
+                "schema_version": TASKPLAN_SCHEMA_VERSION,
+            }
+            for row in graph_api.versions().recent()
+        ]
     )
 
 
-@bp.post("/task-plans/from-handoff")
-@bp.post("/task-plans/generate")
-def task_plan_from_handoff():
-    payload = _payload()
-    if not graph_api.legacy_preview():
-        return graph_api.from_payload(payload)
-    project_name = _text(payload.get("project_name"), "project_name", maximum=200)
-    bundle = _generate_from_handoff(payload, project_name=project_name)
-    task_plan = bundle.task_plan
-    plan_id = str(task_plan.get("plan_id") or "")
-    # Review needs the composed design text. The caller may also pass the
-    # original spec explicitly; otherwise reconstruct it from the handoff.
-    spec_text = str(
-        payload.get("spec_text") or payload.get("design_spec") or ""
-    )
-    if not spec_text and (payload.get("handoff") is not None or payload.get("spec") is not None):
-        try:
-            from .handoff import build_context, compose_spec
-
-            context = build_context(
-                handoff=payload.get("handoff"),
-                spec=payload.get("spec"),
-                project_name=project_name,
-                run_id=_text(payload.get("run_id"), "run_id", maximum=128),
-            )
-            spec_text = compose_spec(context)
-        except Exception:  # review is optional; generation already succeeded
-            spec_text = ""
-    record = _store().create(task_plan, spec_text=spec_text, plan_id=plan_id)
-    warnings = list(bundle.warnings or [])
-    advisory = None
-    if payload.get("model_review"):
-        try:
-            advisory = _review_plan(
-                payload,
-                plan_id=plan_id,
-                spec_text=spec_text,
-                task_plan=task_plan,
-                persist=True,
-            )
-        except Exception as exc:
-            LOGGER.exception("from-handoff advisory review failed")
-            advisory = _model_failure_payload(exc)
-            warnings.append(f"模型复核失败：{advisory.get('message')}")
-    record = _store().get_record(plan_id) or record
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "record_revision": record["record_revision"],
-            "task_plan_id": task_plan.get("plan_id"),
-            "validation": task_plan.get("validation_result"),
-            "warnings": warnings,
-            "advisory": advisory,
-            "task_plan": task_plan,
-        }
-    )
-
-
-@bp.post("/task-plans/import")
-def task_plan_import():
-    payload = _payload()
-    task_plan = payload.get("task_plan")
-    if not isinstance(task_plan, dict):
-        return _error(400, "invalid_task_plan", "请求体需要包含 task_plan 对象。")
-    plan = copy.deepcopy(task_plan)
-    validate_taskplan(plan)
-    # 导入不采信客户端审计结论/人工放行：服务端重算后再落库。
-    audit_imported_taskplan(plan)
-    record = _store().create(plan, spec_text=str(payload.get("spec_text") or ""))
-    return jsonify(
-        {
-            "plan_id": plan["plan_id"],
-            "record_revision": record["record_revision"],
-            "task_plan_id": plan.get("plan_id"),
-            "validation": plan.get("validation_result"),
-        }
-    )
-
-
-@bp.post("/task-plans/validate")
-def task_plan_validate():
-    payload = _payload()
-    task_plan = payload.get("task_plan")
-    if not isinstance(task_plan, dict):
-        return _error(400, "invalid_task_plan", "请求体需要包含 task_plan 对象。")
-    plan = copy.deepcopy(task_plan)
-    validate_taskplan(plan)
-    return jsonify({"valid": True, "task_plan": plan})
-
-
-@bp.get("/task-plans/<plan_id>")
+@bp.get("/task-plans/<v2plan:plan_id>")
 def task_plan_read(plan_id: str):
-    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
-    if plan is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-    record = _store().get_record(plan_id)
-    return jsonify({"plan_id": plan_id, "record_revision": (record or {}).get("record_revision"), "task_plan": plan})
+    plan = graph_api.read_plan(plan_id)
+    if not plan:
+        return _error(404, "plan_not_found", "该任务计划不存在或已下线。")
+    return jsonify(plan)
 
 
-@bp.get("/task-plans/<plan_id>/orchestration")
-def task_plan_orchestration(plan_id: str):
-    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
-    if plan is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "revision": plan.get("revision"),
-            "orchestration": plan.get("schedule") or plan.get("orchestration") or {},
-        }
-    )
-
-
-@bp.get("/task-plans/<plan_id>/validation")
-def task_plan_validation(plan_id: str):
-    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
-    if plan is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "revision": plan.get("revision"),
-            "validation_result": plan.get("validation_result") or {},
-        }
-    )
-
-
-@bp.get("/task-plans/<plan_id>/documents/json")
-def task_plan_document_json(plan_id: str):
-    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
-    if plan is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
+@bp.get("/task-plans/<v2plan:plan_id>/documents/<fmt>")
+def task_plan_document(plan_id: str, fmt: str):
+    if fmt not in {"json", "md"}:
+        return _error(400, "invalid_format", "格式只支持 json / md。")
+    state = graph_api.snapshot(plan_id)
+    task_plan = (state or {}).get("plan")
+    if not task_plan:
+        return _error(404, "document_not_found", "该任务计划不存在或尚未生成文档。")
+    documents = task_plan.get("documents") or {}
+    if fmt == "json":
+        data = json.dumps(task_plan, ensure_ascii=False, indent=2)
+        mimetype = "application/json"
+        filename = "TaskPlan.json"
+    else:
+        doc = request.args.get("doc", "tasks")
+        key = "orchestration_md" if doc == "orchestration" else "tasks_md"
+        data = documents.get(key) or ""
+        mimetype = "text/markdown; charset=utf-8"
+        filename = "Orchestration.md" if doc == "orchestration" else "Tasks.md"
+    if not data:
+        return _error(404, "document_not_found", "该计划尚未生成文档。")
     return Response(
-        json.dumps(plan, ensure_ascii=False, indent=2),
-        mimetype="application/json",
-        headers={
-            "Content-Disposition": f'attachment; filename="{plan_id}.json"',
-            "X-Taskplan-Raw": "1",
-        },
+        data,
+        mimetype=mimetype,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
-
-
-@bp.get("/task-plans/<plan_id>/documents/md")
-def task_plan_document_md(plan_id: str):
-    plan = graph_api.read_plan(plan_id) or _store().get_plan(plan_id)
-    if plan is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-    doc = request.args.get("doc", "tasks")
-    if doc not in {"tasks", "orchestration"}:
-        return _error(400, "invalid_document", "doc 只支持 tasks 或 orchestration。")
-    key = "orchestration_md" if doc == "orchestration" else "tasks_md"
-    raw_documents = plan.get("documents")
-    documents = raw_documents if isinstance(raw_documents, dict) else {}
-    content = str(documents.get(key) or "")
-    if not content:
-        return _error(404, "document_not_found", f"计划没有 {key} 文档。")
-    filename = "Orchestration.md" if doc == "orchestration" else "Tasks.md"
-    return Response(
-        content,
-        mimetype="text/markdown",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "X-Taskplan-Raw": "1",
-        },
-    )
-
-
-@bp.get("/task-plans/<plan_id>/advisories")
-def task_plan_advisories(plan_id: str):
-    return jsonify({"plan_id": plan_id, "advisories": _store().get_advisories(plan_id)})
-
-
-@bp.get("/task-plans/<plan_id>/approvals")
-def task_plan_approvals(plan_id: str):
-    """人工放行审计 trail：当前放行结论 + 历史批准/失效记录。"""
-    plan = _store().get_plan(plan_id)
-    if plan is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "revision": plan.get("revision"),
-            "approval": (plan.get("validation_result") or {}).get("approval"),
-            "history": approval_history(plan),
-        }
-    )
-
-
-@bp.post("/task-plans/<plan_id>/review")
-def task_plan_review(plan_id: str):
-    payload = _payload()
-    record = _store().get_record(plan_id)
-    if record is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-    stored_spec = str(record.get("spec_text") or "")
-    requested_spec = str(payload.get("spec_text") or "")
-    if stored_spec and requested_spec.strip() and not _same_spec(stored_spec, requested_spec):
-        return _error(
-            409,
-            "spec_mismatch",
-            "请求中的 spec_text 与该计划保存的规格不一致；请重新生成计划，避免把评审挂到错误版本。",
-        )
-    spec_text = stored_spec or requested_spec
-    if not spec_text.strip():
-        return _error(400, "spec_text_required", "计划没有保存规格正文；请在请求中提供 spec_text。")
-    task_plan = record["task_plan"]
-    advisory = _review_plan(
-        payload,
-        plan_id=plan_id,
-        spec_text=spec_text,
-        task_plan=task_plan,
-        persist=bool(payload.get("persist", True)),
-    )
-    advisory["spec_source"] = "stored" if stored_spec else "request"
-    return jsonify({"plan_id": plan_id, "advisory": advisory, "persisted": bool(payload.get("persist", True))})
-
-
-@bp.post("/task-plans/<plan_id>/approve")
-def task_plan_approve(plan_id: str):
-    payload = _payload()
-    record = _store().get_record(plan_id)
-    if record is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-    task_plan = record["task_plan"]
-    expected = _expected_revision(payload)
-    current = int(task_plan.get("revision") or 1)
-    if expected is not None and expected != current:
-        return _error(409, "revision_conflict", f"TaskPlan 已被修改（当前 revision={current}）。")
-    reviewer = _text(payload.get("reviewer"), "reviewer", maximum=120)
-    scope = _text(payload.get("scope"), "scope", maximum=500)
-    if not reviewer or not scope:
-        return _error(400, "approval_required", "人工放行必须提供 reviewer 和 scope。")
-    task_plan = approve_taskplan(
-        task_plan,
-        reviewer=reviewer,
-        scope=scope,
-        note=str(payload.get("note") or ""),
-        basis=str(payload.get("basis") or ""),
-    )
-    task_plan["revision"] = current + 1
-    record["task_plan"] = task_plan
-    updated = _store().update(record, expected_record_revision=record.get("record_revision"))
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "task_plan": updated["task_plan"],
-            "record_revision": updated["record_revision"],
-            "revision": updated["task_plan"].get("revision"),
-            "execution_ready": bool(
-                (updated["task_plan"].get("validation_result") or {}).get("execution_ready")
-            ),
-            "approval": (updated["task_plan"].get("validation_result") or {}).get("approval"),
-        }
-    )
-
-
-@bp.post("/task-plans/<plan_id>/freeze")
-def task_plan_freeze(plan_id: str):
-    payload = _payload()
-    record = _store().get_record(plan_id)
-    if record is None:
-        return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-    task_plan = record["task_plan"]
-    expected = _expected_revision(payload)
-    current = int(task_plan.get("revision") or 1)
-    if expected is not None and expected != current:
-        return _error(409, "revision_conflict", f"TaskPlan 已被修改（当前 revision={current}）。")
-    if bool((task_plan.get("lifecycle") or {}).get("frozen")):
-        return jsonify({"plan_id": plan_id, "task_plan": task_plan, "already_frozen": True})
-    freeze_taskplan(task_plan, note=_text(payload.get("note") or "API 冻结", "note", maximum=500))
-    task_plan["revision"] = current + 1
-    record["task_plan"] = task_plan
-    updated = _store().update(record, expected_record_revision=record.get("record_revision"))
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "task_plan": updated["task_plan"],
-            "record_revision": updated["record_revision"],
-            "revision": updated["task_plan"].get("revision"),
-        }
-    )
-
-
-# ---------------------------------------------------------------------------
-# advisory only
-# ---------------------------------------------------------------------------
-@bp.post("/spec-insights")
-def spec_insights_endpoint():
-    payload = _payload()
-    spec_text = str(payload.get("spec_text") or "")
-    plan_id = _text(payload.get("plan_id"), "plan_id", maximum=128)
-    task_plan = None
-    record = None
-    stored_spec = ""
-    if plan_id:
-        record = _store().get_record(plan_id)
-        if record is None:
-            return _error(404, "plan_not_found", f"TaskPlan {plan_id} 不存在。")
-        task_plan = record["task_plan"]
-        stored_spec = str(record.get("spec_text") or "")
-        if stored_spec and spec_text.strip() and not _same_spec(stored_spec, spec_text):
-            return _error(
-                409,
-                "spec_mismatch",
-                "请求中的 spec_text 与该计划保存的规格不一致；请重新生成计划，避免把提案挂到错误版本。",
-            )
-        if not spec_text:
-            spec_text = stored_spec
-    if not spec_text.strip():
-        return _error(400, "empty_spec", "spec_text 不能为空；也可以提供已保存的 plan_id。")
-    provider = _resolve_provider(payload, "spec_insights")
-    advisory = spec_insights(provider, spec_text, task_plan=task_plan)
-    advisory["spec_source"] = "stored" if stored_spec else "request"
-    if plan_id and record is not None and bool(payload.get("persist", True)):
-        _store().add_advisory(plan_id, advisory)
-    return jsonify({"advisory": advisory, "plan_id": plan_id or None})
 
 
 # ---------------------------------------------------------------------------
 # error handlers
 # ---------------------------------------------------------------------------
-@bp.errorhandler(TaskPlanStoreError)
-def _store_error(exc: TaskPlanStoreError):
-    return _error(exc.status, exc.code, exc.message)
-
-
 @bp.errorhandler(ModelSettingsError)
 def _settings_error(exc: ModelSettingsError):
     return _error(exc.status, exc.code, exc.message)
@@ -1023,14 +519,13 @@ def _value_error(exc: ValueError):
     return _error(400, "invalid_request", str(exc)[:500])
 
 
-@bp.errorhandler(GenerationBusyError)
-def _generation_busy(exc: GenerationBusyError):
-    return _error(429, "generation_busy", "生成并发已满，请稍后重试。")
-
-
 @bp.errorhandler(HTTPException)
 def _http_error(exc: HTTPException):
-    return _error(int(exc.code or 400), str(exc.name or "http_error").lower().replace(" ", "_"), str(exc.description or exc.name))
+    return _error(
+        int(exc.code or 400),
+        str(exc.name or "http_error").lower().replace(" ", "_"),
+        str(exc.description or exc.name),
+    )
 
 
 @bp.errorhandler(Exception)
@@ -1068,19 +563,32 @@ def create_app(
     )
     limit = concurrency_limit
     if limit is None:
-        limit = int(os.environ.get("TASKPLAN_MAX_CONCURRENT", "2") or 2)
+        raw_limit = (
+            os.environ.get("M5_CONCURRENCY")
+            or os.environ.get("TASKPLAN_MAX_CONCURRENT")
+            or "2"
+        )
+        limit = int(raw_limit or 2)
     limit = max(1, min(int(limit), 16))
     settings = ModelSettingsStore(Path(settings_dir) if settings_dir is not None else None)
+    directory = Path(data_dir) if data_dir is not None else _data_dir()
+    directory.mkdir(parents=True, exist_ok=True)
     app.extensions["taskplan_api"] = {
         "settings": settings,
         "routing": ModelRoutingStore(settings),
-        "store": TaskPlanStore(Path(data_dir) if data_dir is not None else None),
+        "data_dir": directory,
         "generation_slots": threading.BoundedSemaphore(limit),
         "concurrency_limit": limit,
     }
+    app.url_map.converters["v2plan"] = _V2PlanIdConverter
     app.register_blueprint(bp)
     ext = app.extensions["taskplan_api"]
-    graph_api.install(app, lambda: ext["store"].directory, routing=ext["routing"], slots=ext["generation_slots"])
+    graph_api.install(
+        app,
+        lambda: ext["data_dir"],
+        routing=ext["routing"],
+        slots=ext["generation_slots"],
+    )
     app.before_request(_authenticate)
     app.before_request(_body_limit)
     app.after_request(_envelope)
@@ -1100,13 +608,21 @@ def main(argv: list[str] | None = None) -> None:
         ):
             if candidate.is_file():
                 load_dotenv(candidate)
-    parser = argparse.ArgumentParser(description="Spec2Plan independent M5 API")
+    parser = argparse.ArgumentParser(description="Spec2Plan independent M5 V2 API")
     parser.add_argument("--host", default=os.environ.get("TASKPLAN_API_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("TASKPLAN_API_PORT", "8020") or 8020))
     parser.add_argument("--data-dir", default=os.environ.get("TASKPLAN_DATA_DIR") or None)
     parser.add_argument("--settings-dir", default=os.environ.get("SPEC2PLAN_SETTINGS_DIR") or None)
     parser.add_argument("--api-key", default=os.environ.get("TASKPLAN_API_KEY") or None)
-    parser.add_argument("--max-concurrent", type=int, default=int(os.environ.get("TASKPLAN_MAX_CONCURRENT", "2") or 2))
+    parser.add_argument(
+        "--max-concurrent",
+        type=int,
+        default=int(
+            os.environ.get("M5_CONCURRENCY")
+            or os.environ.get("TASKPLAN_MAX_CONCURRENT")
+            or "2"
+        ),
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=str(os.environ.get("LOG_LEVEL") or "INFO").upper(),
@@ -1118,7 +634,7 @@ def main(argv: list[str] | None = None) -> None:
         api_key=args.api_key,
         concurrency_limit=args.max_concurrent,
     )
-    LOGGER.info("Spec2Plan M5 API listening on http://%s:%s%s", args.host, args.port, API_PREFIX)
+    LOGGER.info("Spec2Plan M5 V2 API listening on http://%s:%s%s", args.host, args.port, API_PREFIX)
     app.run(host=args.host, port=args.port, debug=False, threaded=True, use_reloader=False)
 
 

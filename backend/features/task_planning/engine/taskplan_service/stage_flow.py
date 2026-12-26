@@ -8,8 +8,8 @@ from graphlib import CycleError, TopologicalSorter
 from math import fsum
 
 from spec2plan.models import Task
-from spec2plan.orchestrate import _critical_chain
-from .openspec_input import require
+from spec2plan.scheduler import _critical_chain
+from .design_input import require
 
 
 @dataclass(frozen=True)

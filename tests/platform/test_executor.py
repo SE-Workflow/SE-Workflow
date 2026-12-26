@@ -99,6 +99,29 @@ class HttpExecutorTests(unittest.TestCase):
         self.assertEqual(result["summary"], "真实执行完成")
         self.assertEqual(result["artifacts"], ["out/T01.md"])
 
+    def test_http_executor_forwards_m5_context(self) -> None:
+        executor = HttpTaskExecutor("http://agent.local/execute")
+        captured = {}
+
+        def fake_post(url, **kwargs):
+            captured.update({"url": url, **kwargs})
+            return _FakeResponse(payload={"summary": "ok", "checks": []})
+
+        m5_context = {
+            "task_inputs": ["设计规格"],
+            "deliverables": ["接口代码"],
+            "requirements": {"FR-001": {"title": "接口"}},
+            "handoffs": [{"source_task_id": "T1"}],
+        }
+        with patch("backend.features.task_execution.engine.task_executor.requests.post", side_effect=fake_post):
+            executor.execute(
+                {"id": "T02", "name": "接口实现", "agent": "api-engineer", "m5": m5_context},
+                {"run_id": "r1", "plan_id": "p1", "requirement": "需求", "upstream_results": {}},
+            )
+
+        self.assertEqual(captured["json"]["context"]["m5"], m5_context)
+        self.assertNotIn("m5", captured["json"]["task"])
+
     def test_http_executor_reports_http_error(self) -> None:
         executor = HttpTaskExecutor("http://agent.local/execute")
         with patch(

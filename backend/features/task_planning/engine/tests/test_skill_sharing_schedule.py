@@ -28,7 +28,7 @@ from taskplan_service.graph_contract import (
 )
 from taskplan_service.graph_documents import render, verify
 from taskplan_service.graph_schedule import directory, schedule, V24
-from taskplan_service.openspec_input import prepare
+from taskplan_service.design_input import prepare
 from taskplan_service.stage_flow import CLOSING
 
 CAL = sample()["calendar"]
@@ -308,7 +308,7 @@ def test_six_role_boundary_and_external_declarations():
 @pytest.mark.parametrize("value", [[], None, "frontend", [" "], [1], [OWNER, OWNER], ["unknown"]])
 def test_project_agent_input_validation(value):
     with pytest.raises(ValueError, match="project_agents"):
-        prepare(dict(sample(), project_agents=value))
+        prepare(dict(sample(), project_agents=value), catalog=AGENTS)
 
 
 def test_team_priority_partial_capacity_and_replay():

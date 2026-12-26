@@ -108,16 +108,54 @@ def _checks(acceptance: str) -> list[dict]:
 class ExecutionManager:
     """单进程内的执行会话管理器（线程安全，进程重启后清空）。"""
 
-    def __init__(self, executor=None) -> None:
+    def __init__(
+        self,
+        executor=None,
+        *,
+        agent_catalog: dict | None = None,
+        max_adjustments: int | None = None,
+        block_on_skip: bool = False,
+    ) -> None:
         self._lock = threading.RLock()
         self._sessions: dict[str, dict] = {}
         self._session_executors: dict[str, TaskExecutor | None] = {}
         self.executor = executor
+        self.agent_catalog = dict(agent_catalog) if agent_catalog is not None else None
+        self.max_adjustments = (
+            MAX_ADJUSTMENTS if max_adjustments is None else max(1, int(max_adjustments))
+        )
+        self.block_on_skip = bool(block_on_skip)
 
     def set_executor(self, executor) -> None:
         """切换执行器；None 表示使用内置模拟执行。"""
         with self._lock:
             self.executor = executor
+
+    def _allowed_agents(self, session: dict) -> set[str]:
+        if "allowed_agents" in session:
+            stored = session.get("allowed_agents")
+            if isinstance(stored, list):
+                return {str(item) for item in stored}
+            if stored is None and self.agent_catalog is not None:
+                return {str(key) for key in self.agent_catalog}
+            if stored is None:
+                return set(AGENTS)
+        if self.agent_catalog is not None:
+            return {str(key) for key in self.agent_catalog}
+        return set(AGENTS)
+
+    def _max_adjustments(self, session: dict) -> int:
+        raw = session.get("max_adjustments", self.max_adjustments)
+        try:
+            return max(1, int(raw))
+        except (TypeError, ValueError):
+            return MAX_ADJUSTMENTS
+
+    def _block_on_skip(self, session: dict) -> bool:
+        return bool(session.get("block_on_skip", self.block_on_skip))
+
+    def _success_states(self, session: dict) -> set[str]:
+        return {"completed"} if self._block_on_skip(session) else SUCCESS_STATES
 
     # ------------------------------------------------------------------
     def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
@@ -125,6 +163,11 @@ class ExecutionManager:
         with self._lock:
             executor = self.executor
         simulated = executor is None
+        execution_mode = (
+            "simulated"
+            if simulated
+            else str(getattr(executor, "execution_mode", "") or "http").lower()
+        )
         gate_reason = execution_gate_reason(plan, simulated=simulated)
         if gate_reason:
             raise ExecutionGateError(f"计划未通过执行就绪门禁：{gate_reason}")
@@ -188,9 +231,9 @@ class ExecutionManager:
             "conflict_task": order[0] if inject_conflict and order else None,
             "summary": {"total": len(tasks), "completed": 0, "failed": 0, "blocked": 0},
             # 执行模式必须显式落盘：模拟推进只证明结构/依赖可推进，
-            # 不构成验收证据；HTTP 执行才携带外部执行服务的自检结果。
-            "execution_mode": "simulated" if simulated else "http",
-            "execution_backend": "simulated" if simulated else "http",
+            # 不构成验收证据；真实执行才携带执行器或验收 Agent 的自检结果。
+            "execution_mode": execution_mode,
+            "execution_backend": execution_mode,
             "executor_endpoint": (
                 "" if simulated else str(getattr(executor, "endpoint", "") or "")
             ),
@@ -199,6 +242,13 @@ class ExecutionManager:
                 for task_id, task in tasks.items()
                 if not str(task.get("acceptance") or "").strip()
             ],
+            "allowed_agents": (
+                [str(key) for key in self.agent_catalog]
+                if self.agent_catalog is not None
+                else None
+            ),
+            "max_adjustments": self.max_adjustments,
+            "block_on_skip": self.block_on_skip,
         }
         self._event(
             session,
@@ -207,7 +257,11 @@ class ExecutionManager:
             + (
                 "模拟执行：仅验证结构与依赖推进，不产生验收证据。"
                 if simulated
-                else "真实执行：由外部执行服务返回自检与证据。"
+                else (
+                    "真实执行：由内置代码 Agent 执行并独立验收。"
+                    if execution_mode == "agent"
+                    else "真实执行：由外部执行服务返回自检与证据。"
+                )
             ),
         )
         with self._lock:
@@ -332,6 +386,10 @@ class ExecutionManager:
 
     # ------------------------------------------------------------------
     def _next_ready(self, session: dict) -> dict | None:
+        success_states = self._success_states(session)
+        blocking_statuses = {"failed", "blocked", "cancelled"}
+        if self._block_on_skip(session):
+            blocking_statuses.add("skipped")
         for task_id in session["order"]:
             task = session["tasks"].get(task_id)
             if not task or task["status"] != "pending":
@@ -342,7 +400,7 @@ class ExecutionManager:
             failed = [
                 parent
                 for parent in parents
-                if parent["status"] in {"failed", "blocked", "cancelled"}
+                if parent["status"] in blocking_statuses
             ]
             if failed:
                 task["status"] = "blocked"
@@ -359,7 +417,7 @@ class ExecutionManager:
                     f"{task['id']} 因前置任务 {'、'.join(parent['id'] for parent in failed)} 未完成而阻塞。",
                 )
                 continue
-            if all(parent["status"] in SUCCESS_STATES for parent in parents):
+            if all(parent["status"] in success_states for parent in parents):
                 return task
         return None
 
@@ -447,7 +505,7 @@ class ExecutionManager:
                 "fixable": True,
                 "detail": "任务目标不清晰，可能导致执行范围偏差。",
             }
-        if task.get("agent") and task["agent"] not in AGENTS:
+        if task.get("agent") and task["agent"] not in self._allowed_agents(session):
             return {
                 "kind": "invalid_agent",
                 "message": f"承接 Agent「{task['agent']}」不可用。",
@@ -455,7 +513,8 @@ class ExecutionManager:
                 "detail": "执行者不在当前 Agent 目录中，需要回退到可用 Agent。",
             }
         parents = [session["tasks"].get(item) for item in session["predecessors"].get(task["id"], [])]
-        bad = [parent for parent in parents if parent and parent["status"] not in SUCCESS_STATES]
+        success_states = self._success_states(session)
+        bad = [parent for parent in parents if parent and parent["status"] not in success_states]
         if bad:
             return {
                 "kind": "dependency",
@@ -466,6 +525,7 @@ class ExecutionManager:
         return None
 
     def _handle_issue(self, session: dict, task: dict, issue: dict) -> bool:
+        limit = self._max_adjustments(session)
         task["adjustments"] += 1
         task["conflicts"].append({"attempt": task["adjustments"], **issue})
         self._event(
@@ -473,11 +533,11 @@ class ExecutionManager:
             "自我调整",
             f"{task['id']} 第 {task['adjustments']} 次调整：{issue['message']}",
         )
-        if issue.get("fixable") and task["adjustments"] <= MAX_ADJUSTMENTS:
+        if issue.get("fixable") and task["adjustments"] <= limit:
             # 可修复问题：在本次调整中补全执行所需信息，下一次 step 继续执行。
             self._event(session, "调整结果", "已自动补全执行所需信息，继续执行。")
             return False
-        if task["adjustments"] < MAX_ADJUSTMENTS:
+        if task["adjustments"] < limit:
             # 不可修复问题：保持任务运行态，下一次 step 继续尝试调整。
             return True
 
@@ -486,6 +546,7 @@ class ExecutionManager:
         session["status"] = "waiting_human"
         session["human"] = {
             "task_id": task["id"],
+            "title": task["name"],
             "task_name": task["name"],
             "problem": issue["message"],
             "detail": issue.get("detail", ""),
@@ -509,7 +570,7 @@ class ExecutionManager:
             ],
             "created_at": _now(),
         }
-        self._event(session, "需要人工干预", f"{task['id']} 连续 {MAX_ADJUSTMENTS} 次调整仍未解决。")
+        self._event(session, "需要人工干预", f"{task['id']} 连续 {limit} 次调整仍未解决。")
         return True
 
     def _execute_task(self, task: dict, session: dict) -> dict:

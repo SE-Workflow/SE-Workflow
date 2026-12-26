@@ -92,7 +92,6 @@ from backend.shared.engine.orchestrator_bridge import (
 )
 from backend.shared.engine.schema import COURSE_DEMO_LABEL
 from backend.shared.engine.store import StoreConflictError
-from backend.shared.engine.taskplan_bridge import plan_from_taskplan
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -182,14 +181,6 @@ from backend.features.design_spec.api import bp as requirements_blueprint
 from backend.features.design_spec.api import install_demo_requirements_state
 from backend.features.task_execution.api import (
     create_blueprint as create_task_execution_blueprint,
-)
-from backend.integrations.se_workflow_studio import (
-    DEMO_ID as TASK_DECOMPOSITION_DEMO_ID,
-)
-from backend.integrations.se_workflow_studio import (
-    TaskServiceError,
-    load_demo_plan,
-    panel_context_for_plan,
 )
 from backend.integrations.se_workflow_studio import (
     install as install_task_decomposition,
@@ -326,72 +317,41 @@ def _remember(plan: dict, plan_id: str | None = None) -> str:
 
 install_task_decomposition(
     app,
-    save_plan=_remember,
-    get_plan=lambda plan_id: store.get(plan_id),
     frontend_index=_frontend_index,
 )
 
 import backend.features.task_planning.adapter  # noqa: E402, F401
 from taskplan_service import graph_api as m5_graph_api  # noqa: E402
 from backend.integrations.se_workflow_studio import spec_options as m5_spec_options  # noqa: E402
-from backend.integrations.se_workflow_studio.m5_archive import course_view as m5_course_view  # noqa: E402
 from backend.integrations.se_workflow_studio.m5_execution import bp as m5_execution_bp  # noqa: E402
 from backend.integrations.se_workflow_studio.source import workflow_source as m5_workflow_source  # noqa: E402
+
+import threading  # noqa: E402
+
+
+def _m5_concurrency_limit() -> int:
+    raw = (
+        os.environ.get("M5_CONCURRENCY")
+        or os.environ.get("TASKPLAN_MAX_CONCURRENT")
+        or "2"
+    ).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 2
+    return max(1, min(value, 16))
+
 
 m5_graph_api.install(
     app,
     lambda: store.directory,
     agents=AGENTS,
     upstream=m5_workflow_source,
-    archive=lambda pid: m5_course_view(pid, store.get(pid)),
+    slots=threading.BoundedSemaphore(_m5_concurrency_limit()),
 )
 app.register_blueprint(m5_execution_bp)
 
 
-@app.get("/tools/taskplan/<task_plan_id>/import")
-def taskplan_import(task_plan_id: str):
-    """导入固定演示计划（真实生成走 /tools/planner/decomposition）。"""
-    is_demo = task_plan_id == TASK_DECOMPOSITION_DEMO_ID
-    if not is_demo:
-        return (
-            render_template(
-                "app/message.html",
-                title="没有找到任务计划",
-                message="请回到任务分解板块重新生成。",
-                settings=load_settings().public(),
-            ),
-            404,
-        )
-    try:
-        task_plan = load_demo_plan()
-    except TaskServiceError as exc:
-        return (
-            render_template(
-                "app/message.html",
-                title="无法读取任务计划",
-                message=str(exc),
-                settings=load_settings().public(),
-            ),
-            exc.status,
-        )
-    try:
-        plan = plan_from_taskplan(task_plan)
-        if is_demo:
-            plan["meta"]["mock_demo"] = True
-            plan["meta"]["engine_label"] = COURSE_DEMO_LABEL
-    except (ValueError, KeyError) as exc:
-        LOGGER.exception("TaskPlan 转 Studio plan 失败")
-        return (
-            render_template(
-                "app/message.html",
-                title="任务计划无法导入",
-                message=f"任务计划数据不完整：{exc}",
-                settings=load_settings().public(),
-            ),
-            400,
-        )
-    plan_id = _remember(plan)
-    return redirect(url_for("result", plan_id=plan_id, _anchor="decompose"))
 
 
 def _error_response(exc: Exception, *, want_json: bool, status: int = 500):
@@ -457,27 +417,14 @@ def demo_case_entry(case_id: str):
     if run_id:
         return redirect(f"/requirements?demo={case['id']}&stage=discussion#{run_id}")
     plan_id = str(case.get("plan_id") or "").strip()
+    if re.fullmatch(r"p[0-9a-f]{32}", plan_id):
+        return redirect(f"/result/{plan_id}")
     if plan_id:
-        return redirect(f"/result/{plan_id}#decompose")
+        return redirect(url_for("planner_page"))
     return redirect(url_for("index"))
 
 
-def _planner_home(*, form: dict | None = None, error: str = ""):
-    """任务与编排首页：输入框 + 最近计划，工作台作为生成后的落点。"""
-    from backend.integrations.se_workflow_studio import taskplan_console as console
-
-    return render_template(
-        "app/planner_home.html",
-        settings=load_settings().public(),
-        form=form or console.default_form(),
-        plans=store.recent()[:12],
-        granularities=("coarse", "medium", "fine"),
-        error=error,
-    )
-
-
 def _planner_context_payload() -> dict:
-    from backend.integrations.se_workflow_studio import taskplan_console as console
     from taskplan_service.graph_model import GraphModel
 
     m5_model = ""
@@ -501,61 +448,31 @@ def _planner_context_payload() -> dict:
     except Exception:
         m5_recent = []
 
-    legacy_recent = [
-        {
-            "plan_id": row["id"],
-            "title": row.get("title") or "未命名任务",
-            "demo": bool(row.get("demo")),
-            "kind": "studio",
-            "status": "",
-        }
-        for row in store.recent()[:12]
-    ]
-
     try:
         approved_designs = m5_spec_options()
     except Exception:
         approved_designs = []
 
     return {
-        "form": console.default_form(),
+        "form": {
+            "spec_text": "",
+            "project_name": "",
+            "source_name": "design-v001.md",
+            "granularity": "medium",
+            "acceptance_contract": "",
+            "verification_plan": "",
+            "scope_map": "",
+        },
         "granularities": [
             {"value": "coarse", "label": "粗粒度（模块级任务）"},
             {"value": "medium", "label": "中粒度（默认）"},
             {"value": "fine", "label": "细粒度（子任务更多）"},
         ],
-        "input_modes": [
-            {"value": "auto", "label": "自动识别 Markdown / 交接 JSON"},
-            {"value": "markdown", "label": "按设计规格 Markdown 处理"},
-            {"value": "handoff", "label": "按模块 1 交接 JSON 处理"},
-        ],
-        "max_chars": console.MAX_INPUT_CHARS,
-        "plans": m5_recent + legacy_recent,
+        "max_chars": 2_000_000,
+        "plans": m5_recent,
         "approved_designs": approved_designs,
         "m5_model": m5_model,
     }
-
-
-def _planner_generation_attempt() -> tuple[dict, str | None, str, int]:
-    from backend.integrations.se_workflow_studio import taskplan_console as console
-
-    form = console.parse_form()
-    try:
-        uploaded_text, uploaded_name = console.read_upload()
-        bundle, _input_kind = console.generate_bundle(
-            form,
-            uploaded_text=uploaded_text,
-            uploaded_name=uploaded_name,
-        )
-        plan = plan_from_taskplan(bundle.task_plan)
-        plan_id = _remember(plan)
-    except console.ConsoleError as exc:
-        return form, None, exc.message, exc.status
-    except ValueError as exc:
-        return form, None, f"设计规格无法生成任务计划：{str(exc)[:500]}", 400
-    except Exception as exc:  # noqa: BLE001 - 页面给出可诊断错误
-        return form, None, f"生成失败：{str(exc)[:500]}", 500
-    return form, plan_id, "", 200
 
 
 @app.get("/tools/planner")
@@ -563,107 +480,15 @@ def planner_page():
     if request.args.get('run') and request.args.get('version'):
         return redirect(url_for('decomposition.page', run=request.args['run'], version=request.args['version'],
                                 design=request.args.get('design')))
-    if request.args.get('task_plan'):
-        return redirect(url_for('taskplan_import', task_plan_id=request.args['task_plan']))
     requested = request.args.get('plan_id')
     if requested:
         return redirect(url_for('result', plan_id=requested, _anchor='decompose'))
     return _frontend_index()
 
 
-@app.post("/tools/planner")
-def planner_generate():
-    """统一入口：模块 1 SDD、自定义规格或交接 JSON → 任务计划 → 工作台。"""
-    form, plan_id, error, status = _planner_generation_attempt()
-    if error:
-        return _planner_home(form=form, error=error), status
-    assert plan_id is not None
-    response = redirect(url_for("result", plan_id=plan_id, _anchor="decompose"))
-    response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
-    return response
-
-
 @app.get("/api/planner/context")
 def api_planner_context():
     return jsonify(_planner_context_payload())
-
-
-@app.post("/api/planner/generate")
-def api_planner_generate():
-    _, plan_id, error, status = _planner_generation_attempt()
-    if error:
-        return jsonify(error=error), status
-    assert plan_id is not None
-    response = jsonify(
-        plan_id=plan_id,
-        redirect=url_for("result", plan_id=plan_id, _anchor="decompose"),
-    )
-    response.set_cookie("last_task_plan", plan_id, max_age=30 * 24 * 3600)
-    return response
-
-
-@app.post("/tools/planner/from-spec")
-def planner_from_spec():
-    """Web 端直接输入通用设计规格正文，走 M5（不依赖模块 1 审批）。"""
-    spec_text = (request.form.get("spec_text") or "").strip()
-    source_name = (request.form.get("source_name") or "spec.md").strip() or "spec.md"
-    project_name = (request.form.get("project_name") or "").strip()
-    if not spec_text:
-        return (
-            render_template(
-                "features/task_planning/tasks_empty.html",
-                settings=load_settings().public(),
-                manual=True,
-                error="请粘贴设计规格正文。",
-            ),
-            400,
-        )
-    if len(spec_text) > 2_000_000:
-        return (
-            render_template(
-                "features/task_planning/tasks_empty.html",
-                settings=load_settings().public(),
-                manual=True,
-                error="设计规格正文过长（上限 2000000 字符）。",
-            ),
-            400,
-        )
-    try:
-        import json
-
-        from spec2plan.pipeline import GenerationOptions
-        from taskplan_service import service
-
-        import backend.features.task_planning.adapter  # noqa: F401
-
-        acceptance_raw = (request.form.get("acceptance_contract") or "").strip()
-        acceptance_contract = json.loads(acceptance_raw) if acceptance_raw else None
-        if acceptance_contract is not None and not isinstance(acceptance_contract, dict):
-            raise ValueError("人工验收契约必须是 JSON 对象。")
-        bundle = service.generate_from_spec(
-            spec_text,
-            project_name=project_name,
-            source_name=source_name,
-            options=GenerationOptions(
-                project=project_name,
-                acceptance_contract=acceptance_contract,
-                acceptance_contract_label="Web 入口人工验收契约"
-                if acceptance_contract
-                else "",
-            ),
-        )
-        plan = plan_from_taskplan(bundle.task_plan)
-    except Exception as exc:  # noqa: BLE001 - 页面给出可诊断错误
-        return (
-            render_template(
-                "features/task_planning/tasks_empty.html",
-                settings=load_settings().public(),
-                manual=True,
-                error=f"设计规格无法生成 TaskPlan：{str(exc)[:500]}",
-            ),
-            400,
-        )
-    return redirect(url_for("result", plan_id=_remember(plan), _anchor="decompose"))
 
 
 @app.get("/testing")
@@ -696,23 +521,10 @@ def analyze_route():
 
 @app.get("/result/<plan_id>")
 def result(plan_id: str):
-    if m5_graph_api.snapshot(plan_id):
-        response = make_response(_frontend_index())
-        response.set_cookie('last_task_plan', plan_id, max_age=30*24*3600, httponly=True, samesite='Lax')
-        return response
-    plan, _demo_case = _prepare_result_plan(plan_id)
-    if plan is None:
-        return (
-            render_template(
-                "app/message.html",
-                title="方案已过期",
-                message="该方案不存在或已被清理，请回到首页重新输入需求生成。",
-                settings=load_settings().public(),
-            ),
-            404,
-        )
+    """统一由 React 结果页处理：M5 V2 打开工作台，旧 32 位计划显示下线提示。"""
     response = make_response(_frontend_index())
-    response.set_cookie('last_task_plan', plan_id, max_age=30*24*3600, httponly=True, samesite='Lax')
+    if m5_graph_api.snapshot(plan_id):
+        response.set_cookie('last_task_plan', plan_id, max_age=30*24*3600, httponly=True, samesite='Lax')
     return response
 
 
@@ -899,61 +711,6 @@ def api_get_plan(plan_id: str):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
     return jsonify({"plan_id": plan_id, "plan": plan})
-
-
-@app.get("/api/plan/<plan_id>/task-decomposition")
-def api_plan_task_decomposition(plan_id: str):
-    plan = store.get(plan_id)
-    if plan is None:
-        plan = _ensure_demo_plan(plan_id)
-    if plan is None:
-        return jsonify({"error": "方案不存在或已过期"}), 404
-    context = panel_context_for_plan(plan)
-    task_plan_id = context.get("plan_id") or ""
-    downloads = None
-    if task_plan_id:
-        downloads = {
-            "tasks_md": url_for(
-                "decomposition.download",
-                plan_id=task_plan_id,
-                fmt="md",
-                doc="tasks",
-            ),
-            "orchestration_md": url_for(
-                "decomposition.download",
-                plan_id=task_plan_id,
-                fmt="md",
-                doc="orchestration",
-            ),
-            "json": url_for(
-                "decomposition.download",
-                plan_id=task_plan_id,
-                fmt="json",
-            ),
-        }
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "task_plan_id": task_plan_id,
-            "task_plan": context.get("plan"),
-            "is_demo": bool(context.get("is_demo")),
-            "demo_available": bool(context.get("demo_available")),
-            "design": context.get("design"),
-            "design_notice": context.get("design_notice"),
-            "error": context.get("error") or "",
-            "origin": "result",
-            "demo_locked": bool(
-                demo_case_for_plan(plan) or is_demo_plan(plan)
-            ),
-            "downloads": downloads,
-            "import_url": url_for("planner_page"),
-            "demo_plan_url": url_for(
-                "planner_page",
-                task_plan="course-demo",
-                _anchor="task-decomposition",
-            ),
-        }
-    )
 
 
 @app.get("/api/plan/<plan_id>/graph-context")

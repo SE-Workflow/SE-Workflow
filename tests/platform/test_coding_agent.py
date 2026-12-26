@@ -151,6 +151,181 @@ def test_verification_rejects_duplicate_id_and_unrelated_command():
     assert unknown["passed"] is False
 
 
+def test_verification_keeps_unrelated_failure_and_reports_command_error():
+    criteria = [{"id": "AC-1", "text": "接口返回 200", "requires_command": True}]
+    report = {"acceptance_id": "AC-1", "passed": True, "evidence": "修正命令后验证通过"}
+
+    recovered = normalize_verification(
+        {"passed": True, "checks": [report]},
+        criteria,
+        [
+            {
+                "tool": "run_command",
+                "args": {"command": "python bad_probe.py", "acceptance_ids": ["AC-1"]},
+                "ok": True,
+                "result": {"exit_code": 2, "output": "No such file"},
+            },
+            {
+                "tool": "run_command",
+                "args": {"command": "python3 -m pytest tests/test_ok.py", "acceptance_ids": ["AC-1"]},
+                "ok": True,
+                "result": {"exit_code": 0, "output": "1 passed"},
+            },
+        ],
+    )
+    assert recovered["passed"] is False
+    assert "bad_probe.py" in recovered["checks"][0]["error"]
+
+    regressed = normalize_verification(
+        {"passed": True, "checks": [report]},
+        criteria,
+        [
+            {
+                "tool": "run_command",
+                "args": {"command": "python3 -m pytest tests/test_ok.py", "acceptance_ids": ["AC-1"]},
+                "ok": True,
+                "result": {"exit_code": 0, "output": "1 passed"},
+            },
+            {
+                "tool": "run_command",
+                "args": {"command": "python3 -m pytest tests/test_fail.py", "acceptance_ids": ["AC-1"]},
+                "ok": True,
+                "result": {"exit_code": 1, "output": "AssertionError"},
+            },
+        ],
+    )
+    assert regressed["passed"] is False
+    assert regressed["checks"][0]["passed"] is False
+    assert "tests/test_fail.py" in regressed["checks"][0]["error"]
+    assert "退出码 1" in regressed["checks"][0]["error"]
+
+    # requires_command=False 时，后续 read_file 也不能掩盖失败的 run_command。
+    read_after_failed_cmd = normalize_verification(
+        {"passed": True, "checks": [report]},
+        [{"id": "AC-1", "text": "接口返回 200", "requires_command": False}],
+        [
+            {
+                "tool": "run_command",
+                "args": {"command": "python3 -m pytest tests/test_fail.py", "acceptance_ids": ["AC-1"]},
+                "ok": True,
+                "result": {"exit_code": 1, "output": "failed"},
+            },
+            {
+                "tool": "read_file",
+                "args": {"path": "app.py", "acceptance_ids": ["AC-1"]},
+                "ok": True,
+                "result": {"content": "def ok(): pass"},
+            },
+        ],
+    )
+    assert read_after_failed_cmd["passed"] is False
+    assert "退出码 1" in read_after_failed_cmd["checks"][0]["error"]
+
+
+def test_verifier_reminds_to_bind_acceptance_ids_when_unbound_command_passed():
+    criteria = [
+        {"id": "local:T9-1:01", "text": "测试退出码 0", "requires_command": True},
+        {"id": "local:T9-1:02", "text": "覆盖关键场景", "requires_command": True},
+    ]
+    reports = [
+        {"acceptance_id": row["id"], "passed": True, "evidence": "测试全部通过"}
+        for row in criteria
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = AgentWorkspace(Path(directory), initialize_git=False)
+        llm = FakeLLM([
+            # 第一次跑命令忘记传 acceptance_ids
+            tool_call("run_command", {"command": "python -c \"print('ok')\""}),
+            # 直接提交：应被提醒补传 acceptance_ids，而不是立刻结束
+            tool_call("submit_verification", {"passed": True, "summary": "通过", "checks": reports}),
+            # 按提醒补传 acceptance_ids 再提交
+            tool_call(
+                "run_command",
+                {
+                    "command": "python -c \"print('ok')\"",
+                    "acceptance_ids": ["local:T9-1:01", "local:T9-1:02"],
+                },
+            ),
+            tool_call("submit_verification", {"passed": True, "summary": "通过", "checks": reports}),
+        ])
+        agent = CodingAgent(workspace, cast(LLMClient, llm), mode="verify", max_turns=8)
+        run = agent.run({"acceptance_checks": criteria}, {})
+    result = normalize_verification(run.final, criteria, run.tool_events)
+    assert result["passed"] is True
+    assert all(check["passed"] for check in result["checks"])
+    assert len(llm.calls) == 4
+    reminder_events = [
+        event for event in run.tool_events
+        if event["tool"] == "submit_verification" and not event["ok"]
+    ]
+    assert len(reminder_events) == 1
+    assert "local:T9-1:01" in str(reminder_events[0]["result"].get("error") or "")
+
+
+def test_different_pytest_targets_and_env_prefixes_do_not_trigger_loop_guard():
+    from backend.features.task_execution.engine.coding_agent import _commands_are_similar
+
+    assert _commands_are_similar(
+        "python -m pytest tests/test_page.py::test_render_plain_text -q",
+        "python -m pytest tests/test_page.py::test_toggle_completion -q",
+    ) is False
+    assert _commands_are_similar(
+        "TZ=UTC node tests/js/time_convert_check.js",
+        "TZ=Asia/Shanghai node tests/js/time_convert_check.js",
+    ) is False
+    assert _commands_are_similar(
+        "python -c \"import pathlib; print('检查工作区')\"; echo A",
+        "python -c \"import pathlib; print('检查工作区')\"; echo A B",
+    ) is True
+
+
+def test_turn_budget_reminder_is_injected_and_verify_receives_human_note():
+    from backend.features.task_execution.engine.coding_agent import VERIFY_TOOLS
+
+    for tool in VERIFY_TOOLS:
+        fn = tool["function"]
+        if fn["name"] in {"run_command", "read_file"}:
+            assert "acceptance_ids" in fn["parameters"]["required"]
+
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = AgentWorkspace(Path(directory), initialize_git=False)
+        exec_llm = FakeLLM([
+            tool_call("list_files", {"path": "."}),
+            tool_call("list_files", {"path": ".", "max_depth": 1}),
+            tool_call("list_files", {"path": ".", "max_depth": 3}),
+            tool_call("list_files", {"path": ".", "max_depth": 4}),
+            tool_call("write_file", {"path": "README.md", "content": "# ok"}),
+            tool_call("submit_task", {"summary": "收到预算提醒后落盘提交"}),
+        ])
+        exec_agent = CodingAgent(workspace, cast(LLMClient, exec_llm), mode="execute", max_turns=6)
+        exec_run = exec_agent.run(
+            {"id": "T9-2", "name": "文档", "description": "写文档", "acceptance": "README 存在"},
+            {"requirement": "测试", "plan": [], "upstream_results": {}},
+        )
+        assert exec_run.summary == "收到预算提醒后落盘提交"
+        fifth_call_texts = [str(m.get("content") or "") for m in exec_llm.calls[4]["messages"]]
+        assert any("轮次预算提醒" in text and "尚未写入任何文件" in text for text in fifth_call_texts)
+
+        verify_llm = FakeLLM([
+            tool_call("read_file", {"path": "README.md", "acceptance_ids": ["local:T9-2:01"]}),
+            tool_call(
+                "submit_verification",
+                {
+                    "passed": True,
+                    "summary": "通过",
+                    "checks": [{"acceptance_id": "local:T9-2:01", "passed": True, "evidence": "README 存在"}],
+                },
+            ),
+        ])
+        verify_agent = CodingAgent(workspace, cast(LLMClient, verify_llm), mode="verify", max_turns=6)
+        verify_agent.run(
+            {"id": "T9-2", "name": "文档", "acceptance_checks": [{"id": "local:T9-2:01", "text": "README 存在"}]},
+            {"requirement": "测试", "plan": [], "agent_summary": "完成", "human_note": "优先核对 README.md"},
+        )
+        verify_prompt = str(verify_llm.calls[0]["messages"][1]["content"])
+        assert "优先核对 README.md" in verify_prompt
+
+
 def plan() -> dict:
     return {
         "requirement": {"raw": "做一个可验证的示例交付"},
