@@ -151,7 +151,7 @@ def test_verification_rejects_duplicate_id_and_unrelated_command():
     assert unknown["passed"] is False
 
 
-def test_verification_allows_later_passing_command_and_reports_latest_failure():
+def test_verification_keeps_unrelated_failure_and_reports_command_error():
     criteria = [{"id": "AC-1", "text": "接口返回 200", "requires_command": True}]
     report = {"acceptance_id": "AC-1", "passed": True, "evidence": "修正命令后验证通过"}
 
@@ -173,8 +173,8 @@ def test_verification_allows_later_passing_command_and_reports_latest_failure():
             },
         ],
     )
-    assert recovered["passed"] is True
-    assert recovered["checks"][0]["passed"] is True
+    assert recovered["passed"] is False
+    assert "bad_probe.py" in recovered["checks"][0]["error"]
 
     regressed = normalize_verification(
         {"passed": True, "checks": [report]},

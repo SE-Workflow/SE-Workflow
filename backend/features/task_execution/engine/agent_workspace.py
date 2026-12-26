@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -78,6 +79,70 @@ def _decode_output(raw: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
+
+
+_SCRIPT_TOKEN = r"(?:python(?:3|\.exe)?|py|node)\s+[\w./\\-]+\.(?:py|js|cjs|mjs)"
+_SIMPLE_SCRIPT = _SCRIPT_TOKEN + r"(?:\s+[\w./\\:=+@%,-]+)*"
+_INLINE_SCRIPT = re.compile(
+    r"^\s*(?:python(?:3|\.exe)?|py|node)\s+(?:-[cE]|/c)\s+(?P<code>[\s\S]+?)\s*$",
+    re.IGNORECASE,
+)
+_WINDOWS_PIPE_SUFFIX = re.compile(
+    r"\s*(?:2>&1\s*)?\|\s*(?:tail|head|select-object|out-string|more)\b.*$",
+    re.IGNORECASE,
+)
+_WINDOWS_PIPE_RETRY = re.compile(
+    r"^\s*(?P<core>" + _SIMPLE_SCRIPT + r")\s*(?:2>&1\s*)?\|\s*"
+    r"(?P<filter>tail|head|select-object|out-string|more)\b.*$",
+    re.IGNORECASE,
+)
+
+
+def core_command(command: str) -> str:
+    """Strip a read-only truncation pipe / 2>&1 suffix to get the core command."""
+    return _WINDOWS_PIPE_SUFFIX.sub("", str(command or "")).strip()
+
+
+def core_script(command: str) -> str:
+    """Extract the interpreter + script path from a command string."""
+    match = re.search(_SCRIPT_TOKEN, str(command or ""), re.IGNORECASE)
+    return match.group(0).strip() if match else ""
+
+
+def inline_code(command: str) -> str:
+    """Extract the body of an inline `python -c` / `node -e` command."""
+    match = _INLINE_SCRIPT.match(str(command or ""))
+    return match.group("code").strip() if match else ""
+
+
+def windows_pipe_retry(command: str) -> tuple[str, str] | None:
+    """Recognize Unix/PowerShell truncation pipes rejected by Windows cmd.exe."""
+    if platform.system() != "Windows":
+        return None
+    match = _WINDOWS_PIPE_RETRY.match(str(command or ""))
+    if not match:
+        return None
+    return match.group("core").strip(), match.group("filter")
+
+
+def windows_retry_commands(command: str) -> list[str]:
+    """Recognize only simple script chains or truncation pipes, never split quoted code."""
+    if platform.system() != "Windows":
+        return []
+    pipe = windows_pipe_retry(command)
+    if pipe:
+        return [pipe[0]]
+    if ";" not in command:
+        return []
+    scripts = []
+    for part in command.strip().rstrip(";").split(";"):
+        part = part.strip()
+        if scripts and re.fullmatch(r'echo "(?:EXIT=)?\$\?"', part):
+            continue
+        if not re.fullmatch(r"(?:python(?:3|\.exe)?|py|node) [\w./\\-]+\.(?:py|js|cjs|mjs)", part):
+            return []
+        scripts.append(part)
+    return scripts
 
 
 class AgentWorkspace:
@@ -380,6 +445,24 @@ class AgentWorkspace:
         reason = self._dangerous_reason(command, allow_install=self.allow_install)
         if reason:
             raise WorkspaceError(reason)
+        retry = windows_retry_commands(command)
+        if retry:
+            pipe = windows_pipe_retry(command)
+            if pipe:
+                message = (
+                    f"Windows cmd.exe 不支持 '{pipe[1]}' 截断管道，未执行。"
+                    f"请直接运行核心命令并保留原 acceptance_ids：{pipe[0]}"
+                )
+            else:
+                message = (
+                    "Windows cmd.exe 不支持用分号串联命令。未执行，"
+                    "请逐条调用 run_command，保留原验收 ID。"
+                )
+            return {
+                "ok": False, "command": command, "exit_code": None, "timed_out": False,
+                "error": message,
+                "retry_commands": retry,
+            }
         limit = float(timeout or self.command_timeout)
         limit = max(1.0, min(limit, 1800.0))
         started = time.perf_counter()
@@ -478,6 +561,18 @@ class AgentWorkspace:
             return {"ok": True, "commit": head.stdout.strip(), "changed": True}
         except OSError as exc:
             return {"ok": False, "error": f"git checkpoint 失败：{exc}"}
+
+    def matches_checkpoints(self, checkpoints: set[str]) -> bool:
+        """Allow unfinished untracked files, never silently reuse changed tracked outputs."""
+        if not self.git_available or self.head() not in checkpoints:
+            return False
+        if self._git("diff", "--quiet", "HEAD", "--").returncode != 0:
+            return False
+        return all(
+            re.fullmatch(r"[0-9a-f]{4,64}", commit)
+            and self._git("merge-base", "--is-ancestor", commit, "HEAD").returncode == 0
+            for commit in checkpoints
+        )
 
     def head(self) -> str:
         if not self.git_available:

@@ -126,6 +126,11 @@ def create_blueprint(
                 files.append({"path": path.relative_to(root).as_posix(), "size": size})
         archive = session.get("deliverable") or {}
         retryable = AGENT_EXECUTION_MANAGER.can_retry_archive(session, record_source)
+        report["resume_url"] = (
+            url_for(".api_execution_resume", run_id=run_id)
+            if AGENT_EXECUTION_MANAGER.can_resume(session, record_source) else None
+        )
+        report["resumes"] = session.get("resumes", [])
         report["artifacts"] = {
             "status": "available" if files else "missing" if downloadable else "pending",
             "archive_status": archive.get("status"),
@@ -147,6 +152,27 @@ def create_blueprint(
             return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
         session, record_source = found
         return jsonify(_execution_run_payload(session, record_source, settings))
+
+    @bp.post("/api/execution/runs/<run_id>/resume")
+    def api_execution_resume(run_id: str):
+        settings = load_settings()
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        if not found:
+            return jsonify(error="找不到此 Agent 执行记录"), 404
+        plan_id = found[0]["plan_id"]
+        plan = get_store().get(plan_id)
+        if plan is None:
+            return jsonify(error="原计划不存在"), 404
+        if settings.execution_backend != "agent" or plan_locked(plan_id):
+            return jsonify(error="只允许在真实 Agent 模式续跑非演示计划。"), 403
+        if block := _execution_block(plan, settings):
+            return jsonify(block), 400
+        configure_agent_execution(settings)
+        try:
+            state = AGENT_EXECUTION_MANAGER.resume(run_id, plan)
+        except ExecutionError as exc:
+            return jsonify(error=str(exc), code="resume_blocked"), 409
+        return jsonify(state), 202
 
     @bp.post("/api/execution/runs/<run_id>/archive/retry")
     def api_execution_archive_retry(run_id: str):
@@ -221,6 +247,11 @@ def create_blueprint(
                     and not demo_locked
                 ),
                 "approval": (plan.get("meta") or {}).get("approval"),
+                "resumable_run_id": (
+                    AGENT_EXECUTION_MANAGER.latest_resumable_run(plan_id, settings)
+                    if settings.execution_backend == "agent" and not demo_locked
+                    else None
+                ),
             }
         )
 

@@ -18,11 +18,19 @@ import platform
 import re
 import shlex
 import time
+from difflib import SequenceMatcher
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from backend.shared.config import AGENTS
-from .agent_workspace import AgentWorkspace, WorkspaceError
+from .agent_workspace import (
+    AgentWorkspace,
+    WorkspaceError,
+    core_command,
+    core_script,
+    inline_code,
+    windows_retry_commands,
+)
 from backend.shared.engine.llm_client import ChatResult, LLMClient, LLMError
 
 
@@ -188,7 +196,191 @@ def _tool_schema(name: str, description: str, properties: dict, required: list[s
     }
 
 
+_ID_REFERENCE = re.compile(r"\b(?:N?FR-\d+|DES-\d+|IDEA-\d+|IA-\d+|DEC-\d+)\b")
+
+
+def _task_refs(task: dict) -> set[str]:
+    """Collect linked IDs plus IDs mentioned in the task's own text."""
+    refs = {
+        str(item)
+        for item in list(task.get("requirement_ids") or []) + list(task.get("design_ids") or [])
+        if str(item).strip()
+    }
+    blob = " ".join(
+        str(task.get(key) or "")
+        for key in ("name", "description", "acceptance", "steps", "inputs", "outputs", "deliverables")
+    )
+    refs.update(_ID_REFERENCE.findall(blob))
+    return refs
+
+
+_LEADING_ID = re.compile(r"^\s*(?:[-*]\s+((?:N?FR)-\d+)\b|\|\s*(DES-\d+)\s*\|)")
+_CONSTRAINT_LINE = re.compile(r"^\|\s*约束\s*C\d+")
+_COMMAND_FILE = re.compile(r"[\w./\\-]+\.(?:md|py|js|json|html|css|txt|csv|yml|yaml)\b", re.I)
+_READ_ONLY_TOOLS = {"read_file", "run_command", "search_files", "list_files", "read_context"}
+_WRITE_TOOLS_EXEC = {"write_file", "edit_file", "append_file"}
+
+
+def _read_target(name: str, payload: dict) -> str:
+    """Normalize a read-only call target so rotating slices map to one file."""
+    if name == "run_command":
+        command = str(payload.get("command") or "")
+        files = list(dict.fromkeys(_COMMAND_FILE.findall(command)))
+        if files:
+            return "file:" + files[0].replace("\\", "/").lower()
+        return "cmd:" + (core_script(command) or command.strip()[:120].lower())
+    path = payload.get("path")
+    if path:
+        return "file:" + str(path).replace("\\", "/").lower()
+    return name
+
+
+def _leading_id(line: str) -> str:
+    match = _LEADING_ID.match(line)
+    return match.group(1) or match.group(2) if match else ""
+
+
+def _task_design(text: str, task: dict) -> str:
+    """Keep verbatim design excerpts relevant to this task, prioritized by linked IDs."""
+    if len(text) <= 5000:
+        return text
+    refs = _task_refs(task)
+    lines = text.splitlines()
+    target_headings = {
+        title
+        for line in lines
+        if line.startswith("## ")
+        for title in [line[3:].strip()]
+        if title and any(title in str(task.get(key) or "") for key in ("name", "description", "inputs", "steps"))
+    }
+    scored: list[tuple[int, int, str]] = []
+    current_section = ""
+    current_ref = ""
+    current_ref_matched = False
+    for index, line in enumerate(lines):
+        if line.startswith("## "):
+            current_section = line[3:].strip()
+            current_ref = ""
+            current_ref_matched = False
+            scored.append((0 if current_section in target_headings else 1, index, line))
+            continue
+        leading = _leading_id(line)
+        if leading:
+            current_ref = leading
+            current_ref_matched = leading in refs
+        if current_ref and not current_ref_matched and line.startswith("  "):
+            # Acceptance lines of unrelated requirements are not task context.
+            continue
+        if index == 0 or line.startswith("# "):
+            scored.append((1, index, line))
+        elif current_ref_matched:
+            # Matched requirement/design line and its indented acceptance lines.
+            scored.append((0, index, line))
+        elif current_section in target_headings:
+            if line.startswith("| ---") or line.startswith("| 设计编号") or line.startswith("| 项"):
+                scored.append((0, index, line))
+            elif leading and len(line) > 400:
+                # Other modules' long design rows are not this task's source text.
+                continue
+            elif any(ref in line for ref in refs) or _CONSTRAINT_LINE.match(line):
+                scored.append((1, index, line))
+            else:
+                scored.append((2, index, line))
+        elif len(line) <= 400 and (
+            _CONSTRAINT_LINE.match(line) or any(ref in line for ref in refs)
+        ):
+            scored.append((2, index, line))
+        elif len(line) <= 400 and not leading:
+            scored.append((3, index, line))
+        else:
+            # Unrelated long content (e.g. another module's design row) stays out.
+            continue
+    budget = 12000
+    chosen: set[int] = set()
+    used = 0
+    for priority in (0, 1, 2, 3):
+        for item_priority, index, line in scored:
+            if item_priority != priority:
+                continue
+            size = len(line) + 1
+            if used + size <= budget:
+                chosen.add(index)
+                used += size
+    selected = "\n".join(lines[index] for index in sorted(chosen))
+    if selected != text:
+        selected += (
+            f"\n以上为按任务关联的设计原文摘录。原文共 {len(text)} 字符，"
+            "仅在某条验收条件确需原文细节时再用 read_context 按偏移补读。"
+        )
+    return selected
+
+
+def _compact_history(messages: list[dict]) -> None:
+    """Compress older successful reads in the model conversation only."""
+    # Keep the latest batch complete, including parallel native tool results.
+    last = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=0)
+    for message in messages[:last]:
+        text = message.get("content") or ""
+        if message["role"] not in ("user", "tool") or len(text) < 2400:
+            continue
+        if message["role"] == "user" and not text.startswith('{"tool_result":'):
+            continue
+        try:
+            envelope = json.loads(text)
+        except ValueError:
+            continue
+        payload = envelope.get("tool_result") if message["role"] == "user" else envelope
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            continue
+        content = payload.get("content")
+        if isinstance(content, str) and len(content) > 2000:
+            payload["content"] = content[:850] + "\n…（历史摘录，需要时重新读取）…\n" + content[-450:]
+            message["content"] = json.dumps(envelope, ensure_ascii=False)
+
+
+def _execution_window(messages: list[dict], events: list[dict]) -> list[dict]:
+    """Keep the task and whole recent tool batches. Never trim the audit log."""
+    starts = [i for i, msg in enumerate(messages) if msg["role"] == "assistant"]
+    if len(starts) < 2:
+        return messages
+    # Each native assistant call must travel with all its tool replies. JSON
+    # mode uses the same boundary, but responds with a user message.
+    start = len(messages)
+    size = 0
+    for index in reversed(starts[-5:]):
+        batch_size = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages[index:start])
+        if size and size + batch_size > 20000:
+            break
+        start = index
+        size += batch_size
+    if start == starts[0]:
+        return messages
+    past_turns = starts.index(start)
+    notes = []
+    for event in reversed(events):
+        if event["turn"] > past_turns:
+            continue
+        args, result = event["args"], event["result"]
+        target = (args.get("path") or args.get("command") or "") if isinstance(args, dict) else ""
+        outcome = "成功" if event["ok"] else "失败"
+        if not event["ok"]:
+            outcome += " " + _truncate(str(result.get("error") or result.get("output") or ""), 180)
+        notes.append(f"{event['turn']} {event['tool']} {_truncate(str(target), 120)} {outcome}")
+        if len(notes) == 10:
+            break
+    prefix = [dict(m) for m in messages[:starts[0]]]
+    prefix[-1]["content"] += (
+        f"\n早期 {past_turns} 轮已压缩，以下最近操作仅供定位，不能作为验收依据。必要时重新读取。\n"
+        + "\n".join(reversed(notes))
+    )
+    return prefix + messages[start:]
+
+
 WRITE_TOOLS = [
+    _tool_schema(
+        "read_context", "按字符偏移读取原始设计上下文，每次最多 4000 字符。不能作为验收证据。",
+        {"offset": {"type": "integer", "minimum": 0}}, ["offset"],
+    ),
     _tool_schema(
         "list_files",
         "列出工作区内的文件（相对路径）。先了解已有代码和交付物，再动手。",
@@ -261,7 +453,7 @@ WRITE_TOOLS = [
 VERIFY_TOOLS = []
 for tool in WRITE_TOOLS:
     function = tool["function"]
-    if function["name"] in {"list_files", "search_files"}:
+    if function["name"] in {"list_files", "search_files", "read_context"}:
         VERIFY_TOOLS.append(tool)
     elif function["name"] in {"run_command", "read_file"}:
         parameters = function["parameters"]
@@ -383,6 +575,7 @@ class CodingAgent:
         emit: Callable[[dict], None] | None = None,
         secrets: list[str] | None = None,
         cancel_check: Callable[[], bool] | None = None,
+        workspace_has_files: bool = False,
     ) -> None:
         if mode not in {"execute", "verify"}:
             raise AgentError("mode 必须是 execute 或 verify")
@@ -399,12 +592,28 @@ class CodingAgent:
         self.emit = emit
         self.secrets = [item for item in (secrets or []) if item]
         self.cancel_check = cancel_check
+        self.workspace_has_files = bool(workspace_has_files)
         self._last_tool_fingerprint = ""
         self._repeat_count = 0
         self._last_run_command = ""
         self._similar_count = 0
         self.commands_run = 0
         self.tool_events: list[dict] = []
+        self._design_context = ""
+        self._seen_lines: dict[str, dict[int, str]] = {}
+        self._redundant_reads = 0
+        self._command_results: dict[str, str] = {}
+        self._redundant_commands = 0
+        self._context_reads = 0
+        self._recent_tools: list[str] = []
+        self._context_loop_detected = False
+        self._has_write = False
+        self._pre_write_reads = 0
+        self._pre_write_targets: dict[str, int] = {}
+        self._pre_write_loop_detected = False
+        self._post_write_reads = 0
+        self._post_write_targets: dict[str, int] = {}
+        self._post_write_loop_detected = False
         self._native_started = False
         self._acceptance_checks: list[dict] = []
         self._binding_reminders = 0
@@ -448,7 +657,9 @@ class CodingAgent:
                     raise AgentCancelled("用户停止了执行。")
                 turns += 1
                 try:
-                    result = self._call_model(messages)
+                    _compact_history(messages)
+                    request = _execution_window(messages, self.tool_events) if self.mode == "execute" else messages
+                    result = self._call_model(request)
                 except LLMError as exc:
                     if (
                         self.protocol == "native"
@@ -472,6 +683,69 @@ class CodingAgent:
                     finished = self._consume_native(messages, result, turns)
                 else:
                     finished = self._consume_json(messages, result, turns)
+                if self.mode == "execute" and not finished and (
+                    self._context_loop_detected or self._pre_write_loop_detected
+                    or self._post_write_loop_detected
+                ):
+                    if self._context_loop_detected and not self._has_write:
+                        finished = {
+                            "summary": "执行 Agent 反复读取设计上下文但未生成交付物，已提前停止空转。",
+                            "notes": "read_context 循环保护触发，未生成交付物。",
+                        }
+                    elif self._pre_write_loop_detected and not self._has_write:
+                        if self.workspace_has_files:
+                            finished = {
+                                "summary": (
+                                    "执行 Agent 反复读取已有文件但未做具体修改，已提前停止空转；"
+                                    "交由独立验收核对当前工作区。"
+                                ),
+                                "notes": "已有产物但未做修改且反复读取同一文件，已停止编码循环。",
+                            }
+                        else:
+                            finished = {
+                                "summary": (
+                                    "执行 Agent 反复读取同一文件但未写出交付物，已提前停止空转；"
+                                    "交由独立验收核对当前工作区。"
+                                ),
+                                "notes": "未生成交付物且反复读取同一文件，已停止编码循环。",
+                            }
+                    elif self._post_write_loop_detected and self._has_write:
+                        finished = {
+                            "summary": (
+                                "最后一次有效写入后反复读取或执行检查命令，未继续修改或提交，"
+                                "已停止编码循环，交由独立验收核对当前工作区。"
+                            ),
+                            "notes": "写后重复读取/检查保护触发，未判定验收通过。",
+                        }
+                    else:
+                        finished = {
+                            "summary": "重复读取或重复执行相同检查，停止空转。请独立验收当前工作区，未满足的条件须返工。",
+                            "notes": "重复工具调用保护触发，未判定验收通过。",
+                        }
+                if self.mode == "execute" and not finished and (
+                    self._redundant_reads >= 6 or self._redundant_commands >= 4
+                ):
+                    if not self._has_write and self.workspace_has_files:
+                        finished = {
+                            "summary": (
+                                "执行 Agent 反复读取已有文件但未做具体修改，已提前停止空转；"
+                                "交由独立验收核对当前工作区。"
+                            ),
+                            "notes": "已有产物但未做修改且反复读取同一文件，已停止编码循环。",
+                        }
+                    elif not self._has_write:
+                        finished = {
+                            "summary": (
+                                "执行 Agent 反复读取同一文件但未写出交付物，已提前停止空转；"
+                                "交由独立验收核对当前工作区。"
+                            ),
+                            "notes": "未生成交付物且反复读取同一文件，已停止编码循环。",
+                        }
+                    else:
+                        finished = {
+                            "summary": "重复读取或重复执行相同检查，停止空转。请独立验收当前工作区，未满足的条件须返工。",
+                            "notes": "重复工具调用保护触发，未判定验收通过。",
+                        }
                 if self.cancel_check and self.cancel_check():
                     raise AgentCancelled("用户停止了执行。")
                 if finished is not None:
@@ -533,8 +807,9 @@ class CodingAgent:
     def _build_messages(self, task: dict, context: dict, *, feedback: list[dict] | None) -> list[dict]:
         requirement = str(context.get("requirement") or "").strip()
         design_context = str(context.get("design_context") or "").strip()
+        self._design_context = design_context
         design_text = (
-            f"\n项目设计/编排上下文：\n{_truncate(design_context, 14000)}\n"
+            f"\n项目设计/编排上下文：\n{_task_design(design_context, task)}\n"
             if design_context
             else ""
         )
@@ -546,11 +821,14 @@ class CodingAgent:
         workspace_files = self.workspace.list_files(".", max_depth=3, limit=200).get("entries", [])
         files_text = "\n".join(f"- {item}" for item in workspace_files[:200]) or "（工作区为空）"
         plan_lines = []
-        for node in plan if isinstance(plan, list) else []:
-            if not isinstance(node, dict):
-                continue
+        nodes = [n for n in plan if isinstance(n, dict)] if isinstance(plan, list) else []
+        current = next((n for n in nodes if (n.get("id") or n.get("task_id")) == task_id), None)
+        parents = set(current.get("depends_on") or current.get("deps") or []) if current else set()
+        for node in nodes:
             node_id = node.get("id") or node.get("task_id")
             deps = node.get("depends_on") or node.get("deps") or []
+            if current and node_id != task_id and node_id not in parents and task_id not in deps:
+                continue
             plan_lines.append(
                 f"- {node_id}｜{node.get('name') or ''}｜"
                 f"{(node.get('agent_name') or node.get('agent') or '未指派')}｜"
@@ -580,8 +858,13 @@ class CodingAgent:
                     f"- {check.get('item') or '验收项'}：{check.get('error') or '未通过'}"
                     + (f"（证据：{_truncate(str(check.get('evidence') or ''), 500)}）" if check.get("evidence") else "")
                 )
+            reason = entry.get("failure_reason") or (entry.get("error") if not checks else "")
+            if reason:
+                feedback_lines.append(f"- 上一轮失败原因：{_truncate(str(reason), 1000)}")
             if entry.get("summary"):
                 feedback_lines.append(f"- 上一轮验收结论：{_truncate(str(entry['summary']), 1000)}")
+            if entry.get("next_action"):
+                feedback_lines.append(f"- 本轮必须执行的下一步：{_truncate(str(entry['next_action']), 1200)}")
         feedback_text = "\n".join(feedback_lines) or "（无）"
         role_text = f"你是 {task.get('agent_name') or task.get('agent') or '任务'}，职责：{role or '按任务说明交付'}。"
         guidance: list[str] = []
@@ -611,6 +894,11 @@ class CodingAgent:
             guidance.append("关联需求：" + "、".join(str(item) for item in task["requirement_ids"][:30]))
         if task.get("design_ids"):
             guidance.append("关联设计：" + "、".join(str(item) for item in task["design_ids"][:30]))
+        if platform.system() == "Windows":
+            guidance.append(
+                "run_command 使用 Windows cmd.exe。每次只运行一条命令，不用分号拼接、$? 或 Bash 语法。"
+                "退出码由工具返回。收到 retry_commands 时逐条原样重试，逐条保留原 acceptance_ids。"
+            )
         guidance_text = "\n".join(guidance) or "（任务只给出了简要说明和验收标准）"
 
         if self.mode == "execute":
@@ -631,6 +919,11 @@ class CodingAgent:
                 "\n10. 单次 write_file / append_file 的 content 尽量不超过 6000 字符；长文档或长代码必须先写骨架/前几节，再分段追加，或拆成多个文件。不要在一次模型回复里生成超过输出上限的超长文件。"
                 "\n11. 设计/文档任务以交付物覆盖验收项为准，不要为了编号连续性、措辞风格、示例数量等非验收细节反复检查或改写。"
                 "\n12. 同一条验证命令成功运行后不要通过追加打印、逐步加长脚本等方式反复执行；需要继续检查时改用稳定命令，并尽快 submit_task。"
+                "\n13. 续跑先核对已有产物，避免重复创建或覆盖已有文件。若只是上次检查命令出错，修正命令并实测即可。"
+                "不要换行号逐段复读已读文件；缺少具体信息时优先 search_files。满足验收标准后立即 submit_task。"
+                "\n14. 若上一轮因反复读取设计上下文或同一文件且未写出交付物而停止，本轮必须直接使用上方已提供的设计原文摘录、"
+                "完整验收标准和交付物要求先落盘交付物（代码任务先写可运行的入口文件与核心实现，文档任务先写骨架）；"
+                "仅在有明确信息缺口时再按需补读，不得仅靠切换 offset 或行号反复翻页。"
             )
             user = (
                 f"项目需求：\n{_truncate(requirement, 12000) or '（未提供）'}\n\n"
@@ -643,7 +936,7 @@ class CodingAgent:
                 + f"\n\n任务交付与验证指引：\n{guidance_text}\n"
                 + f"\n\n上游已完成任务摘要：\n{upstream_text}\n\n"
                 f"当前工作区文件：\n{files_text}\n\n"
-                f"上一轮验收反馈（如无则忽略）：\n{feedback_text}\n"
+                f"上一轮失败原因与返工要求（如无则忽略）：\n{feedback_text}\n"
             )
         else:
             system = (
@@ -849,6 +1142,91 @@ class CodingAgent:
             return None
         return value if isinstance(value, dict) else None
 
+    def _track_progress(self, name: str, payload: dict) -> None:
+        if self.mode != "execute":
+            return
+        wrote = name in _WRITE_TOOLS_EXEC and bool(payload.get("ok"))
+        if wrote:
+            self._has_write = True
+            self._post_write_reads = 0
+            self._post_write_targets.clear()
+            self._post_write_loop_detected = False
+            self._context_reads = 0
+            self._recent_tools.clear()
+            self._context_loop_detected = False
+        if name in _WRITE_TOOLS_EXEC or not payload.get("ok"):
+            self._command_results.clear()
+            self._seen_lines.clear()
+            self._redundant_commands = 0
+        elif name == "run_command":
+            cmd, output = payload["command"], payload["output"]
+            if payload.get("truncated") or not output.strip():
+                self._command_results.clear()
+                self._redundant_commands = 0
+            elif self._command_results.get(cmd) == output:
+                self._redundant_commands += 1
+                payload["hint"] = "相同命令已成功且输出未变。检查完成请立即 submit_task，不要循环复查。"
+            else:
+                self._command_results[cmd] = output
+                self._redundant_commands = 0
+        self._recent_tools.append(name)
+        self._recent_tools = self._recent_tools[-12:]
+        if name == "read_context" and payload.get("ok"):
+            self._context_reads += 1
+            if self._context_reads >= 12 or self._recent_tools.count("read_context") >= 6:
+                self._context_loop_detected = True
+                payload["hint"] = (
+                    "已连续多次读取设计上下文且未写出交付物，"
+                    "请立即开始写文件或调用 submit_task。"
+                )
+        if name != "read_file" or not payload.get("ok") or payload.get("truncated"):
+            self._redundant_reads = 0
+        else:
+            # Compare actual returned lines, not just arguments: files can change
+            # between calls, and a partially overlapping range may contain new work.
+            seen = self._seen_lines.setdefault(payload["path"], {})
+            lines = dict(enumerate(payload["content"].splitlines(), payload["start_line"]))
+            if not lines or any(seen.get(n) != line for n, line in lines.items()):
+                seen.update(lines)
+                self._redundant_reads = 0
+            else:
+                self._redundant_reads += 1
+                if self._redundant_reads >= 2:
+                    payload["hint"] = "这些行已读且未变化。请执行必要修改或验证；已完成则立即 submit_task。"
+        if not self._has_write and name in _READ_ONLY_TOOLS and payload.get("ok") and not wrote:
+            target = _read_target(name, payload)
+            self._pre_write_reads += 1
+            self._pre_write_targets[target] = self._pre_write_targets.get(target, 0) + 1
+            if self._pre_write_targets[target] >= 3:
+                if self.workspace_has_files:
+                    payload["hint"] = (
+                        "已有产物且尚未做修改，不要继续复读；"
+                        "直接针对上一轮验收失败项用 edit_file 做具体修复，然后 submit_task。"
+                    )
+                else:
+                    payload["hint"] = (
+                        "同一文件已多次复读且未写出交付物；上方消息已提供设计原文与验收标准，"
+                        "请立即先写出可运行的入口文件与核心实现，再针对具体缺口补读。"
+                    )
+            if self._pre_write_reads >= 10 and max(self._pre_write_targets.values()) >= 5:
+                self._pre_write_loop_detected = True
+        if self._has_write and name in _READ_ONLY_TOOLS and payload.get("ok") and not wrote:
+            # Rotating line ranges or python -c slices produce distinct fingerprints;
+            # normalize them to the inspected file so repeated re-inspection stops.
+            target = _read_target(name, payload)
+            self._post_write_reads += 1
+            self._post_write_targets[target] = self._post_write_targets.get(target, 0) + 1
+            if (
+                self._redundant_reads >= 4
+                or self._redundant_commands >= 3
+                or (self._post_write_reads >= 10 and max(self._post_write_targets.values()) >= 4)
+            ):
+                self._post_write_loop_detected = True
+                payload["hint"] = (
+                    "最后一次有效写入后已反复读取或检查同一文件，"
+                    "请立即调用 submit_task 交由独立验收；不要继续复读或加长检查命令。"
+                )
+
     def _dispatch(self, name: str, args: dict, turn: int) -> tuple[dict, dict | None]:
         started = time.perf_counter()
         payload: dict[str, Any] = {
@@ -921,7 +1299,13 @@ class CodingAgent:
                 )
             return payload, None
         try:
-            if name == "list_files":
+            if name == "read_context":
+                offset = args.get("offset")
+                if type(offset) is not int or not 0 <= offset < len(self._design_context):
+                    raise WorkspaceError("设计上下文偏移超出范围。")
+                payload = {"ok": True, "offset": offset, "total": len(self._design_context),
+                           "content": self._design_context[offset:offset + 4000]}
+            elif name == "list_files":
                 payload = {"ok": True, **self.workspace.list_files(
                     str(args.get("path") or "."), int(args.get("max_depth") or 2)
                 )}
@@ -994,6 +1378,7 @@ class CodingAgent:
                 payload = {"ok": False, "error": f"工具 {name} 未实现"}
         except (WorkspaceError, OSError, ValueError, TypeError) as exc:
             payload = {"ok": False, "error": str(exc)}
+        self._track_progress(name, payload)
         self._record_tool(name, args, payload, started, turn)
         return payload, None
 
@@ -1059,7 +1444,7 @@ class CodingAgent:
         criteria_by_id = {str(row["id"]): row for row in self._acceptance_checks}
         missing_ids: list[str] = []
         for check in preview.get("checks") or []:
-            if check.get("error") == "没有绑定到该 ID 的实际检查。":
+            if str(check.get("error") or "").startswith("没有绑定到该 ID 的实际"):
                 cid = str(check.get("acceptance_id") or "")
                 requires_cmd = bool((criteria_by_id.get(cid) or {}).get("requires_command"))
                 if (requires_cmd and has_unbound_command) or (
@@ -1159,32 +1544,89 @@ class CodingAgent:
         return redact_value(value, self.secrets)
 
 
-def _format_failed_tool_event(event: dict) -> str:
-    tool = str(event.get("tool") or "")
-    args = event.get("args") if isinstance(event.get("args"), dict) else {}
-    result = event.get("result") if isinstance(event.get("result"), dict) else {}
-    parts: list[str] = []
+_SHELL_SYNTAX_MARKERS = (
+    "不是内部或外部命令",
+    "系统找不到指定的命令",
+    "not recognized as an internal or external command",
+    "'tail' is not recognized",
+    "'head' is not recognized",
+    "'select-object' is not recognized",
+)
+
+
+def _shell_syntax_error(result: dict) -> bool:
+    """Only shell-layer syntax/pipe errors may be superseded by a core rerun."""
+    if not isinstance(result, dict):
+        return False
+    if result.get("exit_code") == 255:
+        return True
+    text = str(result.get("output") or result.get("error") or "")
+    lowered = text.lower()
+    return any(
+        (marker in text if not marker.isascii() else marker in lowered)
+        for marker in _SHELL_SYNTAX_MARKERS
+    )
+
+
+def _shell_retest_covers(failed_command: str, passed_command: str) -> bool:
+    """Whether a later successful command is a retest of a shell-broken command."""
+    script = core_script(failed_command)
+    if script and script == core_script(passed_command):
+        return True
+    failed_code = inline_code(failed_command)
+    passed_code = inline_code(passed_command)
+    if failed_code and passed_code:
+        left = re.sub(r"[\s\"'`]+", "", failed_code).lower()
+        right = re.sub(r"[\s\"'`]+", "", passed_code).lower()
+        return SequenceMatcher(None, left, right).ratio() >= 0.6
+    return False
+
+
+def _failed_tool_info(event: dict) -> dict:
+    args = event.get("args") or {}
+    result = event.get("result") or {}
+    output = str(result.get("output") or result.get("error") or "").strip()
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    snippet = _preview(" | ".join(lines[-3:] or lines[:3]), 240) if lines else ""
+    return {
+        "tool": event.get("tool"),
+        "turn": event.get("turn"),
+        "exit_code": result.get("exit_code"),
+        "timed_out": bool(result.get("timed_out")),
+        "command": _preview(str(args.get("command") or ""), 240)
+        if event.get("tool") == "run_command"
+        else "",
+        "path": str(args.get("path") or ""),
+        "output_preview": snippet,
+    }
+
+
+def _failed_event_reason(event: dict) -> str:
+    tool = event.get("tool")
+    args = event.get("args") or {}
+    result = event.get("result") or {}
+    parts = []
+    if event.get("turn") is not None:
+        parts.append(f"第 {event['turn']} 轮")
+    parts.append(str(tool))
     if tool == "run_command":
-        command = _preview(str(args.get("command") or "").strip(), 120)
-        if command:
-            parts.append(f"命令 `{command}`")
+        code = result.get("exit_code")
+        parts.append(f"退出码 {code} (exit_code={code})" if code is not None else "命令未返回退出码")
         if result.get("timed_out"):
-            parts.append("执行超时")
-        elif type(result.get("exit_code")) is int:
-            parts.append(f"退出码 {result['exit_code']}")
-        detail = _preview(str(result.get("error") or result.get("output") or "").strip(), 160)
-        if detail:
-            parts.append(detail)
-    elif tool == "read_file":
-        path = str(args.get("path") or "").strip()
-        if path:
-            parts.append(f"读取 `{path}`")
-        detail = _preview(str(result.get("error") or "文件内容为空").strip(), 160)
-        if detail:
-            parts.append(detail)
-    if parts:
-        return "绑定到该 ID 的检查未通过：" + "，".join(parts) + "。"
-    return "绑定到该 ID 的检查未通过，请查看工具结果。"
+            parts.append("超时")
+        if result.get("retry_commands"):
+            parts.append("预检拦截")
+        target = _preview(str(args.get("command") or "").strip(), 200)
+    else:
+        target = str(args.get("path") or "").strip()
+        if args.get("start_line") or args.get("end_line"):
+            target += f":{args.get('start_line') or 1}-{args.get('end_line') or ''}"
+        target = _preview(target, 200)
+    snippet = _failed_tool_info(event)["output_preview"]
+    return (
+        f"绑定检查失败（{' '.join(parts)}）：{target}"
+        + (f" — {snippet}" if snippet else "")
+    )
 
 
 def normalize_verification(
@@ -1204,7 +1646,9 @@ def normalize_verification(
         else:
             unknown_ids.append(identifier)
 
+    history: dict[str, list[dict]] = {identifier: [] for identifier in reports}
     observed: dict[str, dict[tuple, dict]] = {identifier: {} for identifier in reports}
+    pending: dict[str, set[str]] = {identifier: set() for identifier in reports}
     for event in tool_events:
         tool = event["tool"]
         if tool not in {"run_command", "read_file"}:
@@ -1225,9 +1669,49 @@ def normalize_verification(
             passed = event["ok"] and bool(str(result.get("content") or "").strip())
         for identifier in identifiers:
             if isinstance(identifier, str) and identifier in observed:
-                # 同一检查重跑时更新到最新位置，保留先后顺序以反映修正后的最终结果。
-                observed[identifier].pop(key, None)
-                observed[identifier][key] = {**event, "passed": passed}
+                record = {**event, "passed": passed}
+                history[identifier].append(record)
+                if tool == "run_command":
+                    # Only a preflight rejection can be retried as separate scripts.
+                    # An actual exit code, timeout or policy rejection remains binding.
+                    retry = result.get("retry_commands")
+                    if (retry and not event["ok"] and result.get("exit_code") is None
+                            and not result.get("timed_out") and retry == windows_retry_commands(key[1])):
+                        pending[identifier].update(retry)
+                        continue
+                    if passed:
+                        pending[identifier].discard(key[1])
+                        script = core_script(key[1])
+                        if script:
+                            pending[identifier].discard(script)
+                observed[identifier][key] = record
+
+    # A shell-layer pipe/syntax error (e.g. cmd.exe `2>&1 | tail -40`) is not a
+    # business failure: if the same ID later passed the underlying core script,
+    # that success supersedes the stale failure while history keeps full audit.
+    notes: dict[str, list[str]] = {identifier: [] for identifier in reports}
+    for identifier, entries in history.items():
+        successes: list[tuple[int, str]] = []
+        for index, record in enumerate(entries):
+            if record["tool"] == "run_command" and record["passed"]:
+                successes.append((index, str(record["args"].get("command") or "")))
+        superseded = []
+        for index, record in enumerate(entries):
+            if record["passed"] or record["tool"] != "run_command":
+                continue
+            command = str(record["args"].get("command") or "")
+            core = core_command(command)
+            if not core:
+                continue
+            covered = any(
+                success_index > index and _shell_retest_covers(command, success_command)
+                for success_index, success_command in successes
+            )
+            if covered and _shell_syntax_error(record["result"]):
+                superseded.append(("run_command", command))
+                notes[identifier].append(f"壳层语法错误已由核心命令复测覆盖：{_preview(core, 180)}")
+        for key in superseded:
+            observed[identifier].pop(key, None)
 
     checks = []
     for criterion in acceptance_checks:
@@ -1239,12 +1723,6 @@ def normalize_verification(
             [event for event in evidence if event["tool"] == "run_command"]
             if criterion.get("requires_command") else evidence
         )
-        command_events = [event for event in relevant if event["tool"] == "run_command"]
-        failed_latest = None
-        if command_events and not command_events[-1]["passed"]:
-            failed_latest = command_events[-1]
-        elif relevant and not relevant[-1]["passed"]:
-            failed_latest = relevant[-1]
         reason = error
         if not reason:
             if not criterion["text"]:
@@ -1253,20 +1731,30 @@ def normalize_verification(
                 reason = "未提交该 ID 的验收结果。"
             elif len(reports_for_id) > 1:
                 reason = "同一验收 ID 被重复提交。"
+            elif pending[identifier]:
+                reason = "以下命令尚未逐条复测通过：" + "、".join(sorted(pending[identifier]))
             elif not relevant:
-                reason = "没有绑定到该 ID 的实际检查。"
-            elif failed_latest is not None:
-                reason = _format_failed_tool_event(failed_latest)
+                reason = (
+                    "没有绑定到该 ID 的实际命令检查（该验收标准要求 run_command 证据）。"
+                    if criterion.get("requires_command")
+                    else "没有绑定到该 ID 的实际检查。"
+                )
+            elif any(not event["passed"] for event in relevant):
+                first_failed = next(event for event in relevant if not event["passed"])
+                reason = _failed_event_reason(first_failed)
             elif report.get("passed") is not True:
                 reason = str(report.get("error") or "验收未通过。")
             elif not str(report.get("evidence") or "").strip():
                 reason = "验收缺少实际观察结果说明。"
+        failed_events = [event for event in relevant if not event["passed"]]
         checks.append({
             "acceptance_id": identifier,
             "item": criterion["text"] or identifier,
             "passed": not reason,
             "evidence": str(report.get("evidence") or ""),
-            "tool_evidence": evidence,
+            "tool_evidence": history[identifier],
+            "failed_tool": _failed_tool_info(failed_events[0]) if failed_events else None,
+            "note": "；".join(notes[identifier]),
             "error": reason,
         })
 
@@ -1277,9 +1765,14 @@ def normalize_verification(
     elif not checks:
         summary = summary or "缺少验收标准，无法验收。"
     elif raw_passed:
-        failed = [check["acceptance_id"] for check in checks if not check["passed"]]
-        if failed:
-            summary = f"以下验收项未通过证据校验：{', '.join(failed)}。"
+        failed_checks = [check for check in checks if not check["passed"]]
+        if failed_checks:
+            first_error = next((check["error"] for check in failed_checks if check["error"]), "")
+            summary = (
+                "以下验收项未通过证据校验："
+                + ", ".join(check["acceptance_id"] for check in failed_checks)
+                + ("。" + first_error[:300] if first_error else "。")
+            )
     return {
         "passed": raw_passed and bool(checks) and not unknown_ids and all(check["passed"] for check in checks),
         "summary": summary,
