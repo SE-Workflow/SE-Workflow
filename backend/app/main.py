@@ -330,8 +330,6 @@ from backend.integrations.se_workflow_studio import spec_options as m5_spec_opti
 from backend.integrations.se_workflow_studio.m5_execution import bp as m5_execution_bp  # noqa: E402
 from backend.integrations.se_workflow_studio.source import workflow_source as m5_workflow_source  # noqa: E402
 
-import threading  # noqa: E402
-
 
 def _m5_concurrency_limit() -> int:
     raw = (
