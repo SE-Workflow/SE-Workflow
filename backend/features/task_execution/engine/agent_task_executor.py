@@ -12,6 +12,7 @@ import time
 from dataclasses import replace
 from typing import Any, Callable
 
+from .artifact_checks import _workspace_has_files, _no_artifact_verification
 from .agent_workspace import AgentWorkspace, WorkspaceError, workspace_for_run
 from .coding_agent import (
     AgentCancelled,
@@ -310,8 +311,8 @@ class AgentTaskExecutor:
                 "来源规格摘录：" + " | ".join(quotes[:6])[:2000]
             )
         verification_parts.append(
-            "验收证据绑定规则：仅把最终确认验收项通过的成功 run_command 绑定 acceptance_ids；"
-            "失败、试错或环境不兼容的命令不要绑定 acceptance_ids，"
+            "验收证据绑定规则：正式 run_command 从首次检查就绑定实际覆盖的本任务 local: 验收 ID；"
+            "仅环境探测不绑定。服务测试应限时启动、探活并清理子进程，勿直接运行不退出的服务。"
             "Windows 下使用单条跨平台命令（如 python 脚本.py），不要使用 bash 的 ;、&&、$?。"
         )
         payload = {
@@ -359,9 +360,32 @@ class AgentTaskExecutor:
         note = str(summary.get("note") or "").strip()
         if note:
             texts.append(f"人工补充要求：{note}")
-        if not checks and not texts:
+        reason = previous.get("failure_reason") or previous.get("output")
+        action = previous.get("next_action")
+        if not checks and not texts and not reason and not action:
             return []
-        return [{"summary": "；".join(texts) or "上一轮未通过。", "checks": checks}]
+        return [{
+            "summary": self._redact("；".join(texts) or "上一轮未通过。"),
+            "checks": checks,
+            "failure_reason": self._redact(reason)[:1000],
+            "next_action": self._redact(action)[:1200],
+        }]
+
+    def _command_failure(self, events: list[dict]) -> str:
+        # 仅作排障信息，不把未绑定的命令计作验收证据。
+        for event in reversed(events):
+            if event.get("tool") != "run_command":
+                continue
+            result = event.get("result") or {}
+            if "exit_code" not in result and not result.get("timed_out"):
+                continue
+            if result.get("exit_code") == 0 and not result.get("timed_out"):
+                return ""
+            command = self._redact((event.get("args") or {}).get("command"))[:180]
+            status = "超时" if result.get("timed_out") else f"退出码 {result.get('exit_code')}"
+            tail = self._redact(result.get("output") or result.get("error"))[-450:]
+            return f"最近命令 {command} {status}：{tail}"
+        return ""
 
     def _compact_tool_evidence(self, events: Any) -> list[dict]:
         if not isinstance(events, list):
@@ -458,42 +482,47 @@ class AgentTaskExecutor:
 
         verification_error = ""
         verify_usage: dict = {}
-        try:
-            verifier = CodingAgent(
-                workspace,
-                llm,
-                mode="verify",
-                max_turns=max(8, max_turns // 2),
-                max_tokens=max_tokens,
-                max_commands=max_commands,
-                tool_protocol=tool_protocol,
-                secrets=secrets,
-            )
-            human_note = str(
-                ((task.get("last_feedback") or {}).get("note") or "")
-                if isinstance(task.get("last_feedback"), dict)
-                else ""
-            ).strip()
-            verify_context = {
-                **agent_context,
-                "agent_summary": agent_result.summary,
-                "human_note": human_note,
-            }
-            verify_result = verifier.run(payload, verify_context)
-            verify_usage = verify_result.usage
-            verification = normalize_verification(
-                verify_result.final,
-                payload["acceptance_checks"],
-                verify_result.tool_events,
-            )
-        except Exception as exc:  # noqa: BLE001
-            verification_error = self._redact(exc)
-            verification = normalize_verification(
-                {},
-                payload["acceptance_checks"],
-                [],
-                error=f"独立验收 Agent 未能完成验收：{verification_error}",
-            )
+        verifier = None
+        if not _workspace_has_files(workspace):
+            verification = _no_artifact_verification(payload, agent_result)
+        else:
+            try:
+                verifier = CodingAgent(
+                    workspace,
+                    llm,
+                    mode="verify",
+                    max_turns=max(8, max_turns // 2),
+                    max_tokens=max_tokens,
+                    max_commands=max_commands,
+                    tool_protocol=tool_protocol,
+                    secrets=secrets,
+                )
+                human_note = str(
+                    ((task.get("last_feedback") or {}).get("note") or "")
+                    if isinstance(task.get("last_feedback"), dict)
+                    else ""
+                ).strip()
+                verify_context = {
+                    **agent_context,
+                    "agent_summary": agent_result.summary,
+                    "human_note": human_note,
+                }
+                verify_result = verifier.run(payload, verify_context)
+                verify_usage = verify_result.usage
+                verification = normalize_verification(
+                    verify_result.final,
+                    payload["acceptance_checks"],
+                    verify_result.tool_events,
+                )
+            except Exception as exc:  # noqa: BLE001
+                verify_usage = getattr(verifier, "run_usage", {})
+                verification_error = self._redact(exc)
+                verification = normalize_verification(
+                    {},
+                    payload["acceptance_checks"],
+                    [],
+                    error=f"独立验收 Agent 未能完成验收：{verification_error}",
+                )
 
         checks: list[dict] = []
         for item in verification.get("checks") or []:
@@ -521,6 +550,17 @@ class AgentTaskExecutor:
                     )[:1000],
                     "evidence": "",
                 }
+            )
+        reason = action = ""
+        if not passed:
+            failed = next((c["error"] for c in checks if not c["passed"] and c["error"]), "")
+            cause = verification.get("failure_reason") or verification_error or failed or verification.get("summary")
+            diagnostic = self._command_failure(getattr(verifier, "tool_events", []))
+            reason = self._redact("；".join(filter(None, [cause, diagnostic])))[:1000]
+            action = verification.get("next_action") or (
+                "保留已有文件，定位失败断言或命令，修正后针对失败项复测。"
+                "若命令重复或超时，先检查子进程退出、端口占用和服务启动日志，禁止原样重复。"
+                "已有功能正确时不要重写，提交给独立验收逐条绑定证据。"
             )
         duration_ms = int((time.perf_counter() - started) * 1000)
 
@@ -555,6 +595,8 @@ class AgentTaskExecutor:
         return {
             "summary": self._redact(agent_result.summary)[:4000],
             "output": self._redact((agent_result.final or {}).get("notes"))[:4000],
+            "failure_reason": reason,
+            "next_action": self._redact(action),
             "artifacts": changed,
             "checks": checks,
             "error": error,

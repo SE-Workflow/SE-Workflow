@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import time
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
@@ -466,23 +467,34 @@ class AgentWorkspace:
         limit = float(timeout or self.command_timeout)
         limit = max(1.0, min(limit, 1800.0))
         started = time.perf_counter()
-        try:
-            process = subprocess.run(
-                command,
-                cwd=str(self.root),
-                shell=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                timeout=limit,
-                env=self._sanitized_env(),
+        # Windows 上 cmd 子进程可继承 stdout 管道，单杀 cmd 后读取仍会无限等待。
+        # 用临时文件收集输出，超时只终止本次命令的进程树。
+        with tempfile.TemporaryFile() as capture:
+            process = subprocess.Popen(
+                command, cwd=str(self.root), shell=True, stdout=capture,
+                stderr=subprocess.STDOUT, env=self._sanitized_env(),
             )
-            output = _decode_output(process.stdout or b"")
-            exit_code = process.returncode
-            timed_out = False
-        except subprocess.TimeoutExpired as exc:
-            output = _decode_output(exc.stdout or b"") + f"\n命令超过 {limit:g} 秒被终止。"
-            exit_code = -1
-            timed_out = True
+            try:
+                exit_code = process.wait(timeout=limit)
+                timed_out = False
+            except subprocess.TimeoutExpired:
+                if os.name == "nt" and process.poll() is None:
+                    try:
+                        subprocess.run(
+                            [str(Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"),
+                             "/PID", str(process.pid), "/T", "/F"],
+                            capture_output=True, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
+                        )
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                if process.poll() is None:
+                    process.kill()
+                process.wait(timeout=5)
+                exit_code, timed_out = -1, True
+            capture.seek(0)
+            output = _decode_output(capture.read() or b"")
+        if timed_out:
+            output += f"\n命令超过 {limit:g} 秒被终止。"
         output, truncated = _truncate(output, self.max_output_chars)
         return {
             "command": command,
@@ -513,11 +525,14 @@ class AgentWorkspace:
             self.git_error = "当前环境没有 git，任务通过后无法创建 checkpoint。"
             return
         try:
-            if not (self.root / ".git").exists():
-                self._git("init", "-q")
-            else:
-                # 已有工作区（例如测试或人工复用）不强行覆盖历史。
-                pass
+            if (self.root / ".git").exists():
+                # 重新打开工作区时不能把未验收的文件变成新基线。
+                return
+            if self._git("init", "-q").returncode:
+                self.git_error = "工作区 git 初始化失败。"
+                return
+            with (self.root / ".git/info/exclude").open("a", encoding="utf-8") as f:
+                f.write("\n__pycache__/\n.pytest_cache/\n*.py[co]\n")
             self._git("config", "user.email", "agents@se-workflow.local")
             self._git("config", "user.name", "SE Workflow Agents")
             self._git("add", "-A")
@@ -533,11 +548,11 @@ class AgentWorkspace:
     def changed_files(self) -> list[str]:
         if not self.git_available:
             return []
-        self._git("add", "-A")
-        result = self._git("diff", "--cached", "--name-only", "--diff-filter=ACMR")
-        if result.returncode != 0:
-            return []
-        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        # 只读列出相对 HEAD 的修改和未跟踪文件，验收通过后才暂存。
+        tracked = self._git("diff", "HEAD", "--name-only", "-z", "--diff-filter=ACMR")
+        new = self._git("ls-files", "-z", "--others", "--exclude-standard")
+        return sorted({path for result in (tracked, new) if not result.returncode
+                       for path in result.stdout.split("\0") if path})
 
     def commit(self, message: str) -> dict:
         if not self.git_available:

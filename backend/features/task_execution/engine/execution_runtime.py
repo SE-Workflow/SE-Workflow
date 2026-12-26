@@ -473,9 +473,13 @@ class ExecutionManager:
             }
         failed = [item for item in result.get("checks") or [] if not item.get("passed")]
         if failed:
+            reason = result.get("failure_reason")
+            message = "任务验收未通过：" + "；".join(item.get("item", "") for item in failed)
+            if reason:
+                message += "。原因：" + str(reason)[:1000]
             return {
                 "kind": "acceptance_failed",
-                "message": "任务验收未通过：" + "；".join(item.get("item", "") for item in failed),
+                "message": message,
                 "fixable": False,
                 "detail": "执行结果未满足验收标准，系统将重试或请求人工。",
             }
