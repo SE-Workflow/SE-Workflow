@@ -14,6 +14,7 @@ export interface ExecutionContext {
   demo_locked: boolean
   can_approve: boolean
   approval?: unknown
+  resumable_run_id?: string | null
 }
 
 export interface ExecutionCheck {
@@ -84,11 +85,33 @@ export interface HumanOption {
   description?: string
 }
 
+export interface HumanFailedTool {
+  tool?: string
+  turn?: number
+  exit_code?: number | null
+  timed_out?: boolean
+  command?: string
+  path?: string
+  output_preview?: string
+}
+
+export interface HumanFailedCheck {
+  acceptance_id?: string
+  item?: string
+  error?: string
+  failed_tool?: HumanFailedTool | null
+}
+
 export interface ExecutionHuman {
   task_id?: string
   task_name?: string
+  headline?: string
+  category?: string
+  raw_passed?: boolean
   problem?: string
   detail?: string
+  failed_checks?: HumanFailedCheck[]
+  blocked_downstream?: string[]
   attempts?: number
   options?: HumanOption[]
 }
@@ -241,5 +264,14 @@ export async function decideExecutionHuman(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ option, note }),
     },
+  )
+}
+
+export async function resumeExecutionRun(
+  runId: string,
+): Promise<ExecutionState> {
+  return requestJson<ExecutionState>(
+    `/api/execution/runs/${encodeURIComponent(runId)}/resume`,
+    { method: 'POST' },
   )
 }

@@ -334,39 +334,22 @@ class TestCoreSnapshotContract:
             "request_id": uuid4().hex,
         }
         generated = core_client.post("/tools/planner/decomposition", data=form)
-        assert generated.status_code == 303, generated.get_data(as_text=True)
-        result_path = urlsplit(generated.location).path
-        plan_id = result_path.rsplit("/", 1)[-1]
-        plan = core_client.get(f"/api/plan/{plan_id}").get_json()["plan"]
-        source = plan["task_decomposition"]["source"]["context"]
-        traceability = source["traceability"]
-        traced_nodes = [node for node in plan["nodes"] if node["design_ids"]]
-        assert traced_nodes, "设计交接应保留可追溯到设计的任务"
-        for node in plan["nodes"]:
-            expected = {
-                design_id for req_id in node["requirement_ids"]
-                for design_id in traceability.get(req_id, [])
-            }
-            assert set(node["design_ids"]) == expected, node["id"]
-        document = core_client.get(f"/api/plan/{plan_id}/document").get_json()["document"]["markdown"]
-        assert f"来源设计：SDD-{handoff['design_version']:03d}" in document
-        for node in traced_nodes:
-            assert f"设计追溯：{'、'.join(node['design_ids'])}" in document
-
-        http_settings = replace(load_settings(), execution_backend="http", execution_endpoint="http://unused.invalid")
-        with patch("backend.features.task_execution.api.load_settings", return_value=http_settings), patch("backend.features.task_execution.api.configure_execution_manager") as configure:
-            blocked = core_client.post(f"/api/plan/{plan_id}/execution/start", json={})
-            assert blocked.status_code == 400
-            page = core_client.get(result_path)
-            assert page.status_code == 200
-            assert '<div id="root"></div>' in page.get_data(as_text=True)
-            context = core_client.get(
-                f"/api/plan/{plan_id}/execution-context"
-            ).get_json()
-            assert "演示或 Mock 预览计划" in context["execution_block"]["error"]
-            configure.assert_not_called()
-        replay = core_client.post("/tools/planner/decomposition", data=form)
-        assert replay.location == generated.location
+        assert generated.status_code == 404, generated.get_data(as_text=True)
+        context_response = core_client.get(
+            "/api/planner/decomposition/context",
+            query_string={
+                "run": harness.run_id,
+                "version": str(handoff["version"]),
+                "design": str(handoff["design_version"]),
+            },
+        )
+        assert context_response.status_code == 200, context_response.get_data(as_text=True)
+        context_payload = context_response.get_json()
+        assert context_payload["workflow_url"] == "/api/v1/task-plans/workflows"
+        assert "generate_url" not in context_payload
+        contract = core_client.get("/api/v1/task-plans/workflows/contract")
+        assert contract.status_code == 200
+        assert contract.get_json()["data"]["order"]
 
     def test_waiting_node_exposes_gate_without_handoff(self, core_client):
         """未完成的流程不应给出 handoff，但应给出待处理的 gate。"""

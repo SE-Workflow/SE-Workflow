@@ -1,4 +1,4 @@
-"""Keep OpenSpec references distinct from task IDs in provider responses."""
+"""Keep specification references distinct from task IDs in provider responses."""
 
 import sys
 from pathlib import Path

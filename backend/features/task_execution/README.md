@@ -10,6 +10,7 @@
 - `engine/execution_runtime.py`：执行状态机、冲突检测与人工干预、模拟执行运行时。
 - `engine/task_executor.py`：模拟/HTTP 任务执行器和结果归一化。
 - `engine/agent_execution.py`：内置代码 Agent 的执行排队、自动返工、交付验收和执行记录。
+- `engine/agent_task_executor.py`：把内置代码 Agent 封装成单任务执行器，供 M5 工作台的真实 Agent 模式复用；包含独立工作区、执行/独立验收循环和验收结果归一化。
 - `engine/agent_workspace.py`：工作区、文件读写、命令执行、安全检查和 git checkpoint。
 - `engine/coding_agent.py`：执行 Agent 和独立验收 Agent 的工具调用循环。
 
@@ -44,6 +45,24 @@
 ```powershell
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5000/api/execution/runs/<run_id>/archive/retry"
 ```
+
+## 按任务断点续跑
+
+在单进程 Studio 中，先查询 `GET /api/execution/runs/<run_id>`。需要重试时，对返回的
+`resume_url` 发送 POST。接口会启动真实模型并产生用量。原来的「开始执行」仍然新建运行。
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5000/api/execution/runs/<run_id>/resume"
+```
+
+成功返回 202，沿用原运行 ID、工作区、历史尝试及累计用量。`resumes` 保存续跑前的阶段、
+任务与保留的任务 ID。等待人工、失败、停止、中断或部分完成的运行可以申请续跑。
+未完成任务从任务开头重做并重新验收，跳过和阻塞的任务也要重新处理。所有任务已通过时
+只重做最终交付验收。归档失败使用上面的归档重试接口。
+
+原计划必须仍通过真实执行门禁。版本、任务定义、依赖、历史证据和 Git 检查点须一致。
+未跟踪的草稿保留。已跟踪文件有改动时返回 409，请先人工核对，不自动覆盖文件。
+请勿让多个平台进程同时操作同一工作区。
 
 ## 运行测试
 

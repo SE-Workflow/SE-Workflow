@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from graph_fixture import graph, sample, REVIEW, CHANGE
+from graph_fixture import graph, sample, REVIEW
 from test_task_refinement import replies, model, transition
 from taskplan_service import start_workflow
 from taskplan_service.api import create_app
@@ -148,7 +148,7 @@ def test_incremental_request(action):
     changed["tasks"][0]["verification_method"] += "，增加验收检查"
     reverse = response(opinion("logic_gap", "T01", message="删除新增检查"))
     options = {"edit": dict(graph=changed), "rollback": dict(stage="generate", restore_sequence=1)}
-    with replies(REVIEW, *([changed] if action == "revise" else []), reverse) as calls:
+    with replies(*([REVIEW, changed] if action == "revise" else []), reverse) as calls:
         row = transition(previous, action, **options.get(action, {}))
     assert row["problem"]["stage_id"] == "review", row["problem"]
     assert row["review"]["review_mode"] == "incremental"
@@ -187,7 +187,7 @@ def test_legacy_compatibility():
     verify(transition(row, "confirm")["plan"])
 
 
-@pytest.mark.parametrize("gate", ["openspec", "semantics", "structure", "dag", "trace", "estimate"])
+@pytest.mark.parametrize("gate", ["design", "semantics", "structure", "dag", "trace", "estimate"])
 def test_never_waive_hard_gates(gate):
     row = generate(response(opinion("logic_gap")))
     payload = dict(
@@ -210,8 +210,8 @@ def test_never_waive_hard_gates(gate):
         task["owner_role"] = "unknown"
     elif gate == "structure":
         task["extra"] = 42
-    elif gate == "openspec":
-        row["source"]["tree"] = {}
+    elif gate == "design":
+        row["source"]["requirements"]["FR-001"]["acceptance"] = {}
     else:
         row["semantic_review"]["passed"] = False
     result = transition(row, "adjudicate", decisions=[decision()])
@@ -231,15 +231,19 @@ def test_http_adjudicate_and_archive(tmp_path):
         *(opinion("logic_gap", "T01", key=f"R{i}", message=f"依据不足{i}") for i in range(1, 4))
     )
     with replies(REVIEW, graph(), raw):
-        res = client.post("/api/v1/task-plans/from-spec", json=sample())
+        created = client.post(root, json=sample()).get_json()["data"]
+        res = client.post(
+            root + "/" + created["id"],
+            json=dict(action="generate", sequence=created["sequence"]),
+        )
     assert res.status_code == 422
     blocked = res.get_json()["data"]
     url = root + "/" + blocked["id"]
-    original = client.get(url + "?sequence=1").get_json()["data"]
+    original = client.get(url + "?sequence=2").get_json()["data"]
     assert original["status"] == "blocked" and original["review"] == blocked["review"]
     human = dict(actor="负责人", reason="核对规格证据", confirmed=True)
     ds = [decision(), decision("R2", "accept_risk"), decision("R3", "downgrade_to_warning")]
-    payload = dict(**human, sequence=1, action="adjudicate", decisions=ds)
+    payload = dict(**human, sequence=2, action="adjudicate", decisions=ds)
     for invalid in [
         dict(confirmed=False),
         dict(actor=" "),
@@ -254,7 +258,7 @@ def test_http_adjudicate_and_archive(tmp_path):
     saved = client.post(url, json=payload)
     assert saved.status_code == 200, saved.get_json().get("error")
     row = saved.get_json()["data"]
-    assert row["sequence"] == 2 and row["revision"] == 1 and row["status"] == "waiting_confirmation"
+    assert row["sequence"] == 3 and row["revision"] == 1 and row["status"] == "waiting_confirmation"
     assert row["problem"] is None and row["stages"]["review"]["status"] == "warning"
     assert row["stages"]["review"]["reviewer"] == human["actor"]
     assert row["stages"]["review"]["validation_result"] == row["review"]
@@ -262,7 +266,7 @@ def test_http_adjudicate_and_archive(tmp_path):
     assert [i["verification_status"] for i in row["review"]["items"]] == ["waived", "downgraded"]
     assert row["review"]["filtered_items"][0]["verification_status"] == "dismissed"
     assert sum("[人工裁决]" in w for w in row["warnings"]) == 2
-    assert client.get(url + "?sequence=1").get_json()["data"] == original
+    assert client.get(url + "?sequence=2").get_json()["data"] == original
     assert client.post(url, json=payload).status_code == 409
     for action in ("confirm", "approve"):
         result = client.post(url, json=dict(**human, action=action, sequence=row["sequence"]))
@@ -270,7 +274,8 @@ def test_http_adjudicate_and_archive(tmp_path):
         row = result.get_json()["data"]
     assert row["status"] == "test_approved"
     archive = zipfile.ZipFile(io.BytesIO(client.get(url + "/bundle").data))
-    plan = json.loads(archive.read("openspec/" + CHANGE + "TaskPlan.json"))
+    plan_name = next(n for n in archive.namelist() if n.endswith("/TaskPlan.json"))
+    plan = json.loads(archive.read(plan_name))
     verify(plan)
     assert plan["review_result"]["adjudication"]["decisions"] == ds
     doc = plan["documents"]["orchestration_md"]

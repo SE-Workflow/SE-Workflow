@@ -558,7 +558,7 @@ def apply_actuals(tasks: list[Task], actuals: dict[str, float]) -> dict[str, Any
 def generate_plan(
     spec_text: str,
     *,
-    source_name: str = "spec.md",
+    source_name: str = "design-v001.md",
     options: GenerationOptions | None = None,
 ) -> GeneratedPlan:
     """执行唯一的公开规划流水线。

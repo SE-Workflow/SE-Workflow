@@ -17,15 +17,19 @@ import time
 from uuid import uuid4
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
+from werkzeug.routing import BaseConverter
 
 from backend.shared.config import load_settings
-from backend.shared.engine.taskplan_bridge import plan_from_taskplan
-from backend.integrations.se_workflow_studio import TaskServiceError
 
 LOGGER = logging.getLogger("se_workflow.api")
 
 bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
-_REMEMBER = None
+
+
+class _V2PlanIdConverter(BaseConverter):
+    """只匹配 M5 V2 计划号（p + 32 位十六进制），避免把已下线旧路径名误判为 405。"""
+
+    regex = r"p[0-9a-f]{32}"
 _PUBLIC = {
     "/api/v1",
     "/api/v1/health",
@@ -35,6 +39,39 @@ _PUBLIC = {
 }
 _API_BODY_LIMIT = 8 * 1024 * 1024
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def _current_revision(plan) -> int:
+    """当前方案修订号，与 PlanStore 乐观锁使用同一事实源。"""
+    plan = plan if isinstance(plan, dict) else {}
+    task_plan = plan.get("task_decomposition")
+    if isinstance(task_plan, dict):
+        try:
+            return int(task_plan.get("revision") or 1)
+        except (TypeError, ValueError):
+            return 1
+    try:
+        return int((plan.get("meta") or {}).get("revision") or 1)
+    except (TypeError, ValueError):
+        return 1
+
+
+def _expected_revision(payload):
+    """读取调用方提交的期望修订号；未提供时不做 CAS 校验。"""
+    if not isinstance(payload, dict):
+        return None
+    raw = payload.get("expected_revision")
+    if raw is None:
+        plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else payload
+        meta = plan.get("meta") if isinstance(plan, dict) else None
+        if isinstance(meta, dict):
+            raw = meta.get("revision")
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def _is_loopback() -> bool:
@@ -70,6 +107,7 @@ def _is_loopback() -> bool:
     return client in _LOOPBACK
 
 
+# 保留已下线旧前缀在鉴权面中，防止历史路径被当作未受保护路径绕过鉴权。
 _LEGACY_API_PREFIXES = (
     "/api/task-plans",
     "/api/integrations/requirements",
@@ -128,8 +166,7 @@ def _legacy_requirements_source_gone(**_kwargs):
             "code": "legacy_requirements_source_removed",
             "migration": {
                 "需求运行": "/api/v1/requirements/runs",
-                "已审批规格生成 TaskPlan": "/api/v1/task-plans/generate（run_id，兼容 snapshot_id）",
-                "自定义规格直接生成": "/api/v1/task-plans/from-spec",
+                "任务分解与编排": "/api/v1/task-plans/workflows",
             },
         }
     ), 410
@@ -149,10 +186,10 @@ def _legacy_snapshots_gone(**_kwargs):
     ), 410
 
 
-def install_api_v1(app, remember) -> None:
+def install_api_v1(app, remember=None) -> None:
     """Register unified API aliases, auth and docs on the Flask app."""
-    global _REMEMBER
-    _REMEMBER = remember
+    del remember
+    app.url_map.converters["v2plan"] = _V2PlanIdConverter
     app.register_blueprint(bp)
     app.after_request(_log_api_request)
 
@@ -188,22 +225,6 @@ def install_api_v1(app, remember) -> None:
         ("/api/v1/requirements/runs/<run_id>/artifacts/<kind>/<int:version>", "v1_requirements_artifact_read", "requirements.artifact_read", ["GET"]),
     ]
     for rule, name, endpoint, methods in aliases:
-        view = app.view_functions.get(endpoint)
-        if view is not None:
-            app.add_url_rule(rule, name, view, methods=methods)
-
-    # 旧 backend（FastAPI /api/task-plans）兼容入口：同一进程、同一
-    # PlanStore，返回原始 JSON（不套 v1 envelope），避免组内旧调用方 404。
-    legacy_aliases = [
-        ("/api/task-plans/generate", "legacy_task_plans_generate", "api_v1.task_plans_generate", ["POST"]),
-        ("/api/task-plans/import", "legacy_task_plans_import", "api_v1.task_plans_import", ["POST"]),
-        ("/api/task-plans", "legacy_task_plans_catalog", "api_v1.task_plans_catalog", ["GET"]),
-        ("/api/task-plans/<plan_id>", "legacy_task_plans_read", "api_v1.task_plans_read", ["GET"]),
-        ("/api/task-plans/<plan_id>/documents/<fmt>", "legacy_task_plans_document", "api_v1.task_plans_document", ["GET"]),
-        ("/api/task-plans/<plan_id>/resequence", "legacy_task_plans_resequence", "api_v1.task_plans_resequence", ["POST"]),
-        ("/api/task-plans/<plan_id>/freeze", "legacy_task_plans_freeze", "api_v1.task_plans_freeze", ["POST"]),
-    ]
-    for rule, name, endpoint, methods in legacy_aliases:
         view = app.view_functions.get(endpoint)
         if view is not None:
             app.add_url_rule(rule, name, view, methods=methods)
@@ -325,18 +346,11 @@ def catalog():
 def health():
     settings = load_settings()
     taskplan_schema = ""
-    taskplan_generator = ""
     m5_available = False
     try:
         from taskplan_service.service import available as m5_available_fn
-        from taskplan_service.taskplan_schema import (
-            GENERATOR_NAME,
-            GENERATOR_VERSION,
-            TASKPLAN_SCHEMA_VERSION,
-        )
 
-        taskplan_schema = TASKPLAN_SCHEMA_VERSION
-        taskplan_generator = f"{GENERATOR_NAME}@{GENERATOR_VERSION}"
+        taskplan_schema = "2.0.0"
         m5_available = bool(m5_available_fn())
     except Exception:  # pragma: no cover - 安装损坏时仍返回进程健康
         pass
@@ -348,7 +362,7 @@ def health():
             "model": settings.model,
             "execution_backend": settings.execution_backend,
             "taskplan_schema_version": taskplan_schema,
-            "taskplan_generator": taskplan_generator,
+            "taskplan_generator": "graph_workflow@2",
             "m5_available": m5_available,
             "auth": "X-API-Key" if settings.api_access_key else "local-only",
         }
@@ -364,7 +378,7 @@ def openapi():
         path = rule.rule[len("/api/v1") :] or "/"
         path = re.sub(r"<(?:[^:>]+:)?([^>]+)>", r"{\1}", path)
         for method in sorted((rule.methods or set()) - {"HEAD", "OPTIONS"}):
-            paths.setdefault(path, {})[method.lower()] = {
+            operation: dict = {
                 "summary": f"{method} {path}",
                 "operationId": f"{method.lower()}_{rule.endpoint.replace('.', '_').replace('<', '').replace('>', '')}",
                 "responses": {
@@ -372,6 +386,44 @@ def openapi():
                     "401": {"description": "缺少或错误的 X-API-Key"},
                 },
             }
+            if method == "POST" and path in {
+                "/task-plans/workflows",
+                "/task-plans/workflows/{pid}",
+            }:
+                params = [
+                    {
+                        "name": "async",
+                        "in": "query",
+                        "required": False,
+                        "schema": {"type": "string", "enum": ["1", "true"]},
+                        "description": "推荐外部调用携带 async=1（或请求头 Prefer: respond-async），立即返回 202 并轮询 GET /task-plans/workflows/{pid}。",
+                    },
+                    {
+                        "name": "Prefer",
+                        "in": "header",
+                        "required": False,
+                        "schema": {"type": "string", "example": "respond-async"},
+                        "description": "异步执行协商头，与 ?async=1 等价。",
+                    },
+                ]
+                if path == "/task-plans/workflows":
+                    params.append(
+                        {
+                            "name": "generate",
+                            "in": "query",
+                            "required": False,
+                            "schema": {"type": "string", "enum": ["1", "true"]},
+                            "description": "规格验证通过后自动继续生成任务图。",
+                        }
+                    )
+                operation["parameters"] = params
+                operation["responses"]["202"] = {
+                    "description": "已受理异步执行，请轮询 GET /task-plans/workflows/{pid} 直到 status != running",
+                }
+                operation["responses"]["409"] = {
+                    "description": "版本冲突或并发槽位满（code=service_busy 时可退避重试）",
+                }
+            paths.setdefault(path, {})[method.lower()] = operation
     spec = {
         "openapi": "3.1.0",
         "info": {
@@ -404,6 +456,7 @@ li{margin:5px 0}.muted{color:#64748b}.box{background:#faf9ff;border:1px solid #e
 <div class="box">
 <p><b>鉴权</b>：如果配置了 <code>API_ACCESS_KEY</code>，每个请求加请求头 <code>X-API-Key: 你的Key</code>。</p>
 <p><b>统一响应</b>：<code>{"ok": true, "data": ..., "request_id": "..."}</code>；失败时 <code>ok=false</code>。</p>
+<p><b>异步推荐（M5 任务分解）</b>：调用 <code>POST /api/v1/task-plans/workflows</code> 或 <code>POST /api/v1/task-plans/workflows/&lt;id&gt;</code> 时建议携带 <code>?async=1</code>（或请求头 <code>Prefer: respond-async</code>），服务端立即返回 <code>202</code>，随后轮询 <code>GET /api/v1/task-plans/workflows/&lt;id&gt;</code> 直到 <code>status != "running"</code>；遇到 <code>409</code> 且 <code>code="service_busy"</code> 时可间隔 5 秒退避重试。</p>
 <p><b>OpenAPI</b>：<a href="/api/v1/openapi.json">/api/v1/openapi.json</a></p>
 </div>
 <h2>接口列表</h2><ul id="list"><li>加载中…</li></ul>
@@ -423,88 +476,38 @@ fetch('/api/v1/openapi.json').then(r=>r.json()).then(spec=>{
     )
 
 
-def _plan_or_404(plan_id: str):
-    from backend.app.main import store
-
-    plan = store.get(plan_id)
-    if plan is None:
-        # 外部调用方通常拿到的是 TaskPlan.plan_id，而 Studio 的 URL 使用
-        # 保存后的 plan id。两者都接受，避免“生成成功但下载 404”。
-        for row in store.recent():
-            candidate = store.get(str(row.get("id") or ""))
-            task_plan = (candidate or {}).get("task_decomposition")
-            if isinstance(task_plan, dict) and str(task_plan.get("plan_id")) == plan_id:
-                plan = candidate
-                break
-    if plan is None:
-        raise TaskServiceError("方案不存在或已过期", 404)
-    return plan
 
 
-def _taskplan_revision(task_plan: dict | None) -> int:
-    task_plan = task_plan if isinstance(task_plan, dict) else {}
+@bp.get("/model-routing")
+def model_routing_view():
+    """只读查看 M5 V2 模型用途路由（脱敏视图，与独立服务保持同构）。"""
     try:
-        return int(task_plan.get("revision") or 1)
-    except (TypeError, ValueError):
-        return 1
+        import backend.features.task_planning.adapter  # noqa: F401
+        from taskplan_service.graph_model import GraphModel
 
-
-def _current_revision(plan: dict) -> int:
-    task_plan = plan.get("task_decomposition")
-    if isinstance(task_plan, dict):
-        return _taskplan_revision(task_plan)
-    raw_meta = plan.get("meta")
-    meta = raw_meta if isinstance(raw_meta, dict) else {}
-    try:
-        return int(meta.get("revision") or 1)
-    except (TypeError, ValueError):
-        return 1
-
-
-def _expected_revision(payload: dict | None = None) -> int | None:
-    header = str(request.headers.get("If-Match") or "").strip().strip('"')
-    if header:
-        try:
-            return int(header)
-        except ValueError:
-            return -1
-    payload = payload if isinstance(payload, dict) else {}
-    value = payload.get("revision")
-    if value is None and isinstance(payload.get("meta"), dict):
-        value = payload["meta"].get("revision")
-    if value is None:
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return -1
+        routing = current_app.extensions.get("m5_graph", {}).get("routing")
+        return jsonify(GraphModel(routing).routing.view())
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"error": f"无法读取模型用途路由：{exc}"}), 503
 
 
 @bp.get("/task-plans/health")
 def task_plans_health():
     try:
         import backend.features.task_planning.adapter  # noqa: F401
-
         from taskplan_service import service
-        from taskplan_service.taskplan_schema import (
-            GENERATOR_NAME,
-            GENERATOR_VERSION,
-            TASKPLAN_SCHEMA_VERSION,
-        )
 
         if not service.available():
-            raise TaskServiceError("Spec2Plan 核心库不可用", 503)
-    except TaskServiceError as exc:
-        return jsonify({"error": exc.message}), exc.status
+            raise RuntimeError("M5 V2 核心库不可用")
     except Exception as exc:  # noqa: BLE001
-        return jsonify({"error": f"Spec2Plan 不可用：{exc}"}), 503
+        return jsonify({"error": f"M5 V2 不可用：{exc}"}), 503
     return jsonify(
         {
             "ok": True,
-            "engine": "spec2plan",
+            "engine": "spec2plan-m5-v2",
             "available": True,
-            "taskplan_schema_version": TASKPLAN_SCHEMA_VERSION,
-            "generator": f"{GENERATOR_NAME}@{GENERATOR_VERSION}",
+            "taskplan_schema_version": "2.0.0",
+            "generator": "graph_workflow@2",
         }
     )
 
@@ -512,205 +515,13 @@ def task_plans_health():
 @bp.get("/task-plans/schema")
 def task_plans_schema():
     import backend.features.task_planning.adapter  # noqa: F401
+    from taskplan_service import graph_api
 
-    from taskplan_service.taskplan_schema import TASKPLAN_JSON_SCHEMA
-
-    return jsonify(TASKPLAN_JSON_SCHEMA)
-
-
-@bp.post("/task-plans/from-spec")
-def task_plans_from_spec():
-    """通用设计规格正文直接生成 TaskPlan，不依赖模块 1 的审批记录。"""
-    payload = request.get_json(silent=True) or {}
-    spec_text = str(payload.get("spec_text") or payload.get("text") or "")
-    if not spec_text.strip():
-        return jsonify({"error": "spec_text 不能为空"}), 400
-    if len(spec_text) > 2_000_000:
-        return jsonify({"error": "spec_text 过长（上限 2000000 字符）"}), 400
-    source_name = str(payload.get("source_name") or "spec.md")
-    project_name = str(payload.get("project_name") or "")
-    verification_plan = payload.get("verification_plan")
-    acceptance_contract = payload.get("acceptance_contract")
-    scope_map = payload.get("scope_map")
-    if verification_plan is not None and not isinstance(verification_plan, dict):
-        return jsonify({"error": "verification_plan 必须是 JSON 对象"}), 400
-    if acceptance_contract is not None and not isinstance(acceptance_contract, dict):
-        return jsonify({"error": "acceptance_contract 必须是 JSON 对象"}), 400
-    if scope_map is not None and not isinstance(scope_map, dict):
-        return jsonify({"error": "scope_map 必须是需求到路径数组的 JSON 对象"}), 400
-    try:
-        import backend.features.task_planning.adapter  # noqa: F401
-
-        from spec2plan.pipeline import GenerationOptions
-        from taskplan_service import service
-
-        options = GenerationOptions(
-            project=project_name,
-            acceptance_contract=acceptance_contract,
-            acceptance_contract_label="API acceptance_contract"
-            if acceptance_contract
-            else "",
-            verification_plan=verification_plan,
-            verification_plan_label="API verification_plan" if verification_plan else "",
-            scope_map=scope_map,
-        )
-        bundle = service.generate_from_spec(
-            spec_text,
-            project_name=project_name,
-            source_name=source_name,
-            plan_id=payload.get("plan_id"),
-            options=options,
-        )
-        plan = plan_from_taskplan(bundle.task_plan)
-        plan_id = _REMEMBER(plan) if _REMEMBER else None
-    except (ValueError, KeyError, TypeError) as exc:
-        return jsonify({"error": f"规格无法生成 TaskPlan：{exc}"}), 400
-    except Exception as exc:  # noqa: BLE001
-        return jsonify({"error": f"生成失败：{exc}"}), 500
-    task_plan = plan["task_decomposition"]
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "task_plan_id": task_plan.get("plan_id"),
-            "stats": plan["stats"],
-            "validation": task_plan.get("validation_result"),
-            "task_plan": task_plan,
-        }
-    )
-
-
-@bp.post("/task-plans/<plan_id>/freeze")
-def task_plans_freeze(plan_id: str):
-    from backend.app.main import store
-    import backend.features.task_planning.adapter  # noqa: F401
-
-    from taskplan_service.taskplan_schema import freeze_taskplan
-
-    try:
-        plan = _plan_or_404(plan_id)
-    except TaskServiceError as exc:
-        return jsonify({"error": exc.message}), exc.status
-    if (plan.get("meta") or {}).get("demo_case"):
-        return jsonify({"error": "演示案例为只读回放，不能冻结任务计划。"}), 403
-    task_plan = plan.get("task_decomposition")
-    if not isinstance(task_plan, dict):
-        return jsonify({"error": "该方案没有 TaskPlan"}), 404
-    payload = request.get_json(silent=True) or {}
-    expected = _expected_revision(payload)
-    if expected is not None and expected != _current_revision(plan):
-        return jsonify({"error": "TaskPlan 已被修改，请刷新后重试", "current_revision": _current_revision(plan)}), 409
-    try:
-        freeze_taskplan(task_plan, note=str(payload.get("note") or "API 冻结"))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    plan["status"] = "frozen"
-    actual_id = str((plan.get("meta") or {}).get("plan_id") or plan_id)
-    store.save(actual_id, plan)
-    return jsonify({"ok": True, "task_plan": task_plan})
-
-
-@bp.post("/task-plans/generate")
-def task_plans_generate():
-    """按模块 1 的已审批交接生成 TaskPlan（进程内，无外部服务）。"""
-    from backend.features.design_spec.api import checked_id, modules, store as requirement_store
-
-    from backend.integrations.se_workflow_studio.source import approved_spec, design_bundle
-
-    payload = request.get_json(silent=True) or {}
-    # 兼容旧 backend 调用方：snapshot_id 是 run_id 的历史别名。
-    run_id = str(payload.get("run_id") or payload.get("snapshot_id") or "")
-    version = str(payload.get("version") or "latest-approved")
-    design_version = payload.get("design_version")
-    acceptance_contract = payload.get("acceptance_contract")
-    verification_plan = payload.get("verification_plan")
-    if acceptance_contract is not None and not isinstance(acceptance_contract, dict):
-        return jsonify({"error": "acceptance_contract 必须是 JSON 对象"}), 400
-    if verification_plan is not None and not isinstance(verification_plan, dict):
-        return jsonify({"error": "verification_plan 必须是 JSON 对象"}), 400
-    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
-        return jsonify({"error": "run_id 必须是 32 位十六进制"}), 400
-    try:
-        state = requirement_store().load(checked_id(run_id))
-        handoff = None
-        if modules()["state_machine"].is_core(state):
-            handoff = design_bundle(state, version, design_version, allow_mock=True)
-            spec = state.specs[handoff.requirements_version - 1]
-        else:
-            spec = approved_spec(run_id, version)
-        import backend.features.task_planning.adapter  # noqa: F401
-
-        from spec2plan.pipeline import GenerationOptions
-        from taskplan_service import service
-
-        bundle = service.generate_from_handoff(
-            handoff=handoff.model_dump(mode="json") if handoff else None,
-            spec=spec.model_dump(mode="json"),
-            project_name=spec.overview.product_name,
-            run_id=run_id,
-            options=GenerationOptions(
-                project=spec.overview.product_name,
-                acceptance_contract=acceptance_contract,
-                acceptance_contract_label="API acceptance_contract"
-                if acceptance_contract
-                else "",
-                verification_plan=verification_plan,
-                verification_plan_label="API verification_plan"
-                if verification_plan
-                else "",
-            ),
-        )
-        plan = plan_from_taskplan(bundle.task_plan)
-        plan_id = _REMEMBER(plan) if _REMEMBER else None
-    except (LookupError, ValueError) as exc:
-        return jsonify({"error": str(exc)}), 409
-    except TaskServiceError as exc:
-        return jsonify({"error": exc.message}), exc.status
-    except Exception as exc:  # noqa: BLE001
-        return jsonify({"error": f"生成失败：{exc}"}), 500
-    task_plan = plan["task_decomposition"]
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "task_plan_id": task_plan.get("plan_id"),
-            "stats": plan["stats"],
-            "validation": task_plan.get("validation_result"),
-        }
-    )
-
-
-@bp.post("/task-plans/import")
-def task_plans_import():
-    """外部已有 TaskPlan（JSON）时直接导入，便于跨工具复用。"""
-    payload = request.get_json(silent=True) or {}
-    task_plan = payload.get("task_plan")
-    if not isinstance(task_plan, dict):
-        return jsonify({"error": "请求体需要包含 task_plan 对象"}), 400
-    try:
-        import backend.features.task_planning.adapter  # noqa: F401
-
-        from taskplan_service.taskplan import audit_imported_taskplan
-        from taskplan_service.taskplan_schema import validate_taskplan
-
-        validate_taskplan(task_plan)
-        # 导入不采信客户端审计结论/人工放行：服务端重算后再落库。
-        audit_imported_taskplan(task_plan)
-        plan = plan_from_taskplan(task_plan)
-        plan_id = _REMEMBER(plan) if _REMEMBER else None
-    except (ValueError, KeyError, TypeError) as exc:
-        return jsonify({"error": f"TaskPlan 无法转换：{exc}"}), 400
-    return jsonify(
-        {
-            "plan_id": plan_id,
-            "task_plan_id": task_plan.get("plan_id"),
-            "stats": plan["stats"],
-            "validation": task_plan.get("validation_result"),
-        }
-    )
+    return jsonify(graph_api.schema())
 
 
 @bp.get("/task-plans")
 def task_plans_catalog():
-    from backend.app.main import store
     import backend.features.task_planning.adapter  # noqa: F401
     from taskplan_service import graph_api
 
@@ -723,46 +534,35 @@ def task_plans_catalog():
             {
                 "plan_id": row["id"],
                 "title": row.get("title"),
-                "demo": bool(row.get("demo")),
-                **({"status": row["status"]} if row.get("status") else {}),
+                "status": row.get("status"),
             }
-            for row in v2_rows + store.recent()
+            for row in v2_rows
         ]
     )
 
 
-@bp.get("/task-plans/<plan_id>")
+@bp.get("/task-plans/<v2plan:plan_id>")
 def task_plans_read(plan_id: str):
     import backend.features.task_planning.adapter  # noqa: F401
     from taskplan_service import graph_api
 
-    formal = graph_api.read_plan(plan_id)
-    if formal:
-        return jsonify(formal)
-    try:
-        task_plan = _plan_or_404(plan_id).get("task_decomposition")
-    except TaskServiceError as exc:
-        return jsonify({"error": exc.message}), exc.status
-    if not isinstance(task_plan, dict):
-        return jsonify({"error": "该方案没有任务分解快照"}), 404
-    return jsonify(task_plan)
+    plan = graph_api.read_plan(plan_id)
+    if not plan:
+        return jsonify({"error": "该任务计划不存在或已下线"}), 404
+    return jsonify(plan)
 
 
-@bp.get("/task-plans/<plan_id>/documents/<fmt>")
+@bp.get("/task-plans/<v2plan:plan_id>/documents/<fmt>")
 def task_plans_document(plan_id: str, fmt: str):
     if fmt not in {"json", "md"}:
         return jsonify({"error": "格式只支持 json / md"}), 400
     import backend.features.task_planning.adapter  # noqa: F401
     from taskplan_service import graph_api
 
-    try:
-        task_plan = (
-            graph_api.read_plan(plan_id)
-            or _plan_or_404(plan_id).get("task_decomposition")
-            or {}
-        )
-    except TaskServiceError as exc:
-        return jsonify({"error": exc.message}), exc.status
+    state = graph_api.snapshot(plan_id)
+    task_plan = (state or {}).get("plan")
+    if not task_plan:
+        return jsonify({"error": "该任务计划不存在或尚未生成文档"}), 404
     documents = task_plan.get("documents") or {}
     if fmt == "json":
         data = json.dumps(task_plan, ensure_ascii=False, indent=2)
@@ -772,7 +572,7 @@ def task_plans_document(plan_id: str, fmt: str):
         doc = request.args.get("doc", "tasks")
         key = "orchestration_md" if doc == "orchestration" else "tasks_md"
         data = documents.get(key) or ""
-        mimetype = "text/markdown"
+        mimetype = "text/markdown; charset=utf-8"
         filename = "Orchestration.md" if doc == "orchestration" else "Tasks.md"
     if not data:
         return jsonify({"error": "该计划尚未生成文档"}), 404
@@ -781,30 +581,3 @@ def task_plans_document(plan_id: str, fmt: str):
         mimetype=mimetype,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
-
-
-@bp.post("/task-plans/<plan_id>/resequence")
-def task_plans_resequence(plan_id: str):
-    """任务图被外部修改后重新排期，并重建任务分解/编排文档。"""
-    from backend.app.main import store
-    from backend.shared.engine.spec2plan_runtime import resequence
-
-    try:
-        plan = _plan_or_404(plan_id)
-    except TaskServiceError as exc:
-        return jsonify({"error": exc.message}), exc.status
-    if (plan.get("meta") or {}).get("demo_case"):
-        return jsonify({"error": "演示案例为只读回放，不能重新排期。"}), 403
-    task_plan = plan.get("task_decomposition")
-    if isinstance(task_plan, dict) and (task_plan.get("lifecycle") or {}).get("frozen"):
-        return jsonify({"error": "TaskPlan 已冻结，不能重排；请创建新修订版"}), 409
-    expected = _expected_revision(request.get_json(silent=True) or {})
-    if expected is not None and expected != _current_revision(plan):
-        return jsonify({"error": "TaskPlan 已被修改，请刷新后重试", "current_revision": _current_revision(plan)}), 409
-    try:
-        plan = resequence(plan)
-    except Exception as exc:  # noqa: BLE001
-        return jsonify({"error": f"重排失败：{exc}"}), 400
-    actual_id = str((plan.get("meta") or {}).get("plan_id") or plan_id)
-    store.save(actual_id, plan)
-    return jsonify({"ok": True, "plan": plan, "stats": plan["stats"]})

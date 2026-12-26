@@ -26,12 +26,7 @@ export interface DecompositionContext {
   request_id: string
   manual_url: string
   source_url: string
-  generate_url: string
-}
-
-export interface DecompositionGenerateResult {
-  plan_id: string
-  redirect: string
+  workflow_url: string
 }
 
 export async function getDecompositionContext(
@@ -43,20 +38,5 @@ export async function getDecompositionContext(
   if (designVersion) params.set('design', designVersion)
   return requestJson<DecompositionContext>(
     `/api/planner/decomposition/context?${params.toString()}`,
-  )
-}
-
-export async function generateDecomposition(payload: {
-  source: string
-  request_id: string
-  design_version?: string
-}): Promise<DecompositionGenerateResult> {
-  return requestJson<DecompositionGenerateResult>(
-    '/api/planner/decomposition',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    },
   )
 }

@@ -364,7 +364,7 @@ _KNOWN_SCOPE_ROOTS = {
     "hack", "cluster", "contrib", "examples", "benchmark", "benchmarks", "web",
     "frontend", "backend", "server", "client", "mobile", "deploy", "ops", "infra",
     "charts", "components", "modules", "services", "packages", "crates", "build",
-    "third_party", "openspec", "specs", "e2e", "integration", "unit", "fixtures",
+    "third_party", "specs", "e2e", "integration", "unit", "fixtures",
 }
 _CODE_EXTENSIONS = (
     ".go", ".py", ".ts", ".tsx", ".js", ".jsx", ".java", ".kt", ".c", ".h",

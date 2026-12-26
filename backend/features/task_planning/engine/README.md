@@ -12,11 +12,11 @@ npm ci --ignore-scripts
 python app.py
 ```
 
-只部署独立 API 时，在根目录安装 `python -m pip install "./backend/features/task_planning/engine[api]"`，用 `spec2plan-api` 启动。独立安装的 Python 包需要在 PATH 中提供 `openspec` 2.4.1。仓库运行自动使用 `node_modules` 下锁定的 CLI。CLI 缺失、版本不兼容或执行超时均会阻止生成。
+只部署独立 API 时，在根目录安装 `python -m pip install "./backend/features/task_planning/engine[api]"`，用 `spec2plan-api` 启动。独立安装的 Python 包不依赖外部规格 CLI 或 Node.js。
 
-模型使用现有加密 Provider 设置和用途路由。环境模式支持 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`，亦可使用相应的 `SPEC2PLAN_LLM_*` 连接变量。`LLM_TEMPERATURE`、`LLM_MAX_TOKENS`、`LLM_TIMEOUT` 控制采样、输出上限和请求超时。未配置时环境 Provider 默认最多输出 8192 token。客户端单次输出上限为 32768 token，实际可用额度还受模型服务限制。正式流程不会切换到 Mock。不要将凭证放入规格或工作流请求。
+模型使用现有加密 Provider 设置和用途路由。环境模式支持 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`，亦可使用相应的 `SPEC2PLAN_LLM_*` 连接变量。`LLM_TEMPERATURE`、`LLM_MAX_TOKENS`、`LLM_TIMEOUT` 控制采样、输出上限和请求超时。未配置时，界面新建 Provider 默认输出上限 16384 token、超时 300 秒；环境 Provider 默认最多输出 65536 token、超时 600 秒。客户端单次输出上限为 65536 token，实际可用额度还受模型服务限制。正式流程不会切换到 Mock。不要将凭证放入规格或工作流请求。可通过环境变量 `M5_CONCURRENCY`（兼容 `TASKPLAN_MAX_CONCURRENT`，默认 2）调整并发槽位数，通过 `M5_MAX_REFINE_REQUESTS`（默认 12）调整局部修复与拆分请求预算。
 
-若任务图生成报 `model_truncated`，请先核对任务图生成和修订两条路由的 `max_tokens`，用途路由会覆盖 Provider 的设置。修改环境变量后重启服务，在「阶段质量 → 查看阻塞详情」点击「重试当前阶段」。若仍超限，可要求精简重复说明和引文，保留需求、验收和依赖。服务不会采用被截断的任务图。
+若任务图生成报 `model_truncated`，系统会自动附带精简提示重试 1 次；若仍截断，请核对任务图生成和修订两条路由的 `max_tokens`（用途路由会覆盖 Provider 的设置），或开启 `"staged_generation": true`（规划页「大型规格分模块生成」）按模块分段生成。修改环境变量后重启服务，在「阶段质量 → 查看阻塞详情」点击「重试当前阶段」，或点击「让模型修复（需人工确认）」由模型给出待确认的完整修复提案。服务不会采用被截断的任务图。
 
 | 用途 | 产物 |
 |---|---|
@@ -24,7 +24,7 @@ python app.py
 | `task_graph_generation` | 完整的 [Graph JSON](schemas/graph.v2.schema.json) |
 | `task_graph_revision` | 依据反馈修订完整图，或按超限任务返回局部拆分结果 |
 | `task_graph_review` | 独立请求，逐条核对实现、依赖、估算和验收 |
-| `spec_insights`、`plan_review` | 旧版可选建议接口，仅保留兼容用途 |
+| `blocking_repair` | 任意阶段阻塞后的待确认修复提案，或向人工提问 |
 
 独立 API 的 `/api/v1/model-providers` 和 `/api/v1/model-routing` 负责设置管理。`auto` 优先选活动 Provider，正式工作流也支持环境配置。各用途可指定不同模型，或使用同一服务的独立请求。独立复核不等于由两家供应商交叉验证。网页会显示实际请求使用的模型、请求号、耗时和结果。
 
@@ -83,13 +83,12 @@ API 动作 `adjudicate` 需要当前 `sequence`、`actor`、`reason`、`confirme
 
 服务端从通过门禁的业务图生成只读的 `state.stage_flow`，确认后在 `TaskPlan.stage_flow` 保存含关键路径标记的投影。每个任务仅归入一个阶段。逆向跨阶段依赖记录在 `cross_stage_back_edges` 和告警中，原依赖仍参与排期。投影不进入 Graph、图哈希或 JSON 编辑器。历史计划可缺少该字段，缺少可用投影时仅展示任务执行 DAG。
 
-## 三种输入
+## 输入标准
 
 1. 在 Studio 选择已冻结需求及已审批设计。后台读取 M1 当前交接、验证版本和审批指纹，在生成、确认和发布时复核。对于旧版只有冻结 SRS 的项目，从原需求页进入，补交明确引用对应 SRS 版本的模块 1 SDD。
-2. 导入 [完整示例目录](tests/fixtures/openspec/changes/add-export)。单一 change 需有 `proposal.md`、`design.md`、`specs/<capability>/spec.md`。`tasks.md` 可作为已有清单一起提交，交付时从新计划重建。修改现有能力要选择含 `openspec/specs` 基线的目录。项目自定义 schema 连同 `schemas/<name>/schema.yaml`、templates 和选择配置一起提交。每次导入一个 change。不会修改仓库或上游默认模板。
-3. 导入独立设计文档。标准设计的 Context、Goals / Non-Goals、Decisions、Risks / Trade-offs 之外，需要提供 Requirements 或 ADDED Requirements、Requirement 和 WHEN/THEN 场景。只含架构的 design.md 可以放回完整 change 再提交。也可导入模块 1 SDD Markdown，或包含 `spec` 和 `handoff` 的 JSON。文件导入保留声明的审批信息，不能据此推断已在本机 M1 验真。
+2. 粘贴或载入模块 1 标准 SDD 设计规格 Markdown（`# 软件设计规格 SDD-###`、`## 模块划分`、`### DES-###` 模块，含 `**职责**`、`**接口**`、`**依赖模块**`、`**关联需求**` 和 `**验收**`）。这是模块 1 输出的唯一输入标准（`design-v001.md`）。
 
-导入后在隔离目录运行 `openspec validate <change> --type change --strict --json --no-interactive`。带基线时再运行 `validate --all --strict`，自定义 schema 另行执行 `schema validate`。M5 校验能力声明、编号及验收覆盖，拒绝跳过规格、越界路径、空内容和不可测场景。没有显式编号的标准 OpenSpec 使用能力路径和原始标题定位。模块 1 缺失验收可以通过 `acceptance_contract` 按需求补齐。OpenSpec 场景请在源规格中修改。
+M5 校验 SDD 文档结构、需求与设计追溯、编号及验收覆盖，拒绝空内容、不可测场景和目录/多文件输入。模块 1 缺失验收可以通过 `acceptance_contract` 按需求补齐；验收场景请在源 SDD 规格中修改。工作流接口只接受 `spec_text` 或已审批的 `handoff` + `spec` 结构化交接，不再支持旧格式文本、外部 CLI 校验或 `files` 映射输入。
 
 ## 工作流 API
 
@@ -98,27 +97,29 @@ API 动作 `adjudicate` 需要当前 `sequence`、`actor`、`reason`、`confirme
 | 请求 | 作用 |
 |---|---|
 | `GET /contract` | Graph 和 TaskPlan Schema、Agent、阶段顺序与脱敏路由 |
-| `POST` 到基础地址 | 提交输入，执行文件、CLI、语义门禁，成功进入 `ready` |
+| `POST` 到基础地址 | 提交输入，执行 SDD 格式与语义门禁，成功进入 `ready` |
 | `GET /<id>` | 当前快照，添加 `?sequence=N` 查看历史 |
 | `POST /<id>` | 提交一次操作，必须带最新 `sequence` |
-| `GET /<id>/bundle` | 下载通过整体校验的 OpenSpec ZIP，支持历史序号 |
+| `GET /<id>/bundle` | 下载通过整体校验的任务计划 ZIP，支持历史序号 |
 | `GET /api/v1/task-plans/schema?version=2` | 机器可读的 [TaskPlan v2](schemas/taskplan.v2.schema.json) |
 
-例如在 Python 中通过 HTTP 运行到首次人工确认。
+例如在 Python 中通过 HTTP 异步调用（推荐携带 `?async=1&generate=1` 或请求头 `Prefer: respond-async`，避免长连接阻塞）运行到首次人工确认。
 
 ```python
+import time
 from pathlib import Path
 import requests
 
 url = "http://127.0.0.1:5000/api/v1/task-plans/workflows"
-root = Path("backend/features/task_planning/engine/tests/fixtures/openspec")
-files = {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
-         for p in root.rglob("*.md")}
-draft = requests.post(url, json={"files": files}, timeout=360).json()["data"]
-if draft["status"] == "ready":
-    draft = requests.post(f"{url}/{draft['id']}", json={
-        "action": "generate", "sequence": draft["sequence"]
-    }, timeout=1200).json()["data"]
+spec = Path("backend/features/task_planning/engine/tests/fixtures/sdd/design-v001.md").read_text(encoding="utf-8")
+draft = requests.post(
+    f"{url}?async=1&generate=1",
+    json={"spec_text": spec, "source_name": "design-v001.md"},
+    timeout=30,
+).json()["data"]
+while draft["status"] == "running":
+    time.sleep(2)
+    draft = requests.get(f"{url}/{draft['id']}", timeout=30).json()["data"]
 print(draft["id"], draft["status"], draft.get("problem"))
 ```
 
@@ -126,17 +127,19 @@ print(draft["id"], draft["status"], draft.get("problem"))
 
 · `validate` 可带完整新 `input`，`edit` 提交完整 `graph`，`revise` 将修改要求交给模型，`regenerate` 复用原图重新审查。`rollback` 需指定 `restore_sequence` 与 `stage`。恢复会建立新修订，重新验证来源和所有受影响阶段，重新等待人工确认和审批。`cancel` 终止当前草稿。
 
-· 除初次导入和 `generate` 外，操作都需提交 `actor` 和 `reason`。确认、审批、回退和取消另需 `confirmed: true`。`sequence` 是快照序号，`revision` 是内容修订号。并发更新返回 409，门禁失败返回 422 和 `data.problem`。模型输出结构错误至多修复两次，环、引文错误、未知角色或审查阻塞均要求人工处理。
+· 任意阶段阻塞（`status: blocked` 且有 `problem`）后可提交 `repair` 请求模型生成待人工确认的修复提案：`input`、`design`、`semantics` 阶段修复目标为完整 SDD 文本，其余阶段为完整任务图。模型缺少信息时返回问题，状态进入 `awaiting_repair_input`，人工用 `repair_answer` 逐项回答；提案状态为 `awaiting_repair_confirmation`，用 `repair_confirm`（需 `confirmed: true`、`actor`、`repair_id`）应用并自动续跑后续门禁，或用 `repair_reject` 带 `feedback` 打回重新生成，或用 `repair_cancel` 回到原阻塞。确认前不改正式工件；单次修复会话模型调用上限 6 次。带 `run_id` 的模块 1 审批版本不会在 M5 被改写。
+
+· 除初次导入、`generate` 和 `repair` 请求外，操作都需提交 `actor` 和对应说明（`reason`、`feedback` 或 `answers`）。确认、审批、回退、取消和修复确认另需 `confirmed: true`。`sequence` 是快照序号，`revision` 是内容修订号。并发更新返回 409，门禁失败返回 422 和 `data.problem`。模型输出结构错误至多修复两次，环、引文错误、未知角色或审查阻塞均要求人工处理。
 
 · `calendar` 支持 `start_date`、`workdays`（周一为 0）和 `holidays`。`resources` 按 Agent ID 设置 `capacity` 和 `efficiency`。`exclusive:名称` 表示独占资源。依赖为完成后开始，资源等待单独记录，不改写任务依赖。关键路径为按工作日加权的最长逻辑依赖链，总工期另计实际资源等待。
 
 ## 交付与兼容性
 
-`openspec/changes/<change-id>/` 内包含 `tasks.md`、`orchestration.md` 和 `TaskPlan.json`。编排文档是并列扩展，保留默认产物。文档头记录版本、来源、时间和正文 SHA-256。整体校验重算任务图指纹、逐字引用、追溯矩阵、排期与两份正文，核对清单任务集合。角色、工作量等更改保存在 `lifecycle.history`。读历史快照、下载和恢复均可指定序号。
+`task-plan/<plan-id>/` 内包含原始 SDD 文档、`tasks.md`、`orchestration.md` 和 `TaskPlan.json`。编排文档是并列扩展，保留默认产物。文档头记录版本、来源、时间和正文 SHA-256。整体校验重算任务图指纹、逐字引用、追溯矩阵、排期与两份正文，核对清单任务集合。角色、工作量等更改保存在 `lifecycle.history`。读历史快照、下载和恢复均可指定序号。
 
 Studio 版本库位于 `data/plans/graph-versions.sqlite3`。独立服务采用 `TASKPLAN_DATA_DIR`。存储包含规格和模型输出，请按项目权限保护数据库。工作流记录操作者申报的名字和理由，部署时由现有访问控制确定谁能调用 API。
 
-旧 TaskPlan、V1 Python 接口 `generate_from_spec` / `generate_from_handoff`、离线 CLI 和执行桥保留。新代码使用 `start_workflow` 或上述工作流 API。旧 `from-spec` 能识别历史编号需求 Markdown 和旧文件别名，返回 `X-M5-Mode: legacy-preview`。若需要用旧表单或旧交接执行既有同步接口，显式使用 `?mode=legacy-preview`。`?mode=formal` 强制正式门禁。OpenSpec 目录、标准设计和正式工作流不能经失败重试切到兼容预览。`from-spec` 的正式输入、Studio 的 `generate` 和独立服务的 `from-handoff` 会运行到人工确认点，不能同步获得已发布计划。V2 不走旧版任意导入、重排或审批写口。
+M5 V2 工作流是唯一任务分解与编排入口。旧 V1 Python 接口 `generate_from_spec` / `generate_from_handoff`、`legacy-preview` 协商、离线 CLI 生成入口、旧 `/api/v1/task-plans/from-spec|from-handoff|generate|import|freeze|resequence` 路由和旧 32 位 `plan_id` 结果页均已下线。`spec2plan` 包仅保留 V2 工作流和平台共享引擎依赖的模型、排期、日历与文档渲染能力。新代码使用 `start_workflow` 或上述工作流 API。
 
 ## 本地验收
 
@@ -146,4 +149,4 @@ python backend/features/task_planning/engine/tests/browser_smoke.py
 python tests/quality_gate/run_all.py
 ```
 
-浏览器用例需要本机 Chrome。真实模型验证显式运行 `python backend/features/task_planning/engine/tests/live_graph_smoke.py --export-test-copy`，会产生 API 用量。此命令只发送合成订单规格，将服务返回的任务图停在人工确认点。另取同一图的测试副本，模拟确认，导出示例并用 OpenSpec 再验证。结果在 `data/m5-acceptance/<id>/`。
+浏览器用例需要本机 Chrome。真实模型验证显式运行 `python backend/features/task_planning/engine/tests/live_graph_smoke.py --export-test-copy`，会产生 API 用量。此命令只发送合成订单 SDD 规格，将服务返回的任务图停在人工确认点。另取同一图的测试副本，模拟确认，导出任务计划包并校验 `TaskPlan.json`。结果在 `data/m5-acceptance/<id>/`。

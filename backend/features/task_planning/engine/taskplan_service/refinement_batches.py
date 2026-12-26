@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 import math
+import os
 from collections import deque
 
 from spec2plan.plugins.model_review.client import LLMError
 from .graph_contract import dag, estimates, trace, parse
-from .openspec_input import require
+from .design_input import require
 from .task_refinement import local_context, local_patch, merge, LocalSplit, restore_bindings
 
 MAX_REQUESTS = 12
 RETRYABLE = {"model_truncated", "invalid_model_json", "invalid_model_response"}
+
+
+def max_refinement_requests() -> int:
+    raw = os.environ.get("M5_MAX_REFINE_REQUESTS", "").strip()
+    if not raw:
+        return MAX_REQUESTS
+    try:
+        value = int(raw)
+    except ValueError:
+        return MAX_REQUESTS
+    return max(1, min(value, 64))
 
 
 def batches(graph, report, budget):
@@ -43,8 +55,9 @@ def refine_round(graph, report, reserved, state, model, save, requests):
     """Commit only a fully validated round. A retry never resubmits a successful sibling."""
     budget = model.refinement_budget() if hasattr(model, "refinement_budget") else 8192
     queue = deque((group, "") for group in batches(graph, report, budget))
+    limit = max_refinement_requests()
     require(
-        len(queue) + len(requests) <= MAX_REQUESTS,
+        len(queue) + len(requests) <= limit,
         f"本轮至少需 {len(queue)} 批，超过剩余请求预算，请缩小范围或调整粒度",
     )
     changes = []
@@ -79,8 +92,8 @@ def refine_round(graph, report, reserved, state, model, save, requests):
     while queue:
         ids, feedback = queue.popleft()
         require(
-            len(requests) < MAX_REQUESTS,
-            f"局部拆分达到 {MAX_REQUESTS} 次请求上限，请缩小范围或手工修订",
+            len(requests) < limit,
+            f"局部拆分达到 {limit} 次请求上限，请缩小范围或手工修订",
         )
         ctx = context(ids)
         record = dict(targets=ids, retry=bool(feedback), round=len(report["rounds"]) + 1)

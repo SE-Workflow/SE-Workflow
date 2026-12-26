@@ -18,8 +18,8 @@
 
 这份文档只给“关联需求 ID”，没有需求正文；如果按通用需求列表解析，会把
 `DES-###` 或“关联需求”当成需求条目，验收也会全部丢失。这里把它还原成
-模块 1 的结构化交接（design handoff + requirements spec），再交给
-``generate_from_handoff``：验收只来自 ``**验收**`` 原文，不补造。
+模块 1 的结构化交接（design handoff + requirements spec），供 M5 V2 正式工作流
+的 ``design_input.prepare`` 使用：验收只来自 ``**验收**`` 原文，不补造。
 """
 
 from __future__ import annotations
@@ -198,9 +198,9 @@ def _acceptance_ids(text: str) -> list[str]:
 
 
 def _acceptance_entries(requirement_id: str, items: list[str]) -> list[dict[str, str]]:
-    # 同一验收可由多个模块引用。保留每处原文，只生成一个对应场景。
+    # 同一验收可由多个模块引用。M1 的模块验收可能以“AC-...：...”重述同一编号，
+    # 保留每处原文并按编号合并，只生成一个对应场景，避免把模块级重述误判为冲突。
     evidence: dict[str, list[str]] = {}
-    definitions: set[str] = set()
     for index, text in enumerate(_unique(items), start=1):
         # 这些说明仍在原文和模块内供审查，不能充当可执行的验收场景。
         if _NOTE.match(text):
@@ -220,10 +220,6 @@ def _acceptance_entries(requirement_id: str, items: list[str]) -> list[dict[str,
         for aid in ids:
             if _AC.fullmatch(aid) and not aid.startswith(f"AC-{requirement_id}-"):
                 continue
-            if text.startswith(aid) and text[len(aid):].lstrip().startswith((":", "：")):
-                if aid in definitions:
-                    raise ValueError(f"{requirement_id} 重复验收编号 {aid}")
-                definitions.add(aid)
             evidence.setdefault(aid, []).append(criteria.get(aid, text))
     return [{"id": aid, "text": "；".join(parts)} for aid, parts in evidence.items()]
 

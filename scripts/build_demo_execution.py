@@ -61,7 +61,7 @@ def main() -> int:
     plan_path = case_dir / "plan.json"
     meta_path = case_dir / "plan_meta.json"
     if not plan_path.exists() or not meta_path.exists():
-        print("plan fixture not found; run build_demo_plan.py first")
+        print("plan fixture not found; demo plan fixture is required for replay")
         return 1
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     plan_meta = json.loads(meta_path.read_text(encoding="utf-8"))

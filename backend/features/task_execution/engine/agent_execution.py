@@ -145,6 +145,103 @@ def _redact_text(text: str, secrets: list[str]) -> str:
     return value
 
 
+def _redact_failed_tool(tool: Any, secrets: list[str]) -> dict | None:
+    if not isinstance(tool, dict):
+        return None
+    return {
+        **tool,
+        "command": _redact_text(str(tool.get("command") or ""), secrets),
+        "path": _redact_text(str(tool.get("path") or ""), secrets),
+        "output_preview": _redact_text(str(tool.get("output_preview") or ""), secrets),
+    }
+
+
+def _downstream_tasks(session: dict, task_id: str) -> list[str]:
+    """All direct/indirect dependents of task_id, in execution order."""
+    children: dict[str, list[str]] = {}
+    for child, parents in (session.get("predecessors") or {}).items():
+        for parent in parents or []:
+            children.setdefault(parent, []).append(child)
+    visited = {task_id}
+    queue = list(children.get(task_id, []))
+    while queue:
+        current = queue.pop(0)
+        if current in visited:
+            continue
+        visited.add(current)
+        queue.extend(children.get(current, []))
+    order = session.get("order") or []
+    return [item for item in order if item in visited and item != task_id]
+
+
+def _workspace_has_files(workspace: AgentWorkspace) -> bool:
+    """Read-only check for any non-.git file in the task workspace."""
+    for current, dirs, files in os.walk(workspace.root):
+        dirs[:] = [name for name in dirs if name != ".git"]
+        if files:
+            return True
+    return False
+
+
+def _no_artifact_verification(task: dict, agent_result: Any = None) -> dict:
+    """Verification result when the executor produced no files at all."""
+    notes = str((getattr(agent_result, "final", None) or {}).get("notes") or "").strip()
+    summary = str(getattr(agent_result, "summary", "") or "").strip()
+    failure_reason = notes or summary or "执行 Agent 未写出任何交付物。"
+    deliverables = "、".join(
+        str(item) for item in (task.get("deliverables") or [])[:6] if str(item).strip()
+    ) or "任务要求的交付物"
+    next_action = (
+        "下一轮禁止先反复读取已有设计文档或切换 read_context 偏移；"
+        "直接使用上方已提供的设计原文摘录、完整验收标准和交付物要求，"
+        f"先落盘「{deliverables}」的入口文件/骨架（长文档或代码先写核心部分再分段补齐），"
+        "再针对具体缺口补读原文，完成后调用 submit_task。"
+    )
+    return {
+        "passed": False,
+        "raw_passed": False,
+        "summary": "执行 Agent 未生成任何交付物，已跳过独立验收以避免浪费 Token。",
+        "failure_reason": failure_reason,
+        "next_action": next_action,
+        "checks": [
+            {
+                "acceptance_id": criterion["id"],
+                "item": criterion["text"] or criterion["id"],
+                "passed": False,
+                "evidence": "",
+                "tool_evidence": [],
+                "failed_tool": None,
+                "note": "",
+                "error": "工作区无任何交付物，执行 Agent 未写出文件。",
+            }
+            for criterion in task.get("acceptance_checks") or []
+        ],
+    }
+
+
+def _human_options(blocked_downstream: list[str]) -> list[dict]:
+    skip_description = "跳过当前任务，后续依赖它的任务将标记为阻塞。"
+    if blocked_downstream:
+        skip_description += "具体阻塞任务：" + "、".join(blocked_downstream) + "。"
+    return [
+        {
+            "id": "retry",
+            "label": "重试当前任务",
+            "description": "重新创建一个执行 Agent 会话，带着上次验收反馈继续尝试。",
+        },
+        {
+            "id": "skip",
+            "label": "跳过并继续",
+            "description": skip_description,
+        },
+        {
+            "id": "abort",
+            "label": "终止执行",
+            "description": "停止本次执行，保留已经完成的任务结果。",
+        },
+    ]
+
+
 def _plan_design_context(plan: dict) -> str:
     """从 TaskPlan 的来源上下文提取设计规格，供代码 Agent 参考架构与约束。"""
     decomposition = plan.get("task_decomposition") if isinstance(plan, dict) else None
@@ -302,7 +399,40 @@ class AgentExecutionManager:
         return ROOT / "deliverables"
 
     # ------------------------------------------------------------------ 启动
-    def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
+    def resume(self, run_id: str, plan: dict) -> dict:
+        """Restart only the unfinished tasks, using the same gate as a new run."""
+        with self._lock:
+            found = self.get_run(run_id, self._settings)
+            if not found:
+                raise ExecutionGateError("找不到原执行记录。")
+            saved, source = found
+            plan_id = saved["plan_id"]
+            active = self._sessions.get(plan_id)
+            thread = self._runtimes.get(plan_id, {}).get("thread")
+            if (thread and thread.is_alive()) or (active and active["status"] == "running"):
+                raise ExecutionGateError("当前计划正在执行，请勿重复续跑。")
+            if active and active["run_id"] != run_id and active["status"] == "waiting_human":
+                raise ExecutionGateError("另一次执行正在等待人工决定。")
+            if not self.can_resume(saved, source):
+                raise ExecutionGateError("此状态不允许续跑；归档失败请单独重试归档。")
+            try:
+                return self.start(plan_id, plan, _resume=saved)
+            except ExecutionError:
+                raise
+            except (KeyError, TypeError, ValueError, AttributeError, OSError, WorkspaceError) as exc:
+                raise ExecutionGateError("无法验证执行记录或工作区，请检查原始文件。") from exc
+
+    @staticmethod
+    def can_resume(session: dict, source: str) -> bool:
+        status = session.get("status")
+        if session.get("execution_mode") != "agent" or (session.get("delivery") or {}).get("passed"):
+            return False
+        return status in {"failed", "cancelled", "waiting_human", "completed_with_issues"} or (
+            source == "saved" and status == "running"
+        )
+
+    def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False,
+              _resume: dict | None = None) -> dict:
         with self._lock:
             settings = self._settings
             existing = self._sessions.get(plan_id)
@@ -413,7 +543,14 @@ class AgentExecutionManager:
         project_name = _deliverable_project_name(plan, plan_id)
         run_id = f"{plan_id}-{datetime.now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4]}"
         workspace_root = self._workspace_root_for(settings)
-        workspace_dir = workspace_for_run(workspace_root, plan_id, run_id)
+        if _resume is None:
+            workspace_dir = workspace_for_run(workspace_root, plan_id, run_id)
+        else:
+            run_id = _resume["run_id"]
+            workspace_dir = workspace_root.expanduser().resolve() / safe_path_segment(plan_id) / run_id
+            git_dir = workspace_dir / ".git"
+            if not git_dir.is_dir() or git_dir.resolve() != git_dir:
+                raise ExecutionGateError("原工作区不存在或 Git 检查点目录异常。")
         max_retries = (
             int(self._max_retries_override)
             if self._max_retries_override is not None
@@ -421,6 +558,7 @@ class AgentExecutionManager:
         )
         workspace = AgentWorkspace(
             workspace_dir,
+            initialize_git=_resume is None,
             allow_install=bool(getattr(settings, "agent_allow_install", False)),
             command_timeout=float(getattr(settings, "agent_command_timeout", 120.0)),
         )
@@ -483,19 +621,26 @@ class AgentExecutionManager:
                 workspace_dir.parent / f"{workspace_dir.name}.execution.json"
             ),
         }
+        if _resume is not None:
+            self._restore_tasks(session, _resume, workspace)
+            self._refresh_summary(session)
         self._event(
             session,
-            "执行开始",
+            "断点续跑" if _resume else "执行开始",
             f"内置代码 Agent 真实执行：共 {len(tasks)} 个任务；模型 {session['model']}；"
             f"工作区 {session['workspace']}；自动返工上限 {max_retries} 次。",
             kind="status",
         )
         with self._lock:
+            if self._sessions.get(plan_id, {}).get("status") == "running":
+                raise ExecutionGateError("当前计划正在执行。")
             if plan_id in self._runtimes:
                 old = self._runtimes[plan_id]
                 old_cancel = old.get("cancel")
                 if old_cancel is not None:
                     old_cancel.set()
+            if _resume is not None:
+                self._persist_session(session, required=True)
             self._sessions[plan_id] = session
             self._plan_settings[plan_id] = settings
             self._runtimes[plan_id] = {
@@ -504,9 +649,61 @@ class AgentExecutionManager:
                 "thread": None,
                 "epoch": 0,
             }
-            self._persist_session(session)
+            if _resume is None:
+                self._persist_session(session)
         self._spawn_worker(plan_id)
         return self.get(plan_id) or copy.deepcopy(session)
+
+    @staticmethod
+    def _restore_tasks(session: dict, saved: dict, workspace: AgentWorkspace) -> None:
+        for key in ("plan_version", "order", "predecessors", "requirement", "design_context"):
+            if session[key] != saved[key]:
+                raise ExecutionGateError("计划版本、依赖或设计已变化，请重新执行。")
+        if saved["tasks"].keys() != session["tasks"].keys():
+            raise ExecutionGateError("任务集合发生变化。")
+        runtime = {"status", "attempts", "retries", "failure_count", "result", "conflicts",
+                   "history", "verification", "started_at", "finished_at", "checkpoint"}
+        completed = set()
+        checkpoints = set()
+        for tid in session["order"]:
+            task = session["tasks"][tid]
+            old = saved["tasks"][tid]
+            if any(old[k] != v for k, v in task.items() if k not in runtime):
+                raise ExecutionGateError(f"{tid} 任务定义或验收标准已变化。")
+            if old["status"] != "completed":
+                for key in ("attempts", "retries", "history", "conflicts", "last_feedback"):
+                    if key in old:
+                        task[key] = old[key]
+                continue
+            if not completed.issuperset(session["predecessors"][tid]):
+                raise ExecutionGateError(f"{tid} 的前置任务未完成。")
+            verification = old.get("verification") or {}
+            last = (old.get("history") or [{}])[-1]
+            checks = verification.get("checks") or []
+            if not (old.get("result", {}).get("verified") is True and last.get("passed") is True
+                    and last.get("attempt") == old["attempts"] and last.get("verification") == verification
+                    and verification.get("passed") is True and old.get("checkpoint")
+                    and old["result"].get("checkpoint") == old["checkpoint"]):
+                raise ExecutionGateError(f"{tid} 缺少已通过的验收记录或检查点。")
+            for criterion in task["acceptance_checks"]:
+                rows = [r for r in checks if r["acceptance_id"] == criterion["id"]]
+                if len(rows) != 1 or not normalize_verification(
+                    {"passed": verification["raw_passed"], "checks": rows},
+                    [criterion], rows[0]["tool_evidence"],
+                )["passed"]:
+                    raise ExecutionGateError(f"{tid} 验收证据不完整，不能跳过。")
+            completed.add(tid)
+            checkpoints.add(old["checkpoint"])
+            session["tasks"][tid] = old
+        if completed and not workspace.matches_checkpoints(checkpoints):
+            raise ExecutionGateError("已验收的工作区文件或 Git 检查点已变化，请核对后重试。")
+        for key in ("started_at", "events", "stats", "usage"):
+            session[key] = saved[key]
+        session["resumes"] = [*saved.get("resumes", []), {
+            "at": _now(), "from_phase": saved["phase"], "from_task": saved.get("current_task"),
+            "retained": [tid for tid in session["order"] if tid in completed],
+            "previous_delivery": saved.get("delivery"),
+        }]
 
     # ------------------------------------------------------------------ 查询 / 控制
     def get(self, plan_id: str) -> dict | None:
@@ -540,6 +737,35 @@ class AgentExecutionManager:
         ):
             return session, "saved"
         return None
+
+    def latest_resumable_run(self, plan_id: str, settings) -> str | None:
+        """Find the newest saved run eligible for resume (including after a restart)."""
+        root = self._workspace_root_for(settings).expanduser().resolve() / safe_path_segment(plan_id)
+        if not root.is_dir():
+            return None
+        candidates: list[tuple[float, str]] = []
+        try:
+            for path in root.glob("*.execution.json"):
+                run_id = path.name[: -len(".execution.json")]
+                if not RUN_ID_PATTERN.fullmatch(run_id):
+                    continue
+                try:
+                    if path.resolve() != path:
+                        continue
+                    session = json.loads(path.read_text(encoding="utf-8"))
+                    mtime = path.stat().st_mtime
+                except (OSError, ValueError, RuntimeError):
+                    continue
+                if (
+                    isinstance(session, dict)
+                    and session.get("run_id") == run_id
+                    and session.get("plan_id") == plan_id
+                    and self.can_resume(session, "saved")
+                ):
+                    candidates.append((mtime, run_id))
+        except OSError:
+            return None
+        return max(candidates)[1] if candidates else None
 
     @staticmethod
     def can_retry_archive(session: dict, record_source: str) -> bool:
@@ -858,6 +1084,8 @@ class AgentExecutionManager:
             return
 
         local_retries = 0
+        evidence_failure_streak = 0
+        previous_failed_ids: set[str] = set()
         while True:
             if cancel.is_set():
                 return
@@ -915,6 +1143,7 @@ class AgentExecutionManager:
                     emit=emit_agent,
                     secrets=secrets,
                     cancel_check=cancel.is_set,
+                    workspace_has_files=_workspace_has_files(workspace),
                 )
                 agent_result = executor.run(task_copy, agent_context, feedback=feedback)
             except AgentCancelled:
@@ -980,79 +1209,115 @@ class AgentExecutionManager:
                 continue
 
             # ------------------------------------------------------------------ 独立验收
-            with self._lock:
-                session = self._sessions.get(plan_id)
-                if session is None or session.get("run_id") != run_id:
-                    return
-                if session.get("status") != "running" or cancel.is_set():
-                    return
-                session["phase"] = "verifying"
-                self._event(
-                    session,
-                    "独立验收",
-                    f"{task_id} 提交执行结果，开始独立验收 Agent 检查。",
-                    kind="status",
-                    task_id=task_id,
-                    attempt=attempt_no,
-                )
-                self._persist_session(session)
-                requirement = session["requirement"]
-                plan_summary = self._plan_for_context(session)
-                upstream = self._upstream_results(session)
             verification = None
             verification_error = ""
             verification_usage: dict = {}
             verification_turns = 0
+            if not _workspace_has_files(workspace):
+                verification = _no_artifact_verification(task_copy, agent_result)
+                with self._lock:
+                    session = self._sessions.get(plan_id)
+                    if session is None or session.get("run_id") != run_id:
+                        return
+                    if session.get("status") != "running" or cancel.is_set():
+                        return
+                    self._event(
+                        session,
+                        "跳过独立验收",
+                        f"{task_id} 工作区无任何交付物，已跳过独立验收以避免浪费 Token。",
+                        kind="warning",
+                        task_id=task_id,
+                        attempt=attempt_no,
+                    )
+            else:
+                with self._lock:
+                    session = self._sessions.get(plan_id)
+                    if session is None or session.get("run_id") != run_id:
+                        return
+                    if session.get("status") != "running" or cancel.is_set():
+                        return
+                    session["phase"] = "verifying"
+                    self._event(
+                        session,
+                        "独立验收",
+                        f"{task_id} 提交执行结果，开始独立验收 Agent 检查。",
+                        kind="status",
+                        task_id=task_id,
+                        attempt=attempt_no,
+                    )
+                    self._persist_session(session)
+                    requirement = session["requirement"]
+                    plan_summary = self._plan_for_context(session)
+                    upstream = self._upstream_results(session)
 
-            def emit_verify(event: dict) -> None:
-                self._record_tool_event(
-                    plan_id, run_id, task_id, attempt_no, "verifier", event
-                )
+                def emit_verify(event: dict) -> None:
+                    self._record_tool_event(
+                        plan_id, run_id, task_id, attempt_no, "verifier", event
+                    )
 
-            verifier = None
-            try:
-                verifier = CodingAgent(
-                    workspace,
-                    llm,
-                    mode="verify",
-                    max_turns=max(8, int(getattr(settings, "agent_max_turns", 40)) // 2),
-                    max_tokens=int(getattr(settings, "agent_max_tokens", 8192)),
-                    max_commands=int(getattr(settings, "agent_max_commands", 80)),
-                    tool_protocol=str(getattr(settings, "agent_tool_protocol", "auto") or "auto"),
-                    emit=emit_verify,
-                    secrets=secrets,
-                    cancel_check=cancel.is_set,
-                )
-                verify_result = verifier.run(
-                    task_copy,
-                    {
-                        "requirement": requirement,
-                        "design_context": session.get("design_context") or "",
-                        "plan": plan_summary,
-                        "agent_summary": agent_result.summary,
-                    },
-                )
-                verification_usage = verify_result.usage
-                verification_turns = verify_result.turns
-                self._accumulate_usage(plan_id, run_id, verification_usage)
-                verification = normalize_verification(
-                    verify_result.final,
-                    task_copy["acceptance_checks"],
-                    verify_result.tool_events,
-                )
-                verification["usage"] = verification_usage
-                verification["turns"] = verification_turns
-            except AgentCancelled:
-                return
-            except Exception as exc:  # noqa: BLE001
-                verification_error = _redact_text(str(exc), secrets)
-                verification = normalize_verification(
-                    {}, task_copy["acceptance_checks"], verifier.tool_events if verifier else [],
-                    error=f"独立验收 Agent 未能完成验收：{verification_error}",
-                )
+                verifier = None
+                try:
+                    verifier = CodingAgent(
+                        workspace,
+                        llm,
+                        mode="verify",
+                        max_turns=max(8, int(getattr(settings, "agent_max_turns", 40)) // 2),
+                        max_tokens=int(getattr(settings, "agent_max_tokens", 8192)),
+                        max_commands=int(getattr(settings, "agent_max_commands", 80)),
+                        tool_protocol=str(getattr(settings, "agent_tool_protocol", "auto") or "auto"),
+                        emit=emit_verify,
+                        secrets=secrets,
+                        cancel_check=cancel.is_set,
+                    )
+                    verify_result = verifier.run(
+                        task_copy,
+                        {
+                            "requirement": requirement,
+                            "design_context": session.get("design_context") or "",
+                            "plan": plan_summary,
+                            "agent_summary": agent_result.summary,
+                        },
+                    )
+                    verification_usage = verify_result.usage
+                    verification_turns = verify_result.turns
+                    self._accumulate_usage(plan_id, run_id, verification_usage)
+                    verification = normalize_verification(
+                        verify_result.final,
+                        task_copy["acceptance_checks"],
+                        verify_result.tool_events,
+                    )
+                    verification["usage"] = verification_usage
+                    verification["turns"] = verification_turns
+                except AgentCancelled:
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    verification_error = _redact_text(str(exc), secrets)
+                    verification = normalize_verification(
+                        {}, task_copy["acceptance_checks"], verifier.tool_events if verifier else [],
+                        error=f"独立验收 Agent 未能完成验收：{verification_error}",
+                    )
             if cancel.is_set():
                 return
             passed = bool(verification and verification.get("passed"))
+            failed_ids = {
+                str(check.get("acceptance_id") or "")
+                for check in (verification or {}).get("checks") or []
+                if not check.get("passed")
+            }
+            evidence_mismatch = bool(
+                (verification or {}).get("raw_passed")
+                and not passed
+                and not verification_error
+                and failed_ids
+            )
+            if evidence_mismatch and failed_ids == previous_failed_ids:
+                evidence_failure_streak += 1
+            elif evidence_mismatch:
+                evidence_failure_streak = 1
+            else:
+                evidence_failure_streak = 0
+            previous_failed_ids = failed_ids
+            evidence_breaker = evidence_failure_streak >= 2
             duration_ms = int((time.perf_counter() - started_perf) * 1000)
             self._record_attempt(
                 plan_id,
@@ -1074,7 +1339,7 @@ class AgentExecutionManager:
                 if cancel.is_set():
                     return
                 max_retries = int(getattr(settings, "agent_max_retries", 2))
-                if local_retries < max_retries:
+                if local_retries < max_retries and not evidence_breaker:
                     local_retries += 1
                     with self._lock:
                         session = self._sessions.get(plan_id)
@@ -1109,6 +1374,7 @@ class AgentExecutionManager:
                     verification,
                     attempt_no,
                     local_retries,
+                    evidence_breaker=evidence_breaker,
                 )
                 return
 
@@ -1183,6 +1449,8 @@ class AgentExecutionManager:
         verification: dict | None,
         attempt_no: int,
         local_retries: int,
+        *,
+        evidence_breaker: bool = False,
     ) -> None:
         with self._lock:
             session = self._sessions.get(plan_id)
@@ -1191,9 +1459,58 @@ class AgentExecutionManager:
             task = session["tasks"][task_id]
             checks = list((verification or {}).get("checks") or [])
             failed = [check for check in checks if not check.get("passed")]
-            problem = " / ".join(
-                f"{check.get('item')}: {check.get('error') or '未通过'}" for check in failed
-            ) or (verification or {}).get("summary") or "验收未通过"
+            secrets = self._secrets(self._plan_settings_for(plan_id) or object())
+            raw_passed = bool((verification or {}).get("raw_passed"))
+            summary = str((verification or {}).get("summary") or "").strip()
+            problem = (
+                summary
+                or " / ".join(
+                    str(check.get("error") or check.get("item") or "未通过")[:120]
+                    for check in failed[:3]
+                )
+                or "验收未通过"
+            )[:240]
+            problem = _redact_text(problem, secrets)
+            if evidence_breaker:
+                headline = (
+                    "独立验收已判定通过，但证据校验连续失败，"
+                    "已停止自动返工避免继续消耗 Token"
+                )
+                category = "evidence_validation_breaker"
+                detail = (
+                    "连续 2 次独立验收均判定通过，但同一批验收项未通过平台证据校验；"
+                    "已提前停止自动返工。请检查下方失败命令与证据，或选择重试。"
+                )
+            elif raw_passed and failed:
+                headline = f"独立验收已判定通过，但 {len(failed)} 条验收项未通过证据校验"
+                category = "evidence_validation_failed"
+                detail = "自动返工未解决证据校验冲突，请查看下方具体失败命令与退出码。"
+            elif failed:
+                headline = f"独立验收未通过（{len(failed)} 条验收项失败）"
+                category = "verification_failed"
+                detail = "自动返工未通过独立验收，请查看下方失败项与工具证据。"
+            else:
+                headline = "执行或验收未能完成"
+                category = "verification_failed"
+                detail = "自动返工仍未得到有效验收结果。"
+            failure_reason = _redact_text(
+                str((verification or {}).get("failure_reason") or "").strip(), secrets
+            )
+            if failure_reason and failure_reason not in problem:
+                detail += f" 上次停止原因：{failure_reason[:240]}。"
+            detail += (
+                f" 自动返工 {local_retries} 次，任务累计尝试 {attempt_no} 次。"
+            )
+            failed_checks = [
+                {
+                    "acceptance_id": check.get("acceptance_id"),
+                    "item": _redact_text(str(check.get("item") or ""), secrets),
+                    "error": _redact_text(str(check.get("error") or "未通过"), secrets),
+                    "failed_tool": _redact_failed_tool(check.get("failed_tool"), secrets),
+                }
+                for check in failed
+            ]
+            blocked_downstream = _downstream_tasks(session, task_id)
             task["status"] = "waiting_human"
             task["failure_count"] = local_retries
             task["verification"] = verification
@@ -1202,7 +1519,7 @@ class AgentExecutionManager:
                 "output": str((agent_result.final or {}).get("notes") or "") if agent_result is not None else "",
                 "artifacts": [],
                 "checks": checks,
-                "error": _redact_text(problem, self._secrets(self._plan_settings_for(plan_id) or object())),
+                "error": problem,
                 "needs_human": True,
                 "agent": task["agent_name"],
                 "mode": "agent",
@@ -1214,36 +1531,22 @@ class AgentExecutionManager:
             session["human"] = {
                 "task_id": task_id,
                 "task_name": task["name"],
-                "problem": _redact_text(str(problem), self._secrets(self._plan_settings_for(plan_id) or object())),
-                "detail": "自动返工 "
-                + str(local_retries)
-                + " 次后仍未通过独立验收（任务累计尝试 "
-                + str(attempt_no)
-                + " 次）。",
+                "headline": headline,
+                "category": category,
+                "raw_passed": raw_passed,
+                "problem": problem,
+                "failure_reason": failure_reason,
+                "detail": detail,
+                "failed_checks": failed_checks,
+                "blocked_downstream": blocked_downstream,
                 "attempts": attempt_no,
-                "options": [
-                    {
-                        "id": "retry",
-                        "label": "重试当前任务",
-                        "description": "重新创建一个执行 Agent 会话，带着上次验收反馈继续尝试。",
-                    },
-                    {
-                        "id": "skip",
-                        "label": "跳过并继续",
-                        "description": "跳过当前任务，后续依赖它的任务将标记为阻塞。",
-                    },
-                    {
-                        "id": "abort",
-                        "label": "终止执行",
-                        "description": "停止本次执行，保留已经完成的任务结果。",
-                    },
-                ],
+                "options": _human_options(blocked_downstream),
                 "created_at": _now(),
             }
             self._event(
                 session,
                 "需要人工干预",
-                f"{task_id} 自动返工 {local_retries} 次仍未通过独立验收。",
+                f"{task_id} {headline}。",
                 kind="status",
                 task_id=task_id,
                 attempt=attempt_no,
@@ -1269,6 +1572,15 @@ class AgentExecutionManager:
             settings = self._plan_settings_for(plan_id)
             secrets = self._secrets(settings) if settings is not None else []
             detail = _redact_text(str(detail), secrets)
+            status_match = re.search(r"HTTP\s*(\d{3})|\b(40[0-9]|429|50[0-9])\b", detail)
+            http_code = next((group for group in status_match.groups() if group), "") if status_match else ""
+            short_problem = _redact_text(str(problem), secrets)[:240]
+            headline = (
+                f"模型接口调用失败（HTTP {http_code}）"
+                if http_code
+                else (short_problem or "执行 Agent 调用失败")
+            )
+            blocked_downstream = _downstream_tasks(session, task_id)
             task["status"] = "waiting_human"
             task["result"] = {
                 "summary": "执行 Agent 调用失败，需要人工处理。",
@@ -1287,14 +1599,15 @@ class AgentExecutionManager:
             session["human"] = {
                 "task_id": task_id,
                 "task_name": task["name"],
-                "problem": problem,
+                "headline": headline,
+                "category": "llm_error",
+                "raw_passed": False,
+                "problem": short_problem,
                 "detail": detail,
+                "failed_checks": [],
+                "blocked_downstream": blocked_downstream,
                 "attempts": attempt or task["attempts"],
-                "options": [
-                    {"id": "retry", "label": "重试当前任务", "description": "重新创建执行 Agent 会话再试。"},
-                    {"id": "skip", "label": "跳过并继续", "description": "跳过当前任务，后续依赖任务将阻塞。"},
-                    {"id": "abort", "label": "终止执行", "description": "停止本次执行。"},
-                ],
+                "options": _human_options(blocked_downstream),
                 "created_at": _now(),
             }
             self._event(
@@ -1331,17 +1644,19 @@ class AgentExecutionManager:
                         "mode": "agent",
                         "verified": False,
                     }
+                    blocked_downstream = _downstream_tasks(session, current)
                     session["human"] = {
                         "task_id": current,
                         "task_name": task["name"],
+                        "headline": "Agent 执行运行时异常",
+                        "category": "runtime_error",
+                        "raw_passed": False,
                         "problem": "Agent 执行运行时异常",
                         "detail": message,
+                        "failed_checks": [],
+                        "blocked_downstream": blocked_downstream,
                         "attempts": task.get("attempts", 0),
-                        "options": [
-                            {"id": "retry", "label": "重试当前任务", "description": "重新执行当前任务。"},
-                            {"id": "skip", "label": "跳过并继续", "description": "跳过当前任务。"},
-                            {"id": "abort", "label": "终止执行", "description": "停止本次执行。"},
-                        ],
+                        "options": _human_options(blocked_downstream),
                         "created_at": _now(),
                     }
                     session["status"] = "waiting_human"
@@ -1797,7 +2112,7 @@ class AgentExecutionManager:
             path = ROOT / path
         return path.parent / f"{path.name}.execution.json"
 
-    def _persist_session(self, session: dict) -> None:
+    def _persist_session(self, session: dict, *, required: bool = False) -> None:
         try:
             record_path = self._record_path(session)
             record_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1819,6 +2134,8 @@ class AgentExecutionManager:
                     except OSError:
                         pass
         except OSError as exc:
+            if required:
+                raise ExecutionGateError("续跑记录无法保存，未启动执行。") from exc
             LOGGER.warning("无法写入执行记录：%s", exc)
 
 

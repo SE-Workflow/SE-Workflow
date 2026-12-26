@@ -9,14 +9,14 @@ from unittest.mock import Mock, patch
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from graph_fixture import REVIEW, SPEC, graph, sample, split_csv
+from graph_fixture import REVIEW, graph, sample, split_csv
 from taskplan_service import start_workflow
 from taskplan_service.granularity import inspect_tasks, PRESETS
 from taskplan_service.graph_contract import dag
 from taskplan_service.graph_documents import verify
 from taskplan_service.graph_model import GraphModel
 from taskplan_service.graph_workflow import Workflow, initial
-from taskplan_service.openspec_input import prepare, validate_openspec
+from taskplan_service.design_input import prepare, validate_input
 from taskplan_service.task_refinement import local_context, merge
 
 
@@ -129,9 +129,9 @@ def test_split_to_frozen_plan_and_restore():
         ("edit", dict(graph=graph())),
         ("regenerate", {}),
     ]:
-        with replies(REVIEW, REVIEW) as calls:
+        with replies(REVIEW) as calls:
             updated = transition(frozen, action, **extra)
-        assert calls.call_count == 2 and updated["status"] == "waiting_confirmation"
+        assert calls.call_count == 1 and updated["status"] == "waiting_confirmation"
         assert updated["plan"] is None and not updated["granularity_report"]["automatic"]
         report = updated["granularity_report"]
         assert report["configured_auto_refine"] and report["execution_status"] == "skipped"
@@ -316,7 +316,7 @@ def test_enabled_with_no_oversize_does_not_request_revision():
 )
 def test_generation_and_revision_prompts(level, guidance):
     source = prepare(dict(sample(), granularity=level))
-    validate_openspec(source)
+    validate_input(source)
     state = dict(source=source, calls=[], revision=1, agents={})
     rule = PRESETS[level]
     with replies(graph(), graph()) as calls:
@@ -342,17 +342,28 @@ def test_generation_and_revision_prompts(level, guidance):
 def oversized_chain():
     """Six linked deliveries, nine requirements and nineteen distinct scenarios."""
     payload = dict(sample(), granularity="fine", auto_refine=False)
-    spec = payload["files"][SPEC].split("### Requirement:")[0]
     cases = {}
+    responsibilities = []
+    acceptance_rows = []
+    requirement_rows = []
     for i in range(1, 10):
-        rid = f"FR-{i:03}"
-        spec += f"### Requirement: {rid} 导出字段 {i}\nThe service SHALL export field {i}.\n"
+        rid = f"FR-{i:03d}"
         cases[rid] = []
+        requirement_rows.append(f"- {rid}")
+        responsibilities.append(f"- 导出字段 {i}。[{rid}]")
+        if i == 1:
+            responsibilities.append("- GET /orders.csv 先验证会话。[FR-001]")
         for j in range(3 if i == 9 else 2):
-            aid = f"AC-{2 * i - 1 + j:03}"
+            aid = f"AC-{2 * i - 1 + j:03d}"
             cases[rid].append(aid)
-            spec += f"\n#### Scenario: {aid} 样本 {j}\n- **WHEN** 输入样本 {j}\n- **THEN** 导出字段 {i}\n\n"
-    payload["files"][SPEC] = spec
+            acceptance_rows.append(f"- {aid} 样本 {j} 导出字段 {i}。[{rid}]")
+    payload["spec_text"] = (
+        "# 软件设计规格 SDD-001\n\n依据 SRS-001\n\n## 模块划分\n\n### DES-001 导出模块\n\n"
+        "**职责**\n\n" + "\n".join(responsibilities) + "\n\n"
+        "**接口**\n\n- 导出订单字段。\n\n**依赖模块**\n\n- 无\n\n"
+        "**关联需求**\n\n" + "\n".join(requirement_rows) + "\n\n"
+        "**验收**\n\n" + "\n".join(acceptance_rows) + "\n"
+    )
     g = graph()
     task, edge = g["tasks"][2], g["dependencies"][0]
     g.update(tasks=[], dependencies=[])
@@ -426,15 +437,15 @@ def test_refine_frozen_chain_without_regeneration():
     frozen = transition(transition(row, "confirm"), "approve")
     assert frozen["plan"]["lifecycle"]["frozen"]
     before = deepcopy(frozen)
-    with replies(REVIEW, *batches, REVIEW) as calls:
+    with replies(*batches, REVIEW) as calls:
         updated = transition(frozen, "refine")
     assert updated["status"] == "waiting_confirmation", updated["problem"]
     assert updated["revision"] == frozen["revision"] + 1
     assert updated["sequence"] == frozen["sequence"] + 1
     assert updated["plan"] is None and updated["stages"]["schedule"]["status"] == "pending"
-    assert calls.call_count == 5
+    assert calls.call_count == 4
     assert all(
-        "refinement" in json.loads(c.args[1][1]["content"]) for c in calls.call_args_list[1:-1]
+        "refinement" in json.loads(c.args[1][1]["content"]) for c in calls.call_args_list[:-1]
     )
     report = updated["granularity_report"]
     assert report["automatic"] and not report["configured_auto_refine"]

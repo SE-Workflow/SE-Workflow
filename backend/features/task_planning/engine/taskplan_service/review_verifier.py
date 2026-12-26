@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from .graph_contract import Review, ReviewDecisionItem, ReviewItem, parse
 from .graph_diagnostics import GraphIndex, REVISION_BLOCKERS, diagnose_graph, qa_evidence
-from .openspec_input import require
+from .design_input import require
 
 CYCLE_REASON = "程序拓扑排序确认当前任务图无环（DAG 合法），已自动过滤模型误报的循环依赖"
 DIRECT_REASON = "该直接依赖为 dag() 交付物逐字交接必需边，保留属合规设计，已自动降级为提醒"

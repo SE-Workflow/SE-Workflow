@@ -28,7 +28,7 @@ from taskplan_service.graph_diagnostics import diagnose_graph
 from taskplan_service.graph_schedule import schedule, directory
 from taskplan_service.stage_flow import LIFECYCLE_STAGES, build_stage_flow, classify_task_stage
 from taskplan_service.legacy_stage_flow import legacy_flow
-from taskplan_service.openspec_input import digest
+from taskplan_service.design_input import digest
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -230,10 +230,10 @@ def test_revision_rebuilds_projection():
     # A non-gate back edge remains displayable. Premature acceptance is now a hard error.
     edited["tasks"][0]["task_phase"] = "回归测试"
     for action, kwargs, responses in [
-        ("edit", dict(graph=edited), [REVIEW, REVIEW]),
+        ("edit", dict(graph=edited), [REVIEW]),
         ("revise", {}, [REVIEW, edited, REVIEW]),
-        ("rollback", dict(stage="generate", restore_sequence=start["sequence"]), [REVIEW, REVIEW]),
-        ("refine", {}, [REVIEW, split_csv(), REVIEW]),
+        ("rollback", dict(stage="generate", restore_sequence=start["sequence"]), [REVIEW]),
+        ("refine", {}, [split_csv(), REVIEW]),
     ]:
         with replies(*responses):
             row = transition(start, action, **kwargs)

@@ -173,8 +173,6 @@
         },
         "source_type": {
           "enum": [
-            "proposal",
-            "spec",
             "design",
             "handoff",
             "acceptance"

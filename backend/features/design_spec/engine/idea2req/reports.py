@@ -427,7 +427,7 @@ def design_markdown(design, *, mode: str) -> str:
 def archived_document(store, state, item) -> tuple[dict, str]:
     """Read legacy content by digest under the local store, never by a saved absolute path."""
     root = store.path.parent.resolve()
-    folder = store.path.with_suffix(".openspec-history").name
+    folder = store.path.with_suffix(".sdd-history").name
     directory = root / folder / sha256(state.run_id.encode()).hexdigest()[:16]
     documents = {}
     for name, digest in (item.files or {}).items():
