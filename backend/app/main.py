@@ -481,7 +481,7 @@ def api_testing_run():
                 exit_code=None,
                 log="",
             )
-            started_state = dict(_GATE_RUN_STATE)
+        started_state = dict(_GATE_RUN_STATE)
     if busy:
         return jsonify(error="门禁正在运行，请等待本次结束。", **_gate_run_payload()), 409
     # 先固定「刚启动」的快照再拉起线程，避免极快的运行让响应里 running 已是 False。
