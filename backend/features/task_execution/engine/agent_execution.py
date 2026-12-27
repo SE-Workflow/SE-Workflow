@@ -1830,7 +1830,21 @@ class AgentExecutionManager:
                     raise AgentExecutionError("原工作区不存在，无法归档。")
                 with tempfile.TemporaryDirectory(prefix=".archive-", dir=root, ignore_cleanup_errors=True) as temporary:
                     staged = Path(temporary) / "files"
-                    shutil.copytree(source, staged, ignore=DELIVERABLE_IGNORE)
+                    if "verified_files" in session:
+                        # M5 publishes exactly the files observed at final verification.
+                        from .task_files import snapshot
+                        staged.mkdir()
+                        for relative in session["verified_files"]:
+                            src = source / relative
+                            if src.resolve() != src or not src.is_relative_to(source) or not src.is_file():
+                                raise AgentExecutionError("已验收产物路径发生变化，无法归档。")
+                            dest = staged / relative
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(src, dest)
+                        if snapshot(AgentWorkspace(staged, initialize_git=False)) != session["verified_files"]:
+                            raise AgentExecutionError("归档副本与验收文件不一致。")
+                    else:
+                        shutil.copytree(source, staged, ignore=DELIVERABLE_IGNORE)
                     if target.exists():
                         raise FileExistsError(f"归档路径已存在：{target}")
                     staged.rename(target)

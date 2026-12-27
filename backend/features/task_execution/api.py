@@ -30,6 +30,7 @@ from .engine.agent_workspace import (
     normalize_artifact_path,
     zip_workspace,
 )
+from .engine import m5_records
 from .engine.run_report import run_report, was_interrupted
 from .engine.execution_runtime import (
     EXECUTION_MANAGER,
@@ -128,7 +129,7 @@ def create_blueprint(
         retryable = AGENT_EXECUTION_MANAGER.can_retry_archive(session, record_source)
         report["resume_url"] = (
             url_for(".api_execution_resume", run_id=run_id)
-            if AGENT_EXECUTION_MANAGER.can_resume(session, record_source) else None
+            if (m5_records.interrupted_task(session) if record_source == "m5" else AGENT_EXECUTION_MANAGER.can_resume(session, record_source)) else None
         )
         report["resumes"] = session.get("resumes", [])
         report["artifacts"] = {
@@ -147,7 +148,7 @@ def create_blueprint(
     @bp.get("/api/execution/runs/<run_id>")
     def api_execution_run(run_id: str):
         settings = load_settings()
-        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings) or m5_records.find_run(run_id)
         if found is None:
             return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
         session, record_source = found
@@ -156,10 +157,18 @@ def create_blueprint(
     @bp.post("/api/execution/runs/<run_id>/resume")
     def api_execution_resume(run_id: str):
         settings = load_settings()
-        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings) or m5_records.find_run(run_id)
         if not found:
             return jsonify(error="找不到此 Agent 执行记录"), 404
         plan_id = found[0]["plan_id"]
+        if found[1] == "m5":
+            if plan_locked(plan_id):
+                return jsonify(error="演示案例只读"), 403
+            try:
+                m5_records.update_run(found[0], settings)
+            except ExecutionGateError as exc:
+                return jsonify(error=str(exc), code="resume_blocked"), 409
+            return jsonify(status="waiting_human", run_id=run_id, plan_id=plan_id), 202
         plan = get_store().get(plan_id)
         if plan is None:
             return jsonify(error="原计划不存在"), 404
@@ -177,13 +186,18 @@ def create_blueprint(
     @bp.post("/api/execution/runs/<run_id>/archive/retry")
     def api_execution_archive_retry(run_id: str):
         settings = load_settings()
-        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings) or m5_records.find_run(run_id)
         if found is None:
             return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
         if plan_locked(found[0]["plan_id"]):
             return jsonify({"error": "演示案例为只读回放，不能归档。"}), 403
         try:
-            result = AGENT_EXECUTION_MANAGER.retry_archive(run_id, settings)
+            if found[1] == "m5":
+                if (found[0].get("deliverable") or {}).get("status") != "published":
+                    m5_records.update_run(found[0], settings, archive=True)
+                result = found
+            else:
+                result = AGENT_EXECUTION_MANAGER.retry_archive(run_id, settings)
         except ExecutionGateError as exc:
             return jsonify({"error": str(exc), "code": "execution_archive_not_retryable"}), 409
         if result is None:
@@ -195,7 +209,7 @@ def create_blueprint(
     @bp.get("/api/execution/runs/<run_id>/artifacts.zip")
     def api_execution_run_artifacts(run_id: str):
         settings = load_settings()
-        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
+        found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings) or m5_records.find_run(run_id)
         if found is None:
             return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
         session, record_source = found

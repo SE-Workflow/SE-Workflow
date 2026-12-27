@@ -23,6 +23,7 @@ from datetime import datetime
 from backend.shared.config import AGENTS
 from backend.shared.engine.graph import topological_order
 from .plan_preflight import plan_issues
+from .execution_budget import add_usage
 from .task_executor import ExecutorError, HttpTaskExecutor, TaskExecutor
 
 SUCCESS_STATES = {"completed", "skipped"}
@@ -460,6 +461,14 @@ class ExecutionManager:
             )
             return
 
+        if result.get("mode") == "agent":
+            usage = result.get("usage") or {}
+            add_usage(task.setdefault("usage", {}), usage)
+            add_usage(session.setdefault("usage", {}), usage)
+            task.setdefault("attempt_log", []).append({
+                "at": _now(), "usage": usage, "failed_ids": result.get("failed_ids", []),
+                "files_changed": result.get("files_changed"), "verified": result.get("verified"),
+            })
         task["result"] = result
         result_issue = self._result_issue(result)
         if result_issue:
@@ -639,6 +648,7 @@ class ExecutionManager:
                     for path, digest in (result.get("file_manifest") or {}).items():
                         completed[path] = (key, digest)
             extra["completed_files"] = completed
+            extra["run_tokens"] = session.get("usage", {}).get("total_tokens", 0)
         result = executor.execute(
             task,
             {
@@ -684,8 +694,19 @@ class ExecutionManager:
                     "passed": False, "checks": [], "summary": "仍有未完成或未验证任务，未启动最终验收。",
                 }
             delivery = session["delivery"]
+            add_usage(session.setdefault("usage", {}), delivery.get("usage") or {})
             self._event(session, "最终验收", ("通过：" if delivery["passed"] else "未通过：") + delivery["summary"])
             session["status"] = "completed" if delivery["passed"] else "failed"
+            if delivery["passed"] and session.get("graph_hash") and session.get("workspace"):
+                from .m5_records import archive_run
+                session["verified_files"] = delivery.pop("verified_files")
+                session["project_name"] = session["plan_id"]
+                try:
+                    archive_run(session, executor.settings)
+                except (ExecutionGateError, OSError) as exc:
+                    session["status"] = "archive_failed"
+                    session["deliverable"] = {"status": "failed", "error": str(exc)}
+                    self._event(session, "交付物归档失败", str(exc))
         elif failed:
             session["status"] = "failed"
         elif blocked:

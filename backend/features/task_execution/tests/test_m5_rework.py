@@ -154,3 +154,37 @@ def test_failed_integration_preserves_task_evidence_and_blocks_checkpoint(tmp_pa
     assert result["checks"][1]["tool_evidence"][0]["exit_code"] == 1
     assert not result["verified"] and not result["checkpoint"]
     assert result["usage"]["total_tokens"] == 50
+
+
+def test_repeated_failed_ids_without_file_progress_pauses(tmp_path):
+    failure = ("submit_verification", {"passed": False, "summary": "missing", "checks": [
+        {"acceptance_id": "local:T1:01", "passed": False, "error": "missing"}
+    ]})
+    model = Replay([WRITE, DONE, failure, DONE, failure])
+    runner = executor(tmp_path, model)
+    first = runner.execute(TASK, CTX)
+    assert not first["needs_human"]
+    second = runner.execute(dict(TASK, last_feedback={"result": first}), CTX)
+    assert second["needs_human"] and not second["verified"]
+    assert "连续两轮" in second["error"]
+
+
+def test_verification_transport_error_rechecks_without_rewriting(tmp_path):
+    from backend.shared.engine.llm_client import LLMError
+
+    class Disconnect(Replay):
+        def chat(self, messages, **kwargs):
+            if len(self.requests) == 2:
+                raise LLMError("connection interrupted")
+            return super().chat(messages, **kwargs)
+
+    failed = executor(tmp_path, Disconnect([WRITE, DONE])).execute(TASK, CTX)
+    assert failed["needs_human"] and failed["recheck_files"]
+    model = Replay([
+        ("run_command", {"command": """python -c "assert open('entry.txt').read() == 'ok'" """.strip(),
+                         "acceptance_ids": ["local:T1:01"]}),
+        ("submit_verification", {"passed": True, "summary": "ok", "checks": [
+            {"acceptance_id": "local:T1:01", "passed": True, "evidence": "read ok"}]}),
+    ])
+    result = executor(tmp_path, model).execute(dict(TASK, last_feedback={"result": failed}), CTX)
+    assert result["verified"] and result["recheck_only"] and len(model.requests) == 2

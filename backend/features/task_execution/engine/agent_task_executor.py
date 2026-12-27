@@ -19,12 +19,14 @@ from .agent_workspace import AgentWorkspace, WorkspaceError, workspace_for_run
 from .coding_agent import (
     AgentCancelled,
     AgentConfigError,
+    AgentRunResult,
     AgentError,
     CodingAgent,
     normalize_verification,
     split_acceptance,
 )
 from .task_executor import ExecutorError
+from .execution_budget import MeteredModel
 from .task_files import TaskFiles, snapshot
 from backend.shared.engine.llm_client import LLMClient, LLMError
 
@@ -371,11 +373,17 @@ class AgentTaskExecutor:
         reason = previous.get("failure_reason") or previous.get("output")
         action = previous.get("next_action")
         failed_items = [check["item"] for check in checks if not check["passed"]]
+        commands = list(dict.fromkeys(
+            self._redact(event["command"])[:240]
+            for row in previous.get("checks", []) if not row.get("passed")
+            for event in row.get("tool_evidence", []) if event.get("command") and not event.get("passed")
+        ))
         if failed_items:
             action = (
                 "按以下未通过项修复，先补缺失文件和测试入口，再进行定向复测："
                 + "；".join(failed_items)[:720]
                 + "。"
+                + ("修复后定向复测：" + "；".join(commands[:3]) if commands else "")
                 + str(action or "")
             )
         if not checks and not texts and not reason and not action:
@@ -446,6 +454,7 @@ class AgentTaskExecutor:
             "禁止只打印结果或把整套命令退出码当作逐项结论。"
         )
         verifier = None
+        meter = None
         try:
             invalid = [row["id"] for row in self.sources if not row["text"] or not row["task_ids"]]
             if invalid:
@@ -478,8 +487,9 @@ class AgentTaskExecutor:
             files = TaskFiles({}, task["id"], {}, {"completed_files": completed}, workspace)
             if not files.before:
                 raise ExecutorError("最终工作区为空")
+            meter = MeteredModel(self._make_llm(), 0, session.get("usage", {}).get("total_tokens", 0))
             verifier = CodingAgent(
-                workspace, self._make_llm(), mode="verify",
+                workspace, meter, mode="verify",
                 max_turns=max(8, int(_setting(self.settings, "agent_max_turns", 80)) // 2),
                 max_tokens=int(_setting(self.settings, "agent_max_tokens", 16384)),
                 max_commands=int(_setting(self.settings, "agent_max_commands", 80)),
@@ -493,7 +503,12 @@ class AgentTaskExecutor:
                 "plan": self._plan_summary(),
             })
             report = normalize_verification(result.final, checks, result.tool_events)
-            issues = files.check(snapshot(workspace))
+            verified_files = snapshot(workspace)
+            issues = files.check(verified_files)
+            if verified_files != files.before:
+                issues.append("最终验收期间产物发生变化，需要重新验收。")
+            if not issues and report["passed"]:
+                report["verified_files"] = verified_files
             if issues:
                 report.update(passed=False, summary="；".join(issues))
         except Exception as exc:
@@ -504,7 +519,7 @@ class AgentTaskExecutor:
         for row in report["checks"]:
             row["stage"] = "delivery"
             row["tool_evidence"] = self._compact_tool_evidence(row.get("tool_evidence"))
-        report["usage"] = getattr(verifier, "run_usage", {})
+        report["usage"] = meter.usage if meter else {}
         return report
 
     # ------------------------------------------------------------------ 执行
@@ -522,7 +537,8 @@ class AgentTaskExecutor:
             raise ExecutorError(f"无法准备工作区：{self._redact(exc)}") from exc
         try:
             files = TaskFiles(self.plan, task["id"], m5, context, workspace)
-            llm = self._make_llm()
+            llm = MeteredModel(self._make_llm(), task.get("usage", {}).get("total_tokens", 0),
+                               context.get("run_tokens", 0))
         except ExecutorError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -551,6 +567,10 @@ class AgentTaskExecutor:
         tool_protocol = str(_setting(self.settings, "agent_tool_protocol", "auto") or "auto")
         secrets = self._secrets()
 
+        feedback = task.get("last_feedback") or {}
+        previous = feedback.get("result") or {}
+        recheck = (files.before and previous.get("recheck_files") == files.before
+                   and not str(feedback.get("note") or "").strip())
         try:
             executor = CodingAgent(
                 workspace,
@@ -563,20 +583,23 @@ class AgentTaskExecutor:
                 secrets=secrets,
             )
             executor.task_files = files
-            agent_result = executor.run(
-                payload, agent_context, feedback=self._feedback(task)
-            )
+            if recheck:
+                agent_result = AgentRunResult(summary=previous.get("summary") or "重新独立验收现有文件")
+            else:
+                agent_result = executor.run(payload, agent_context, feedback=self._feedback(task))
         except AgentCancelled as exc:
             raise ExecutorError("内置 Agent 执行已取消。") from exc
         except (AgentConfigError, LLMError, AgentError) as exc:
-            raise ExecutorError(self._redact(exc)) from exc
+            return {"verified": False, "needs_human": True, "error": self._redact(exc),
+                    "usage": llm.usage, "checks": [], "mode": "agent", "artifacts": [],
+                    "summary": "编码暂停，保留当前工作区。"}
         except Exception as exc:  # noqa: BLE001
             raise ExecutorError(
                 f"内置 Agent 执行异常：{self._redact(exc)}"
             ) from exc
 
         verification_error = ""
-        verify_usage = []
+        interrupted = False
         verifier = None
         handoffs = integration_checks(task["id"], m5.get("handoffs") or []) if self.staged else []
         rounds = [payload]
@@ -614,12 +637,12 @@ class AgentTaskExecutor:
                         verify_result.final, current["acceptance_checks"], verify_result.tool_events,
                     )
                 except Exception as exc:  # noqa: BLE001
+                    interrupted = isinstance(exc, LLMError) or bool(llm.blocked)
                     verification_error = self._redact(exc)
                     verification = normalize_verification(
                         {}, current["acceptance_checks"], [],
                         error=f"独立验收 Agent 未能完成验收：{verification_error}",
                     )
-                verify_usage.append(getattr(verifier, "run_usage", {}))
                 collected.extend(verification["checks"])
                 if not verification["passed"] or files.check(snapshot(workspace)):
                     break
@@ -673,7 +696,6 @@ class AgentTaskExecutor:
             )
         duration_ms = int((time.perf_counter() - started) * 1000)
 
-        previous = (task.get("last_feedback") or {}).get("result") or {}
         retry_files = set(previous.get("artifacts") or [])
         owned = {
             path for path, digest in after.items()
@@ -690,16 +712,11 @@ class AgentTaskExecutor:
             except Exception as exc:  # noqa: BLE001
                 commit = {"ok": False, "error": self._redact(exc)}
 
-        usage: dict[str, int] = {}
-        for source in (agent_result.usage, *verify_usage):
-            if not isinstance(source, dict):
-                continue
-            for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
-                value = source.get(key)
-                if isinstance(value, (int, float)):
-                    usage[key] = usage.get(key, 0) + int(value)
-
-        error = ""
+        error = llm.blocked or (verification_error if interrupted else "")
+        failed_ids = sorted(row.get("acceptance_id") or row["item"] for row in checks if not row["passed"])
+        unchanged = files.before == after
+        if failed_ids and unchanged and previous.get("failed_ids") == failed_ids:
+            error = error or "连续两轮失败项相同，文件内容未变化，已暂停自动返工。" + reason
         for check in checks:
             check.setdefault("stage", "integration" if check.get("acceptance_id", "").startswith("integration:") else "task")
         stages = {}
@@ -718,6 +735,7 @@ class AgentTaskExecutor:
             )[:1000]
         return {
             "summary": self._redact(agent_result.summary)[:4000],
+            "recheck_only": bool(recheck),
             "output": self._redact((agent_result.final or {}).get("notes"))[:4000],
             "failure_reason": reason,
             "next_action": self._redact(action),
@@ -725,7 +743,10 @@ class AgentTaskExecutor:
             "file_manifest": {path: after[path] for path in sorted(owned)} if passed else {},
             "checks": checks,
             "error": error,
-            "needs_human": False,
+            "needs_human": bool(error),
+            "recheck_files": after if interrupted and not violations else {},
+            "failed_ids": failed_ids,
+            "files_changed": not unchanged,
             "agent": str(task.get("agent_name") or task.get("agent") or ""),
             "duration_ms": duration_ms,
             "mode": "agent",
@@ -744,5 +765,5 @@ class AgentTaskExecutor:
                 if commit.get("ok", True)
                 else self._redact(commit.get("error"))[:1000]
             ),
-            "usage": usage,
+            "usage": llm.usage,
         }

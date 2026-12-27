@@ -296,7 +296,7 @@ def _task_design(text: str, task: dict) -> str:
         else:
             # Unrelated long content (e.g. another module's design row) stays out.
             continue
-    budget = 12000
+    budget = 5500 if task.get("design_ids") else 12000
     chosen: set[int] = set()
     used = 0
     for priority in (0, 1, 2, 3):
@@ -366,7 +366,8 @@ def _execution_window(messages: list[dict], events: list[dict]) -> list[dict]:
         outcome = "成功" if event["ok"] else "失败"
         if not event["ok"]:
             outcome += " " + _truncate(str(result.get("error") or result.get("output") or ""), 180)
-        notes.append(f"{event['turn']} {event['tool']} {_truncate(str(target), 120)} {outcome}")
+        bindings = ", ".join(str(x) for x in (args.get("acceptance_ids") or [])[:10])
+        notes.append(f"{event['turn']} {event['tool']} {bindings} {_truncate(str(target), 120)} {outcome}")
         if len(notes) == 10:
             break
     prefix = [dict(m) for m in messages[:starts[0]]]
@@ -663,7 +664,7 @@ class CodingAgent:
                 turns += 1
                 try:
                     _compact_history(messages)
-                    request = _execution_window(messages, self.tool_events) if self.mode == "execute" else messages
+                    request = _execution_window(messages, self.tool_events)
                     if repair_pending and not self._has_write and (
                         max(self._pre_write_targets.values(), default=0) >= 2
                         or self._pre_write_reads >= 5
