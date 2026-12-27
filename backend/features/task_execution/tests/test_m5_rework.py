@@ -77,3 +77,80 @@ def test_timeout_returns_with_output(tmp_path):
     result = ws.run_command("""python -u -c "import time; print('started'); time.sleep(15)" """.strip(), timeout=2)
     assert result["timed_out"] and result["exit_code"] != 0
     assert "started" in result["output"] and result["duration_ms"] < 12000
+
+def test_staged_delivery_requires_integration_and_final_runtime_evidence(tmp_path):
+    from backend.features.task_execution.engine.execution_runtime import ExecutionManager
+
+    def verify(ids, command):
+        return [
+            ("run_command", {"command": command, "acceptance_ids": ids}),
+            ("submit_verification", {"passed": True, "summary": "checked", "checks": [
+                {"acceptance_id": key, "passed": True, "evidence": "assertions passed"}
+                for key in ids
+            ]}),
+        ]
+
+    edge = {"source_task_id": "T1", "target_task_id": "T2",
+            "predecessor_deliverable": "entry.txt", "successor_input": "输入"}
+    plan = {"tasks": [
+        dict(TASK["m5"], task_type="implementation", task_id="T1"),
+        dict(task_id="T2", task_type="integration", acceptance_criteria=["读取输入"]),
+    ], "dependencies": [edge]}
+    command = """python -c "assert open('entry.txt').read() == 'ok'" """.strip()
+    final_ids = [f"delivery:{i:02d}" for i in range(1, 5)]
+    model = Replay([WRITE, DONE] + verify(["local:T1:01"], command) + [
+        ("write_file", {"path": "README.md", "content": "Read entry.txt"}),
+        DONE,
+    ] + verify(["local:T2:01"], command) + verify(["integration:T2:01"], command) + verify(
+        final_ids, """python -c "assert open('README.md').read() and open('entry.txt').read() == 'ok'" """.strip()
+    ))
+    runner = AgentTaskExecutor(SimpleNamespace(workspace_root=tmp_path), plan=plan, llm_factory=lambda _: model)
+    first = runner.execute(TASK, CTX)
+    assert first["verified"] and set(first["verification"]["stages"]) == {"task"}
+    second = runner.execute({"id": "T2", "m5": dict(plan["tasks"][1], handoffs=[edge])},
+                            dict(CTX, upstream_results={"T1": first}))
+    assert second["verified"] and second["verification"]["stages"]["integration"]["passed"]
+    session = dict(CTX, order=["T1", "T2"], requirement="read entry.txt", events=[], tasks={
+        key: dict(id=key, status="completed", result=result)
+        for key, result in [("T1", first), ("T2", second)]
+    })
+    manager = ExecutionManager()
+    manager._session_executors["test"] = runner
+    integration = second["checks"].pop()
+    calls = len(model.requests)
+    manager._finalize(session)
+    assert session["status"] == "failed" and not session["delivery"]["passed"]
+    assert len(model.requests) == calls
+    second["checks"].append(integration)
+    manager._finalize(session)
+    assert session["status"] == "completed", session["delivery"]
+    assert len(session["delivery"]["checks"]) == 4
+    model.steps = iter(verify(final_ids, """python -c "assert False" """.strip()))
+    manager._finalize(session)
+    assert session["status"] == "failed" and not session["delivery"]["passed"]
+
+def test_failed_integration_preserves_task_evidence_and_blocks_checkpoint(tmp_path):
+    edge = {"source_task_id": "A", "target_task_id": "B",
+            "predecessor_deliverable": "input.txt", "successor_input": "输入"}
+    plan = {"tasks": [{"task_id": "A", "task_type": "implementation"},
+                      {"task_id": "B", "task_type": "test"}], "dependencies": [edge]}
+    model = Replay([
+        DONE,
+        ("run_command", {"command": """python -c "assert open('input.txt').read() == 'ok'" """.strip(),
+                         "acceptance_ids": ["local:B:01"]}),
+        ("submit_verification", {"passed": True, "summary": "任务通过", "checks": [
+            {"acceptance_id": "local:B:01", "passed": True, "evidence": "file read"}]}),
+        ("run_command", {"command": """python -c "assert False" """.strip(),
+                         "acceptance_ids": ["integration:B:01"]}),
+        ("submit_verification", {"passed": False, "summary": "接入失败", "checks": [
+            {"acceptance_id": "integration:B:01", "passed": False, "error": "failed"}]}),
+    ])
+    runner = AgentTaskExecutor(SimpleNamespace(workspace_root=tmp_path), plan=plan, llm_factory=lambda _: model)
+    runner._workspace(**CTX).write_file("input.txt", "ok")
+    result = runner.execute({"id": "B", "m5": {"acceptance_criteria": ["可读"], "handoffs": [edge]}},
+                            dict(CTX, upstream_results={"A": {"verified": True, "artifacts": ["input.txt"]}}))
+    assert result["verification"]["stages"]["task"]["passed"]
+    assert not result["verification"]["stages"]["integration"]["passed"]
+    assert result["checks"][1]["tool_evidence"][0]["exit_code"] == 1
+    assert not result["verified"] and not result["checkpoint"]
+    assert result["usage"]["total_tokens"] == 50

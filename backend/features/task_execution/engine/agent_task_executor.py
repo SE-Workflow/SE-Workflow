@@ -12,6 +12,7 @@ import time
 from dataclasses import replace
 from typing import Any, Callable
 
+from .acceptance_stages import delivery_task, integration_checks
 from .artifact_checks import _workspace_has_files, _no_artifact_verification
 from .agent_workspace import AgentWorkspace, WorkspaceError, workspace_for_run
 from .coding_agent import (
@@ -46,6 +47,7 @@ class AgentTaskExecutor:
     ) -> None:
         self.settings = settings
         self.plan = plan if isinstance(plan, dict) else {}
+        self.staged = any(t.get("task_type") for t in self.plan.get("tasks") or [])
         self._llm_factory = llm_factory
         self._workspaces: dict[tuple[str, str], AgentWorkspace] = {}
         self._workspace_paths: dict[tuple[str, str], str] = {}
@@ -312,7 +314,9 @@ class AgentTaskExecutor:
                 "来源规格摘录：" + " | ".join(quotes[:6])[:2000]
             )
         verification_parts.append(
-            "验收证据绑定规则：正式 run_command 从首次检查就绑定实际覆盖的本任务 local: 验收 ID；"
+            "任务验收（local:）逐条检查当前交付物。集成验收（integration:）只验证已交接的上游与当前任务，"
+            "不得提前要求未来任务的代码、整套测试或额外文件。当前明确要求的检查必须全部执行。"
+            "正式 run_command 从首次检查就绑定实际覆盖的 ID，分别执行无关断言；"
             "仅环境探测不绑定。服务测试应限时启动、探活并清理子进程，勿直接运行不退出的服务。"
             "Windows 下使用单条跨平台命令（如 python 脚本.py），不要使用 bash 的 ;、&&、$?。"
         )
@@ -428,6 +432,68 @@ class AgentTaskExecutor:
             compact.append(entry)
         return compact
 
+    def verify_delivery(self, session):
+        """Run once after the complete M5 graph has passed its local and edge checks."""
+        task = delivery_task()
+        checks = task["acceptance_checks"]
+        verifier = None
+        try:
+            workspace = self._workspace(session["plan_id"], session["run_id"])
+            completed = {}
+            specs = {row["task_id"]: row for row in self.plan["tasks"]}
+            if set(specs) != set(session["order"]) or not specs:
+                raise ExecutorError("任务列表与发布版本不一致。")
+            for key in session["order"]:
+                node = session["tasks"][key]
+                result = node.get("result") or {}
+                if node["status"] != "completed" or result.get("verified") is not True:
+                    raise ExecutorError(f"{key} 未通过验收。")
+                edges = [edge for edge in self.plan.get("dependencies") or []
+                         if edge.get("target_task_id") == key]
+                required = {row["id"] for row in integration_checks(key, edges)}
+                _, local = self._acceptance_checks(node, specs[key])
+                required.update(row["id"] for row in local)
+                evidenced = {row.get("acceptance_id") for row in result.get("checks", [])
+                             if row.get("passed") is True and any(
+                                 event.get("tool") == "run_command" and event.get("exit_code") == 0
+                                 and not event.get("timed_out") and event.get("passed") is True
+                                 for event in row.get("tool_evidence", [])
+                             )}
+                if not required.issubset(evidenced):
+                    raise ExecutorError(f"{key} 缺少任务或集成验收证据，请重新验证。")
+                for path, digest in result.get("file_manifest", {}).items():
+                    completed[path] = (key, digest)
+            files = TaskFiles({}, task["id"], {}, {"completed_files": completed}, workspace)
+            if not files.before:
+                raise ExecutorError("最终工作区为空")
+            verifier = CodingAgent(
+                workspace, self._make_llm(), mode="verify",
+                max_turns=max(8, int(_setting(self.settings, "agent_max_turns", 80)) // 2),
+                max_tokens=int(_setting(self.settings, "agent_max_tokens", 16384)),
+                max_commands=int(_setting(self.settings, "agent_max_commands", 80)),
+                tool_protocol=str(_setting(self.settings, "agent_tool_protocol", "auto") or "auto"),
+                secrets=self._secrets(),
+            )
+            verifier.task_files = files
+            result = verifier.run(task, {
+                "requirement": session["requirement"],
+                "design_context": self._design_context(),
+                "plan": self._plan_summary(),
+            })
+            report = normalize_verification(result.final, checks, result.tool_events)
+            issues = files.check(snapshot(workspace))
+            if issues:
+                report.update(passed=False, summary="；".join(issues))
+        except Exception as exc:
+            message = self._redact(exc)
+            report = normalize_verification({}, checks, [], error=message)
+            report.update(passed=False, summary=message)
+        for row in report["checks"]:
+            row["stage"] = "delivery"
+            row["tool_evidence"] = self._compact_tool_evidence(row.get("tool_evidence"))
+        report["usage"] = getattr(verifier, "run_usage", {})
+        return report
+
     # ------------------------------------------------------------------ 执行
     def execute(self, task: dict, context: dict) -> dict:
         plan_id = str(context.get("plan_id") or "")
@@ -497,49 +563,54 @@ class AgentTaskExecutor:
             ) from exc
 
         verification_error = ""
-        verify_usage: dict = {}
+        verify_usage = []
         verifier = None
+        handoffs = integration_checks(task["id"], m5.get("handoffs") or []) if self.staged else []
+        rounds = [payload]
+        if handoffs:
+            rounds.append({
+                **payload,
+                "name": "集成验收 · " + payload["name"],
+                "description": "仅核验当前任务与已交接上游的实际协作。每条交接需运行命令验证接口、数据或文件的真实使用。",
+                "acceptance": "\n".join(row["text"] for row in handoffs),
+                "acceptance_checks": handoffs,
+                "verification_statement": "仅绑定本轮 integration: 编号，逐条核验交接。不得使用上一轮结论替代验证。",
+            })
+        integration_started = False
         if not _workspace_has_files(workspace):
             verification = _no_artifact_verification(payload, agent_result)
         else:
-            try:
-                verifier = CodingAgent(
-                    workspace,
-                    llm,
-                    mode="verify",
-                    max_turns=max(8, max_turns // 2),
-                    max_tokens=max_tokens,
-                    max_commands=max_commands,
-                    tool_protocol=tool_protocol,
-                    secrets=secrets,
-                )
-                human_note = str(
-                    ((task.get("last_feedback") or {}).get("note") or "")
-                    if isinstance(task.get("last_feedback"), dict)
-                    else ""
-                ).strip()
-                verify_context = {
-                    **agent_context,
-                    "agent_summary": agent_result.summary,
-                    "human_note": human_note,
-                }
-                verifier.task_files = files
-                verify_result = verifier.run(payload, verify_context)
-                verify_usage = verify_result.usage
-                verification = normalize_verification(
-                    verify_result.final,
-                    payload["acceptance_checks"],
-                    verify_result.tool_events,
-                )
-            except Exception as exc:  # noqa: BLE001
-                verify_usage = getattr(verifier, "run_usage", {})
-                verification_error = self._redact(exc)
-                verification = normalize_verification(
-                    {},
-                    payload["acceptance_checks"],
-                    [],
-                    error=f"独立验收 Agent 未能完成验收：{verification_error}",
-                )
+            collected = []
+            for current in rounds:
+                integration_started = current is not payload
+                verifier = None
+                try:
+                    verifier = CodingAgent(
+                        workspace, llm, mode="verify",
+                        max_turns=max(8, max_turns // 2),
+                        max_tokens=max_tokens, max_commands=max_commands,
+                        tool_protocol=tool_protocol, secrets=secrets,
+                    )
+                    verifier.task_files = files
+                    verify_result = verifier.run(current, {
+                        **agent_context,
+                        "agent_summary": agent_result.summary,
+                        "human_note": str((task.get("last_feedback") or {}).get("note") or ""),
+                    })
+                    verification = normalize_verification(
+                        verify_result.final, current["acceptance_checks"], verify_result.tool_events,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    verification_error = self._redact(exc)
+                    verification = normalize_verification(
+                        {}, current["acceptance_checks"], [],
+                        error=f"独立验收 Agent 未能完成验收：{verification_error}",
+                    )
+                verify_usage.append(getattr(verifier, "run_usage", {}))
+                collected.extend(verification["checks"])
+                if not verification["passed"] or files.check(snapshot(workspace)):
+                    break
+            verification["checks"] = collected
 
         checks: list[dict] = []
         for item in verification.get("checks") or []:
@@ -559,11 +630,13 @@ class AgentTaskExecutor:
         violations = files.check(after)
         if violations:
             checks.append({"item": "文件交付契约", "passed": False, "error": "；".join(violations)})
-        passed = bool(verification.get("passed")) and bool(checks) and not violations
+        passed = (bool(verification.get("passed")) and bool(checks) and not violations
+                  and (not handoffs or integration_started))
         if not passed and checks and all(item["passed"] for item in checks):
             checks.append(
                 {
                     "acceptance_id": "",
+                    "stage": "integration" if integration_started else "task",
                     "item": "独立验收结论",
                     "passed": False,
                     "error": self._redact(
@@ -603,7 +676,7 @@ class AgentTaskExecutor:
                 commit = {"ok": False, "error": self._redact(exc)}
 
         usage: dict[str, int] = {}
-        for source in (agent_result.usage, verify_usage):
+        for source in (agent_result.usage, *verify_usage):
             if not isinstance(source, dict):
                 continue
             for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
@@ -612,6 +685,18 @@ class AgentTaskExecutor:
                     usage[key] = usage.get(key, 0) + int(value)
 
         error = ""
+        for check in checks:
+            check.setdefault("stage", "integration" if check.get("acceptance_id", "").startswith("integration:") else "task")
+        stages = {}
+        for stage in ("task", "integration"):
+            rows = [row for row in checks if row["stage"] == stage]
+            if rows:
+                stages[stage] = {
+                    "passed": all(row["passed"] for row in rows),
+                    "ids": [row.get("acceptance_id") for row in rows],
+                }
+        if handoffs and "integration" not in stages:
+            stages["integration"] = {"passed": False, "status": "blocked", "ids": [row["id"] for row in handoffs]}
         if not checks:
             error = self._redact(
                 verification.get("summary") or "独立验收未返回结果。"
@@ -631,6 +716,7 @@ class AgentTaskExecutor:
             "mode": "agent",
             "verified": passed,
             "verification": {
+                "stages": stages,
                 "passed": passed,
                 "summary": self._redact(verification.get("summary"))[:2000],
                 "checks": checks,

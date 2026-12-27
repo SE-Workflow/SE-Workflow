@@ -674,7 +674,19 @@ class ExecutionManager:
                 and not (task.get("result") or {}).get("verified")
             ),
         }
-        if failed:
+        executor = self._session_executors.get(session["plan_id"])
+        if getattr(executor, "staged", False) is True:
+            ready = completed == len(statuses) and not session["summary"]["unverified"]
+            if ready:
+                session["delivery"] = executor.verify_delivery(session)
+            else:
+                session["delivery"] = {
+                    "passed": False, "checks": [], "summary": "仍有未完成或未验证任务，未启动最终验收。",
+                }
+            delivery = session["delivery"]
+            self._event(session, "最终验收", ("通过：" if delivery["passed"] else "未通过：") + delivery["summary"])
+            session["status"] = "completed" if delivery["passed"] else "failed"
+        elif failed:
             session["status"] = "failed"
         elif blocked:
             session["status"] = "completed_with_issues"

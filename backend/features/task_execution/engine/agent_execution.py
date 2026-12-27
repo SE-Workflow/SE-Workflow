@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from backend.shared.config import AGENTS, ROOT
+from .acceptance_stages import DELIVERY_ACCEPTANCE
 from .artifact_checks import _workspace_has_files, _no_artifact_verification
 from .agent_workspace import (
     AgentWorkspace,
@@ -69,12 +70,7 @@ DELIVERABLE_IGNORE = shutil.ignore_patterns(
     "venv",
 )
 _INVALID_PATH_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
-DELIVERY_ACCEPTANCE = [
-    "工作区包含完成全部任务所需的真实交付文件，内容完整，不是占位或伪造产物。",
-    "存在 README 或等效使用说明，能说明如何启动或使用交付物。",
-    "可在当前工作区实际运行必要的测试、构建或验证命令，并得到通过结果。",
-    "交付物满足原始需求的核心范围，关键功能不是空壳。",
-]
+
 
 
 def _deliverable_project_name(plan: dict, plan_id: str) -> str:
