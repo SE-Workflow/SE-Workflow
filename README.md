@@ -133,7 +133,7 @@ GET  /api/v1/task-plans/workflows/<id>/bundle
 - **编排文档**：编排完成后自动生成「Agent 编排任务文档」，按子 Agent 汇总任务、依赖、计划时间、验收标准、下游交接；文档以 Markdown 形式可编辑、保存、重新生成和导出。
 - **任务执行**：按 DAG 顺序执行，当前节点高亮、完成后标绿；执行结果默认隐藏在节点详情/执行卡片中，展开可看；冲突先自动调整，最多连续 3 次，仍失败则弹出人工干预，提供问题、详细说明、可选方案与人工决定。M5 工作台页面支持三种方式：默认模拟执行；配置好编码模型后可直接点击「真实 Agent 执行」（内置代码 Agent，无需启动外部服务）；配置 `EXECUTION_BACKEND=http` 并启动外部服务后还可点击「真实 HTTP 执行」。M5 真实执行（内置 Agent / HTTP）单任务首次未通过即进入人工确认。
 - **执行门禁分两种模式**：模拟执行只检查任务与依赖结构（节点唯一、无环、结构校验未失败），conditional 计划也可以演示推进；真实执行（内置 Agent / HTTP）必须 `validation_result.execution_ready=true`（零验收、审计/发布 blocked 会被 409 拒绝），可先通过结果页或 `/api/plan/<id>/approval` 记录 reviewer/scope 人工放行。`passed=false` 的计划在两种模式下都不允许执行。
-- 相关代码：`backend/features/task_planning/engine/taskplan_service/graph_workflow.py`、`graph_api.py`、`frontend/src/pages/m5/`、`frontend/src/pages/result/M5WorkbenchPage.tsx`、`frontend/src/pages/result/ResultPage.tsx`；旧结果页 islands 已移除，共享桥接/执行代码保留用于平台旧数据兼容测试。
+- 相关代码：`backend/features/task_planning/engine/taskplan_service/graph_workflow.py`、`graph_api.py`、`frontend/src/pages/m5/`、`frontend/src/pages/m5/M5WorkbenchPage.tsx`、`frontend/src/pages/result/ResultPage.tsx`；旧结果页 islands 已移除，共享桥接/执行代码保留用于平台旧数据兼容测试。
 - 旧结果页 API：旧 `/api/plan/<plan_id>/task-decomposition` 与旧任务计划生成/导入/重排/审批路由已移除；保留的 `/api/plan/<plan_id>/*` 执行、文档、报告接口仅服务历史平台数据和测试兼容，不属于新的 M5 V2 入口。
 
 ![Agent 编排文档](docs/images/document.png)
@@ -382,7 +382,7 @@ Windows 也可以直接双击 `start_windows.bat`：脚本会检查依赖，并�
 
 ## 工作原理：任务分解 + 外部 HEFT 编排
 
-> 结果页的任务分解来自已审批的规格：`approved spec → M5 规格编排 → TaskPlan → backend/shared/engine/taskplan_bridge.py → 统一 plan`。下图及本节描述 `/analyze` 和 `/api/analyze` 保留的 LLM 分解兼容流程，它仍使用 HEFT；M5 路径复用同一套节点、文档和执行能力。
+> 结果页的任务分解来自已审批的规格：`approved spec → M5 规格编排 → TaskPlan`。下图及本节描述 `/analyze` 和 `/api/analyze` 保留的 LLM 分解兼容流程，它仍使用 HEFT；M5 路径复用同一套节点、文档和执行能力。
 
 ```mermaid
 flowchart LR
@@ -565,9 +565,8 @@ SE-Workflow/
 │  ├─ src/                        # 新前端 React + TypeScript 源码
 │  ├─ e2e/                        # Playwright 测试
 │  ├─ dist/                       # 构建后的前端资源（随仓库提交）
-│  ├─ templates/                  # 保留的旧 Jinja 错误页和表单兼容响应
-│  │  ├─ app/
-│  │  └─ features/
+│  ├─ templates/                  # 保留的旧 Jinja 错误页和提示页
+│  │  └─ app/
 │  └─ static/                     # 保留的旧基础样式（兼容表单/错误页）
 │     └─ css/
 │
@@ -594,7 +593,6 @@ SE-Workflow/
 │  ├─ guides/                     # 操作流程、任务执行流程说明
 │  ├─ architecture/               # 结构总览与迁移记录
 │  └─ images/                     # 页面截图
-├─ examples/                      # 样例文档
 ├─ deliverables/                  # 正常任务生成的交付物
 ├─ data/                          # 运行时数据（git 忽略）
 └─ workspaces/                    # 运行时工作区（git 忽略）
@@ -611,7 +609,7 @@ SE-Workflow/
 | LLM 客户端 | `backend/shared/engine/llm_client.py` | `/chat/completions` 调用、超时、HTTP 错误翻译 |
 | 需求与设计（M1） | `backend/features/design_spec/` | 需求讨论、需求规格、设计规格流程 |
 | 任务分解与编排（M5） | `backend/features/task_planning/engine/` | 设计规格 / 交接 → WBS / 依赖 / 追溯 / 资源受限排期 / 两份文档 |
-| TaskPlan 桥接 | `backend/shared/engine/taskplan_bridge.py` + `backend/shared/engine/spec2plan_runtime.py` | TaskPlan → Studio plan；M5 排期回填、编辑后重排 |
+| TaskPlan 兼容运行时 | `backend/shared/engine/spec2plan_runtime.py` | 历史 TaskPlan 的排期回填与编辑后重排 |
 | 旧 LLM 分解（兼容） | `backend/shared/engine/decompose.py` + `schema.normalize_decomposition` | 原输入页的 LLM 阶段一，保留兼容 |
 | Agent 编排 | `vendor/agent_orchestrator/` + `backend/shared/engine/orchestrator_bridge.py` | 外部 HEFT 调度、Agent 指派、阶段、指标 |
 | 编排文档 | `backend/shared/engine/agent_document.py` | 按子 Agent 汇总任务，生成可编辑 Markdown |
@@ -877,7 +875,7 @@ python -m pytest tests/platform tests/vendor -q
 ## 常见问题
 
 **Q：没有 API Key，能跑吗？**
-可以。从需求工作页启动 Mock 流程，或打开 `/tools/planner?task_plan=course-demo` 体验预置任务、排期和模拟执行。使用兼容分解接口时，也可以设置 `LLM_MOCK_MODE=true`。
+可以。从需求工作页启动 Mock 流程并完成需求与设计审批，再进入 `/tools/planner` 走 M5 V2 工作流。
 
 **Q：401 / 403 怎么办？**
 检查 `.env` 中 `LLM_API_KEY` 是否正确、是否多了空格、是否已过期，或账号是否有该模型权限。设置页的「测试连接」可以快速验证。

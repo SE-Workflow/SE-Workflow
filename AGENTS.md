@@ -49,7 +49,7 @@ npm run build
 - `tests/platform/`：平台测试；`tests/vendor/`：第三方测试；`tests/quality_gate/`：质量门禁和 M6 测试。
 - 功能自己的测试继续放在对应功能引擎的 `tests/` 下。
 - `data/`、`workspaces/`：运行时目录，由 git 忽略。
-- `examples/`：样例文件；`deliverables/`：正常任务交付物，保持在顶层。
+- `deliverables/`：正常任务交付物，保持在顶层。
 
 功能之间不要直接导入彼此的内部实现；当前跨功能流程由 `backend/shared/engine/` 承载，后续需要时再拆出 `backend/workflow/`。功能代码只依赖 `backend/shared`，不反向依赖 `backend/app`。
 

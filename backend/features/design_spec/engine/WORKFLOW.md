@@ -223,7 +223,7 @@ review:
 
 ### 6. 审批、冻结与 TaskPlan
 
-通过校验的草案保存内容指纹。审批指定操作者实际查看的版本并比对指纹。审批号、同一内容指纹和冻结状态原子保存。正式 TaskPlan 校验冻结、审批记录、版本、指纹、SRS 完整性和交接阻断项。Mock 有单独的演示路径。 [审批校验](idea2req/approval.py) · [Studio 交接](../integrations/se_workflow_studio/source.py)
+通过校验的草案保存内容指纹。审批指定操作者实际查看的版本并比对指纹。审批号、同一内容指纹和冻结状态原子保存。正式 TaskPlan 校验冻结、审批记录、版本、指纹、SRS 完整性和交接阻断项。Mock 有单独的演示路径。 [审批校验](idea2req/approval.py) · [Studio 交接](../../../integrations/se_workflow_studio/source.py)
 
 | 人工节点 | 操作 | 下一步 |
 | --- | --- | --- |

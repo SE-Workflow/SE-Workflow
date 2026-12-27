@@ -563,8 +563,8 @@ def generate_plan(
 ) -> GeneratedPlan:
     """执行唯一的公开规划流水线。
 
-    ``spec_text`` 是已经解码的规格正文；文件格式读取由 ``document_io`` 或
-    调用方负责。这样 PDF/Word 适配器、Web 表单和测试可以共用同一条解析链。
+    ``spec_text`` 是已经解码的规格正文；文件格式读取由调用方负责。
+    这样 Web 表单和测试可以共用同一条解析链。
     """
     options = options or GenerationOptions()
     if len(spec_text.encode("utf-8")) > MAX_INPUT_BYTES:

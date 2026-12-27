@@ -145,8 +145,7 @@ M5 V2 工作流是唯一任务分解与编排入口。旧 V1 Python 接口 `gene
 
 ```sh
 python -m pytest backend/features/task_planning/engine/tests -q
-python backend/features/task_planning/engine/tests/browser_smoke.py
 python tests/quality_gate/run_all.py
 ```
 
-浏览器用例需要本机 Chrome。真实模型验证显式运行 `python backend/features/task_planning/engine/tests/live_graph_smoke.py --export-test-copy`，会产生 API 用量。此命令只发送合成订单 SDD 规格，将服务返回的任务图停在人工确认点。另取同一图的测试副本，模拟确认，导出任务计划包并校验 `TaskPlan.json`。结果在 `data/m5-acceptance/<id>/`。
+真实模型验证显式运行 `python backend/features/task_planning/engine/tests/live_graph_smoke.py --export-test-copy`，会产生 API 用量。此命令只发送合成订单 SDD 规格，将服务返回的任务图停在人工确认点。另取同一图的测试副本，模拟确认，导出任务计划包并校验 `TaskPlan.json`。结果在 `data/m5-acceptance/<id>/`。

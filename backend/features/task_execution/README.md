@@ -19,7 +19,7 @@
 - 执行功能的代码在 `backend/features/task_execution/` 内；`backend/shared/engine/` 只保留跨功能的图算法、计划存储、Schema、编排桥接等共享能力。
 - `backend/app/main.py` 负责 Flask 组装和 Blueprint 注册，不再承载执行运行时路由。
 - TaskPlan 的人工放行接口（`/api/plan/<plan_id>/approval`、`/approvals`）属于任务规划产物上的门禁操作，继续由平台/任务规划层提供；它们不是执行会话状态。
-- 前端执行 Tab 仍在 `frontend/src/islands/ExecutionIsland.tsx`、`ExecutionRecord.tsx`、`ExecutionTaskResult.tsx`、`executionMeta.ts` 和 `frontend/src/pages/result/ResultExecutionController.ts`；执行 API URL 未改变。
+- 前端执行入口位于 `frontend/src/pages/m5/M5SecondaryViews.tsx` 和 `M5WorkbenchPage.tsx`；执行 API URL 未改变。
 
 ## 给测试模块的运行交接 API
 

@@ -74,8 +74,8 @@ const CONFIG_LOCATIONS = [
     description: '无 Key 时的规则兜底',
   },
   {
-    code: 'backend/shared/engine/taskplan_bridge.py',
-    description: '历史兼容计划与统一 plan 的转换桥接',
+    code: 'backend/shared/engine/spec2plan_runtime.py',
+    description: '历史 TaskPlan 的排期回填与重排兼容层',
   },
   {
     code: 'vendor/agent_orchestrator/',

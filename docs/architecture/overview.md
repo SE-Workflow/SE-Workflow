@@ -32,9 +32,8 @@ SE-Workflow/
 │  ├─ src/                         # React + TypeScript 新前端
 │  ├─ dist/                        # 构建产物（随仓库提交）
 │  ├─ e2e/                         # Playwright 测试
-│  ├─ templates/                   # 保留的旧 Jinja 错误页和表单兼容响应
-│  │  ├─ app/                     # 基础布局、错误页、旧表单回退页
-│  │  └─ features/                # 任务生成兼容回退页
+│  ├─ templates/                   # 保留的旧 Jinja 错误页和提示页
+│  │  └─ app/                      # 基础布局、错误页
 │  └─ static/                      # 保留的旧基础样式（兼容表单/错误页）
 │     └─ css/
 │
@@ -61,7 +60,6 @@ SE-Workflow/
 │  ├─ guides/                     # 操作流程、任务执行流程说明
 │  ├─ architecture/               # 结构总览与迁移记录
 │  └─ images/                     # 页面截图
-├─ examples/                      # 样例文件
 ├─ deliverables/                  # 正常任务生成的交付物
 ├─ data/                          # 运行时数据（git 忽略）
 └─ workspaces/                    # 运行时工作区（git 忽略）
