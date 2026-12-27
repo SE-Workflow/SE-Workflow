@@ -1085,10 +1085,13 @@ def not_found(_error):
 def too_large(_error):
     if _is_api():
         return jsonify({"error": "请求体过大"}), 413
+    limit_mb = max(
+        1, int((app.config.get("MAX_CONTENT_LENGTH") or 0) / (1024 * 1024))
+    )
     return render_template(
         "app/message.html",
         title="内容过大",
-        message="需求或方案数据超过 4MB，请精简后重试。",
+        message=f"需求或方案数据超过 {limit_mb}MB，请精简后重试。",
         settings=load_settings().public(),
     ), 413
 
