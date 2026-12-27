@@ -29,10 +29,10 @@ test.describe('planner page', () => {
       .click()
     await expect(page.getByLabel('人工验收契约')).toBeVisible()
     await expect(page.getByText('2 个 · 打开后进入任务工作台')).toBeVisible()
-    await expect(page.getByRole('heading', { name: '每日待办' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '示例项目' })).toBeVisible()
     await expect(page.getByText('旧版历史计划')).toHaveCount(0)
     await expect(
-      page.getByRole('link', { name: /每日待办/ }),
+      page.getByRole('link', { name: /示例项目/ }),
     ).toHaveAttribute('href', `/result/${PLANNER_V2_PLAN_ID}`)
   })
 

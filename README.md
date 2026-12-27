@@ -546,57 +546,7 @@ Mock 的数据来自 `backend/shared/engine/legacy/` 中保留的规则引擎：
 
 ## 目录结构
 
-```text
-SE-Workflow/
-├─ README.md
-├─ AGENTS.md
-├─ CONTRIBUTING.md
-├─ requirements.txt / requirements.lock
-├─ .env.example
-├─ .gitignore
-├─ app.py                         # 根启动入口，转调 backend/app/main.py
-├─ start_windows.bat
-├─ run_tests.bat
-├─ .github/workflows/ci.yml
-│
-├─ frontend/
-│  ├─ README.md
-│  ├─ package.json                # React / Material UI 前端依赖
-│  ├─ src/                        # 新前端 React + TypeScript 源码
-│  ├─ e2e/                        # Playwright 测试
-│  ├─ dist/                       # 构建后的前端资源（随仓库提交）
-│  ├─ templates/                  # 保留的旧 Jinja 错误页和提示页
-│  │  └─ app/
-│  └─ static/                     # 保留的旧基础样式（兼容表单/错误页）
-│     └─ css/
-│
-├─ backend/
-│  ├─ README.md
-│  ├─ app/                        # Flask 平台壳、API 网关、平台能力注册
-│  ├─ shared/
-│  │  ├─ config/                  # .env、配置、Prompt、Agent/规则数据
-│  │  └─ engine/                  # 当前平台共享引擎（稳妥方案，暂不拆）
-│  ├─ integrations/               # Studio 面板接入
-│  └─ features/
-│     ├─ design_spec/             # M1：api.py + engine/ + README
-│     ├─ task_planning/           # M5：adapter.py + engine/ + README
-│     ├─ task_execution/          # api.py + engine/ + README
-│     └─ quality/                 # 测试与质量功能入口
-│
-├─ vendor/agent_orchestrator/     # 第三方 HEFT 引擎
-├─ reference/m2_m4/               # M2/M3/M4 参考实现
-├─ tests/
-│  ├─ platform/                   # 平台测试
-│  ├─ vendor/                     # 第三方引擎测试
-│  └─ quality_gate/               # 质量门禁与 run_all.py
-├─ docs/
-│  ├─ guides/                     # 操作流程、任务执行流程说明
-│  ├─ architecture/               # 结构总览与迁移记录
-│  └─ images/                     # 页面截图
-├─ deliverables/                  # 正常任务生成的交付物
-├─ data/                          # 运行时数据（git 忽略）
-└─ workspaces/                    # 运行时工作区（git 忽略）
-```
+项目根目录、前端/后端分层、运行时目录和功能边界以 [结构总览](docs/architecture/overview.md) 为准。
 
 ---
 

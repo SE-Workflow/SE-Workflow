@@ -4,15 +4,14 @@
 
 ## 启动与配置
 
-在仓库根目录使用 Python 3.11+ 和 Node.js 22.20.0+。
+在仓库根目录使用 Python 3.11+。
 
 ```sh
 python -m pip install -r requirements.txt
-npm ci --ignore-scripts
 python app.py
 ```
 
-只部署独立 API 时，在根目录安装 `python -m pip install "./backend/features/task_planning/engine[api]"`，用 `spec2plan-api` 启动。独立安装的 Python 包不依赖外部规格 CLI 或 Node.js。
+只部署独立 API 时，在根目录安装 `python -m pip install "./backend/features/task_planning/engine[api]"`，用 `spec2plan-api` 启动。独立安装的 Python 包不依赖外部规格 CLI 或 Node.js。独立服务的环境变量模板见 `api.env.example`。
 
 模型使用现有加密 Provider 设置和用途路由。环境模式支持 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`，亦可使用相应的 `SPEC2PLAN_LLM_*` 连接变量。`LLM_TEMPERATURE`、`LLM_MAX_TOKENS`、`LLM_TIMEOUT` 控制采样、输出上限和请求超时。未配置时，界面新建 Provider 默认输出上限 16384 token、超时 300 秒；环境 Provider 默认最多输出 65536 token、超时 600 秒。客户端单次输出上限为 65536 token，实际可用额度还受模型服务限制。正式流程不会切换到 Mock。不要将凭证放入规格或工作流请求。可通过环境变量 `M5_CONCURRENCY`（兼容 `TASKPLAN_MAX_CONCURRENT`，默认 2）调整并发槽位数，通过 `M5_MAX_REFINE_REQUESTS`（默认 12）调整局部修复与拆分请求预算。
 

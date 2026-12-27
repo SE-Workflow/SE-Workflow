@@ -13,7 +13,7 @@ test.describe('React schedule report', () => {
     await expect(
       page.getByRole('heading', { level: 1, name: 'Agent 编排可视化报告' }),
     ).toBeVisible()
-    await expect(page.locator('#req')).toContainText('每日待办')
+    await expect(page.locator('#req')).toContainText('示例项目')
     await expect(page.locator('#onboarding')).toContainText(
       '第一次使用？先花 30 秒看懂这份项目计划',
     )
