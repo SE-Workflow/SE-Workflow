@@ -14,8 +14,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 import platform
-from pathlib import PureWindowsPath
 import re
 import shlex
 import time
@@ -611,6 +611,7 @@ class CodingAgent:
         self._has_write = False
         self._pre_write_reads = 0
         self._pre_write_targets: dict[str, int] = {}
+        self.task_files = None
         self._reserved_modules: set[str] = set()
         self._pre_write_loop_detected = False
         self._post_write_reads = 0
@@ -895,6 +896,8 @@ class CodingAgent:
             ("任务步骤", "steps", 16),
             ("输入", "inputs", 10),
             ("输出", "outputs", 10),
+            ("上游交付与本任务输入", "handoff_files", 30),
+            ("其他任务文件（只读）", "readonly_files", 40),
             ("允许写入的文件范围", "scope_paths", 16),
             ("建议验证命令", "verification_commands", 10),
             ("建议验证探针", "verification_probes", 10),
@@ -1351,8 +1354,11 @@ class CodingAgent:
                 )
             return payload, None
         try:
-            if name in _WRITE_TOOLS_EXEC and PureWindowsPath(str(args.get("path"))).stem.lower() in self._reserved_modules:
-                raise WorkspaceError("该模块由其他任务交付，请只修改当前任务的交付物和接入点。")
+            if name in _WRITE_TOOLS_EXEC:
+                target = self.workspace.resolve(args.get("path") or "")
+                path = target.relative_to(self.workspace.root).as_posix()
+                if target.stem.lower() in self._reserved_modules or (self.task_files and self.task_files.protected(path)):
+                    raise WorkspaceError(f"{path} 由其他任务交付，只允许读取。")
             if name == "read_context":
                 offset = args.get("offset")
                 if type(offset) is not int or not 0 <= offset < len(self._design_context):
@@ -1401,10 +1407,11 @@ class CodingAgent:
                     }
                 else:
                     self.commands_run += 1
-                    payload = {"ok": True, **self.workspace.run_command(
-                        str(args.get("command") or ""),
-                        args.get("timeout"),
-                    )}
+                    with self.task_files.protect_command() if self.task_files else nullcontext():
+                        payload = {"ok": True, **self.workspace.run_command(
+                            str(args.get("command") or ""),
+                            args.get("timeout"),
+                        )}
                     if payload.get("exit_code") != 0 or payload.get("timed_out"):
                         payload["ok"] = False
             elif name == self.finish_tool:

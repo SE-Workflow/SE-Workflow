@@ -9,7 +9,6 @@ M5 任务执行直接复用平台已有的 ``CodingAgent`` 与受控工作区：
 from __future__ import annotations
 
 import time
-import re
 from dataclasses import replace
 from typing import Any, Callable
 
@@ -24,6 +23,7 @@ from .coding_agent import (
     split_acceptance,
 )
 from .task_executor import ExecutorError
+from .task_files import TaskFiles, snapshot
 from backend.shared.engine.llm_client import LLMClient, LLMError
 
 
@@ -316,18 +316,7 @@ class AgentTaskExecutor:
             "仅环境探测不绑定。服务测试应限时启动、探活并清理子进程，勿直接运行不退出的服务。"
             "Windows 下使用单条跨平台命令（如 python 脚本.py），不要使用 bash 的 ;、&&、$?。"
         )
-        def module_names(deliverables):
-            return {
-                match.group(0).lower() for label in deliverables or []
-                if (match := re.match(r"[A-Za-z][\w]*[-_][a-zA-Z0-9_-]+(?=\s|\.|$)", str(label)))
-            }
-
-        reserved = set()
-        for other in self.plan.get("tasks") or []:
-            if isinstance(other, dict) and other.get("task_id") != task.get("id"):
-                reserved.update(module_names(other.get("deliverables")))
         payload = {
-            "reserved_modules": sorted(reserved - module_names(m5.get("deliverables"))),
             "id": str(task.get("id") or ""),
             "name": str(task.get("name") or task.get("id") or ""),
             "agent": str(task.get("agent") or ""),
@@ -453,13 +442,19 @@ class AgentTaskExecutor:
         except (OSError, WorkspaceError) as exc:
             raise ExecutorError(f"无法准备工作区：{self._redact(exc)}") from exc
         try:
+            files = TaskFiles(self.plan, task["id"], m5, context, workspace)
             llm = self._make_llm()
+        except ExecutorError:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise ExecutorError(
                 f"无法创建编码模型客户端：{self._redact(exc)}"
             ) from exc
 
         payload = self._task_payload(task, m5)
+        payload["reserved_modules"] = sorted(files.modules)
+        payload["handoff_files"] = files.inputs
+        payload["readonly_files"] = sorted(files.readonly | files.reserved)
         requirement = str(context.get("requirement") or "")
         design_context = self._design_context()
         plan_summary = self._plan_summary()
@@ -488,6 +483,7 @@ class AgentTaskExecutor:
                 tool_protocol=tool_protocol,
                 secrets=secrets,
             )
+            executor.task_files = files
             agent_result = executor.run(
                 payload, agent_context, feedback=self._feedback(task)
             )
@@ -527,6 +523,7 @@ class AgentTaskExecutor:
                     "agent_summary": agent_result.summary,
                     "human_note": human_note,
                 }
+                verifier.task_files = files
                 verify_result = verifier.run(payload, verify_context)
                 verify_usage = verify_result.usage
                 verification = normalize_verification(
@@ -558,7 +555,11 @@ class AgentTaskExecutor:
                     ),
                 }
             )
-        passed = bool(verification.get("passed")) and bool(checks)
+        after = snapshot(workspace)
+        violations = files.check(after)
+        if violations:
+            checks.append({"item": "文件交付契约", "passed": False, "error": "；".join(violations)})
+        passed = bool(verification.get("passed")) and bool(checks) and not violations
         if not passed and checks and all(item["passed"] for item in checks):
             checks.append(
                 {
@@ -584,11 +585,14 @@ class AgentTaskExecutor:
             )
         duration_ms = int((time.perf_counter() - started) * 1000)
 
-        changed: list[str] = []
-        try:
-            changed = workspace.changed_files()
-        except Exception:  # noqa: BLE001
-            changed = []
+        previous = (task.get("last_feedback") or {}).get("result") or {}
+        retry_files = set(previous.get("artifacts") or [])
+        owned = {
+            path for path, digest in after.items()
+            if (files.before.get(path) != digest or path in retry_files)
+            and not files.protected(path)
+        }
+        owned.update(files.declared_paths(after))
         commit: dict = {}
         if passed:
             try:
@@ -617,7 +621,8 @@ class AgentTaskExecutor:
             "output": self._redact((agent_result.final or {}).get("notes"))[:4000],
             "failure_reason": reason,
             "next_action": self._redact(action),
-            "artifacts": changed,
+            "artifacts": sorted(owned),
+            "file_manifest": {path: after[path] for path in sorted(owned)} if passed else {},
             "checks": checks,
             "error": error,
             "needs_human": False,

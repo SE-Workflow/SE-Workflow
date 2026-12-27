@@ -629,6 +629,16 @@ class ExecutionManager:
             parent_id: session["tasks"].get(parent_id, {}).get("result")
             for parent_id in session["predecessors"].get(task["id"], [])
         }
+        extra = {}
+        if getattr(executor, "execution_mode", "") == "agent":
+            completed = {}
+            for key in session["order"]:
+                node = session["tasks"][key]
+                result = node.get("result") or {}
+                if node["status"] == "completed" and result.get("verified"):
+                    for path, digest in (result.get("file_manifest") or {}).items():
+                        completed[path] = (key, digest)
+            extra["completed_files"] = completed
         result = executor.execute(
             task,
             {
@@ -636,6 +646,7 @@ class ExecutionManager:
                 "plan_id": session.get("plan_id", ""),
                 "requirement": session.get("requirement", ""),
                 "upstream_results": upstream,
+                **extra,
             },
         )
         result.setdefault("mode", "http")
