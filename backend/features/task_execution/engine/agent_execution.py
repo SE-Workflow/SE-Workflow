@@ -8,7 +8,7 @@
 - 全部任务通过后再执行一次整体交付验收；
 - 工作区、事件和验收证据写入执行记录，供页面轮询与下载。
 - 正常任务通过最终交付验收后，最终工作区会自动复制到项目根目录
-  ``deliverables/``；内置演示案例由构建脚本另行输出到 ``examples/``。
+  ``deliverables/``。
 
 执行是后台线程驱动的，HTTP 请求只负责启动/查询/停止/人工决定，不会占用
 请求线程等待模型调用。
@@ -772,15 +772,6 @@ class AgentExecutionManager:
         except (OSError, RuntimeError):
             pass
         return None, None
-
-    def register_snapshot(self, plan_id: str, state: dict) -> None:
-        """登记只读历史会话（用于预置演示案例，不启动后台线程）。"""
-        if not isinstance(state, dict) or not state.get("tasks"):
-            raise AgentExecutionError("执行记录快照格式不正确。")
-        with self._lock:
-            self._sessions[plan_id] = copy.deepcopy(state)
-            self._runtimes.pop(plan_id, None)
-            self._plan_settings.pop(plan_id, None)
 
     def clear(self, plan_id: str) -> None:
         with self._lock:

@@ -3,7 +3,7 @@ import { requirementRunsFixture } from '../src/test/fixtures/home'
 import { mockHomeApi } from './support/home'
 
 test.describe('home page', () => {
-  test('shows hero, demo cases, workflow stages and recent runs', async ({
+  test('shows hero, workflow stages and recent runs', async ({
     page,
   }) => {
     await mockHomeApi(page)
@@ -12,17 +12,10 @@ test.describe('home page', () => {
     await expect(
       page.getByRole('heading', { level: 1, name: /从一个想法/ }),
     ).toBeVisible()
-    await expect(page.getByRole('heading', { name: '演示案例' })).toBeVisible()
-    await expect(
-      page.getByRole('heading', { name: '每日待办', exact: true }),
-    ).toBeVisible()
     await expect(page.getByText('从这里开始')).toBeVisible()
     await expect(
       page.getByRole('heading', { name: '测试与质量' }),
     ).toBeVisible()
-    await expect(
-      page.getByRole('link', { name: '打开完整流程 →' }),
-    ).toHaveAttribute('href', '/demo/daily-todo')
     await expect(
       page.getByRole('heading', { name: '继续之前的需求流程' }),
     ).toBeVisible()

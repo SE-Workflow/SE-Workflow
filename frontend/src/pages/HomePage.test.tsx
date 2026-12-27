@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { demoCasesFixture, requirementRunsFixture } from '../test/fixtures/home'
+import { requirementRunsFixture } from '../test/fixtures/home'
 import { renderApp } from '../test/render'
 
 function jsonResponse(data: unknown): Response {
@@ -32,9 +32,6 @@ describe('HomePage', () => {
     } = {},
   ) {
     fetchMock.mockImplementation(async (input: string) => {
-      if (input === '/api/demo-cases') {
-        return jsonResponse({ cases: demoCasesFixture })
-      }
       if (input === '/api/requirements/runs') {
         return jsonResponse({ runs: options.runs ?? requirementRunsFixture })
       }
@@ -42,17 +39,13 @@ describe('HomePage', () => {
     })
   }
 
-  it('renders the hero, demo cases, workflow stages and recent runs', async () => {
+  it('renders the hero, workflow stages and recent runs', async () => {
     mockHomeApi()
     renderApp('/')
 
     expect(
       await screen.findByRole('heading', { level: 1, name: /从一个想法/ }),
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole('heading', { name: '演示案例' }),
-    ).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '每日待办' })).toBeInTheDocument()
     expect(screen.getByText('从这里开始')).toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: '需求与设计规格' }),
@@ -63,10 +56,6 @@ describe('HomePage', () => {
     expect(
       screen.getByRole('heading', { name: '测试与质量' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /打开完整流程/ })).toHaveAttribute(
-      'href',
-      '/demo/daily-todo',
-    )
     expect(
       await screen.findByRole('heading', { name: '继续之前的需求流程' }),
     ).toBeInTheDocument()
@@ -78,9 +67,6 @@ describe('HomePage', () => {
   it('refreshes recent runs when clicking the refresh button', async () => {
     let calls = 0
     fetchMock.mockImplementation(async (input: string) => {
-      if (input === '/api/demo-cases') {
-        return jsonResponse({ cases: demoCasesFixture })
-      }
       if (input === '/api/requirements/runs') {
         calls += 1
         return jsonResponse({

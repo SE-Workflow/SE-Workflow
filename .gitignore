@@ -26,7 +26,6 @@ storage/
 workspaces/
 backend/features/design_spec/engine/outputs/
 plan.json
-!demo_cases/*/plan.json
 *.log
 backend/.venv/
 backend/.pytest_cache/

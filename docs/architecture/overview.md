@@ -40,7 +40,7 @@ SE-Workflow/
 │
 ├─ backend/
 │  ├─ README.md
-│  ├─ app/                        # Flask 平台壳、API 网关、演示案例注册
+│  ├─ app/                        # Flask 平台壳、API 网关、平台能力注册
 │  ├─ shared/
 │  │  ├─ config/                  # .env、配置、Prompt、Agent/规则数据
 │  │  └─ engine/                  # 平台共享引擎（当前整体保留）
@@ -61,9 +61,7 @@ SE-Workflow/
 │  ├─ guides/                     # 操作流程、任务执行流程说明
 │  ├─ architecture/               # 结构总览与迁移记录
 │  └─ images/                     # 页面截图
-├─ scripts/
-├─ examples/                      # 演示案例
-├─ demo_cases/                    # 案例回放数据
+├─ examples/                      # 样例文件
 ├─ deliverables/                  # 正常任务生成的交付物
 ├─ data/                          # 运行时数据（git 忽略）
 └─ workspaces/                    # 运行时工作区（git 忽略）

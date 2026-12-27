@@ -6,7 +6,7 @@
 
 ```text
 backend/
-├─ app/          # Flask 平台壳、路由注册、API 网关、演示案例注册
+├─ app/          # Flask 平台壳、路由注册、API 网关、平台能力注册
 ├─ shared/       # 跨功能公共层
 │  ├─ config/    # .env、配置、常量、Prompt 模板
 │  └─ engine/    # 当前平台共享引擎（计划、编排桥接、存储、图算法等）

@@ -33,36 +33,6 @@ class TestingPageTests(unittest.TestCase):
         html = app.test_client().get("/").get_data(as_text=True)
         self.assertIn('<div id="root"></div>', html)
 
-    def test_demo_cases_api(self) -> None:
-        response = app.test_client().get("/api/demo-cases")
-        self.assertEqual(response.status_code, 200)
-        cases = response.get_json()["cases"]
-        self.assertIn("daily-todo", {case["id"] for case in cases})
-        case = next(case for case in cases if case["id"] == "daily-todo")
-        self.assertTrue(case["title"])
-        self.assertTrue(case["summary"])
-        self.assertTrue(case["steps"])
-        self.assertNotIn("directory", case)
-        self.assertNotIn("workspace", case)
-
-    def test_demo_case_handoff_routes_to_m5_v2_planner(self) -> None:
-        client = app.test_client()
-        entry = client.get("/demo/daily-todo")
-        self.assertEqual(entry.status_code, 302)
-        run_id = "e5957a3d3d765ac39ff282445eae9153"
-        snap = client.get(f"/api/requirements/runs/{run_id}")
-        self.assertEqual(snap.status_code, 200)
-        handoff = snap.get_json()["handoff"]
-        self.assertEqual(handoff["kind"], "demo_case")
-        self.assertEqual(
-            handoff["url"],
-            f"/tools/planner?run={run_id}&version=1&design=1",
-        )
-        self.assertIsNone(handoff["plan_id"])
-        planner_resp = client.get(handoff["url"])
-        self.assertEqual(planner_resp.status_code, 302)
-        self.assertIn("/tools/decomposition?", planner_resp.headers["Location"])
-
     def test_testing_summary_api_without_data(self) -> None:
         missing = ROOT / "data" / "_test_quality_summary_missing.json"
         with patch.object(app_module, "QUALITY_SUMMARY_FILE", missing):

@@ -29,10 +29,3 @@ python -m pytest tests/quality_gate -q
 python -m pytest backend/features/design_spec/engine/tests -q
 python -m pytest backend/features/task_planning/engine/tests -q
 ```
-
-每日待办示例：
-
-```powershell
-cd examples/daily-todo
-python -m pytest -q
-```

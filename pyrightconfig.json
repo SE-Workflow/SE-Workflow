@@ -5,11 +5,6 @@
     "vendor",
     "reference/m2_m4"
   ],
-  "executionEnvironments": [
-    {
-      "root": "examples/daily-todo"
-    }
-  ],
   "exclude": [
     "workspaces",
     "vendor",

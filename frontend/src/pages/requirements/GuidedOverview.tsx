@@ -83,8 +83,7 @@ export function GuidedOverview({ data, title, onEvents }: {
   const active = data.stages.find((stage) => stage.active)
   const parts = (state.inputs || []).reduce((total: number, ref: JsonRecord) =>
     total + (ref.source === 'document' && !dataInputIds.has(String(ref.input_id)) ? ref.count : 0), 0)
-  const instruction = data.demo ? '只读回放，可在高级视图查看各阶段记录。'
-    : data.busy ? '分析正在进行，结果会自动更新。'
+  const instruction = data.busy ? '分析正在进行，结果会自动更新。'
     : state.stage === 'COMPLETED' ? '需求与设计均已确认，可以查看或下载规格。'
     : state.stage === 'CANCELLED' ? '流程已取消，已保存的内容仍可查看。'
     : state.stage === 'FAILED' ? '分析已暂停，请查看下方原因。'
@@ -105,7 +104,7 @@ export function GuidedOverview({ data, title, onEvents }: {
         {' · '}{selection.reasons.join('，')}
       </Typography>}
       {instruction && <Alert id="a-focus" severity="info" sx={{ mt: 2 }}>
-        {active && !data.demo && <strong>{STAGE_NAMES[active.kind]}　</strong>}{instruction}
+        {active && <strong>{STAGE_NAMES[active.kind]}　</strong>}{instruction}
         {active?.kind === 'idea' && parts > 0 && (
           <span> 已核对文档 {state.document_cursor || 0} / {parts} 段。</span>
         )}

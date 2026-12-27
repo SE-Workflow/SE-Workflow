@@ -6,12 +6,11 @@
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
 > 前端主要页面已迁移到 React + Material UI：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、任务生成页 `/tools/decomposition`、设置页 `/settings`、测试与质量页 `/testing` 和结果页 `/result/<plan_id>`；结果页工作流程图使用 React Flow。旧结果页 islands 和旧任务计划控制台已移除，旧 Jinja 仅保留错误页/提示页；新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
-> 想直接打开并测试内置的每日待办案例：[打开与测试说明.md](examples/daily-todo/打开与测试说明.md)，应用本体在 `examples/daily-todo/`。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
 ## 工作台与页面主题
 
-错误提示页继续使用 Studio 紫色基础模板；主要 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明、演示案例和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 和 `/tools/decomposition` 用于提交模块 1 已审批设计规格或标准 SDD 文档进入 M5 V2 工作流，`/settings` 用于配置，`/testing` 用于查看质量门禁。结果页 `/result/<plan_id>` 展示 M5 V2 任务工作台；历史 32 位 `plan_id` 结果页已下线。
+错误提示页继续使用 Studio 紫色基础模板；主要 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 和 `/tools/decomposition` 用于提交模块 1 已审批设计规格或标准 SDD 文档进入 M5 V2 工作流，`/settings` 用于配置，`/testing` 用于查看质量门禁。结果页 `/result/<plan_id>` 展示 M5 V2 任务工作台；历史 32 位 `plan_id` 结果页已下线。
 
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
@@ -265,27 +264,6 @@ AGENT_TOOL_PROTOCOL=auto
 
 > 截图为 Mock 演示模式；结果页会明确标注「Mock 规则模拟」，不会伪装成 LLM 结果。真实 LLM 模式下，方框、连线与分层规则完全一致。
 
-## 演示案例：每日待办
-
-首页的「演示案例」区域可以选择「每日待办」。案例展示同一项目的完整链路：
-
-```text
-首页 → 需求讨论与设计规格 → 任务分解与 Agent 编排 → 结果页执行任务 → 真实交付物
-```
-
-- 需求讨论、任务分解、编排、执行和验收全部使用平台已有页面，不需要新的案例页。
-- 需求讨论阶段保留真实模型生成的完整讨论与设计背景；实际代码执行使用 `mvp_spec.md` 定义的首版 MVP 范围：任务增删改、完成标记、页面打开时的一次性提醒和 SQLite 持久化。这是为了聚焦用户确认的每日待办核心功能，模型讨论中扩展出的安全、并发等约束保留为后续迭代参考。
-- 案例数据来自真实运行并固化在 `demo_cases/daily-todo/`：
-  - `requirements_state.json`：完成的讨论、方案、评审、需求规格与设计规格；
-  - `mvp_spec.md`：首版 MVP 规格；
-  - `plan.json`：历史 V1 Spec2Plan 阶段固化数据，仅作为回放资料保留，不再参与新生成；
-  - `verification_plan.json`：首版 6 条需求的验证方法、命令与环境；
-  - `execution.json`：内置代码 Agent 的逐任务工具日志、独立验收和最终交付验收；
-  - `case.json`：首页入口与案例导航信息。
-- 页面打开的是**只读回放**：讨论、审批、保存、编辑、重新生成、放行与重新执行都在服务端和界面上被锁定；不提供在线重跑。
-- 每日待办是内置案例，位于 `examples/daily-todo/`，按其中的 `README.md` 启动；最简单的打开与测试步骤见 [打开与测试说明.md](examples/daily-todo/打开与测试说明.md)。它是由 Agent 执行计划产生的工作区内容，不是手工另写的展示壳。正常任务执行通过最终交付验收后，会自动把交付物保存到 `deliverables/`。
-- 案例构建脚本：`scripts/build_demo_requirements.py`、`scripts/build_demo_execution.py`。旧 V1 计划生成脚本 `scripts/build_demo_plan.py` 已随 V1 下线移除；案例中的历史计划数据仅作回放和兼容测试资料保留。
-
 ---
 
 ## 目录
@@ -296,7 +274,6 @@ AGENT_TOOL_PROTOCOL=auto
 - [统一 API（给其他人接入）](#统一-api给其他人接入)
 - [Agent 编排、编排文档与任务执行](#agent-编排编排文档与任务执行)
 - [接真实 HTTP Agent 执行服务](#接真实-http-agent-执行服务)
-- [演示案例：每日待办](#演示案例每日待办)
 - [快速开始](#快速开始)
 - [配置 `.env`](#配置-env)
 - [工作原理：任务分解 + 外部 HEFT 编排](#工作原理任务分解--外部-heft-编排)
@@ -596,7 +573,7 @@ SE-Workflow/
 │
 ├─ backend/
 │  ├─ README.md
-│  ├─ app/                        # Flask 平台壳、API 网关、演示案例注册
+│  ├─ app/                        # Flask 平台壳、API 网关、平台能力注册
 │  ├─ shared/
 │  │  ├─ config/                  # .env、配置、Prompt、Agent/规则数据
 │  │  └─ engine/                  # 当前平台共享引擎（稳妥方案，暂不拆）
@@ -617,9 +594,7 @@ SE-Workflow/
 │  ├─ guides/                     # 操作流程、任务执行流程说明
 │  ├─ architecture/               # 结构总览与迁移记录
 │  └─ images/                     # 页面截图
-├─ scripts/
-├─ examples/                      # 演示案例
-├─ demo_cases/                    # 案例回放数据
+├─ examples/                      # 样例文档
 ├─ deliverables/                  # 正常任务生成的交付物
 ├─ data/                          # 运行时数据（git 忽略）
 └─ workspaces/                    # 运行时工作区（git 忽略）
@@ -659,7 +634,6 @@ SE-Workflow/
 | `*` | `/api/v1/*` | **对外统一 API**；详见上一节与 `/api/v1/openapi.json` |
 | `GET` | `/api/v1/docs` | 在线接口列表 |
 | `GET` | `/` | 工作台：阶段入口和需求记录 |
-| `GET` | `/demo/<case_id>` | 首页演示案例入口：只读回放，进入需求讨论并连接后续阶段 |
 | `GET` | `/tools/planner` | 任务与编排页：M5 V2 输入表单（模块 1 SDD 标准文档）+ 最近 V2 工作流列表 |
 | `POST` | `/api/v1/task-plans/workflows` | 提交 M5 V2 输入，创建/推进正式工作流 |
 | `GET` | `/api/planner/context` | 任务与编排页默认表单、选项、已审批设计和最近 V2 计划 |
@@ -671,11 +645,10 @@ SE-Workflow/
 | `GET` | `/api/testing/summary` | 最近一次完整门禁的收集数、通过数、跳过数和结果 |
 | `GET` | `/settings` | 配置状态 / 测试连接 / Prompt 预览 |
 | `POST` | `/api/analyze` | JSON `{ "requirement": "...", "mock": false }` → `{ plan_id, plan }` |
-| `GET` | `/api/demo-cases` | 首页演示案例元数据 |
 | `GET` | `/api/requirements/runs` | 最近的需求流程记录（首页“继续工作”） |
 | `GET` | `/api/requirements/example` | 需求与设计页的课程案例示例文本 |
 | `GET` | `/api/plan/<plan_id>` | 读取历史方案（兼容保留） |
-| `GET` | `/api/plan/<plan_id>/graph-context` | 读取历史方案、Agent 目录、演示案例和项目列表（兼容保留） |
+| `GET` | `/api/plan/<plan_id>/graph-context` | 读取历史方案、Agent 目录和项目列表（兼容保留） |
 | `GET` | `/api/plan/<plan_id>/orchestration` | 当前任务图的编排快照 JSON + 指标（调试/集成） |
 | `GET` | `/api/plan/<plan_id>/document` | 读取 Agent 编排文档（不存在则生成）、只读标记和来源设计链接 |
 | `PUT` | `/api/plan/<plan_id>/document` | 保存人工编辑后的文档 `{ "markdown": "..." }` |
@@ -685,8 +658,8 @@ SE-Workflow/
 | `POST` | `/api/plan/<plan_id>/execution/stop` | 停止执行 |
 | `POST` | `/api/plan/<plan_id>/execution/decision` | 人工决定 `{ "option": "retry｜skip｜abort", "note": "..." }` |
 | `GET` | `/api/plan/<plan_id>/execution` | 读取当前执行状态 |
-| `GET` | `/api/plan/<plan_id>/execution-context` | 读取执行方式、执行门禁、演示只读和人工放行条件 |
-| `GET` | `/api/plan/<plan_id>/execution/workspace` | 列出 Agent 工作区文件（真实执行 / 演示记录） |
+| `GET` | `/api/plan/<plan_id>/execution-context` | 读取执行方式、执行门禁和人工放行条件 |
+| `GET` | `/api/plan/<plan_id>/execution/workspace` | 列出 Agent 工作区文件（真实执行） |
 | `GET` | `/api/plan/<plan_id>/execution/file?path=...` | 读取或下载工作区文件 |
 | `GET` | `/api/plan/<plan_id>/execution/workspace.zip` | 下载工作区 ZIP（不含 .git 与缓存） |
 | `PUT` | `/api/plan/<plan_id>` | 保存编辑后的方案 `{ "plan": {...} }`，服务端重算并返回 `{ ok, plan, view, stats }` |
@@ -928,7 +901,7 @@ python -m pytest tests/platform tests/vendor -q
 取决于你在哪个入口执行以及 `EXECUTION_BACKEND`：默认 `simulated` 只做结构可视化；`http` 调用外部 Agent 服务；`agent` 使用平台内置代码 Agent，在独立工作区真实写代码、运行命令和测试，并由独立验收 Agent 检查，失败自动返工后进入人工干预。标准任务执行通道需要设置 `EXECUTION_BACKEND=agent`；M5 工作流任务执行页只要配置了可用的 LLM Key 和支持工具调用的模型，就会直接显示「真实 Agent 执行」按钮。M5 内置 Agent 模式单任务首次失败即进入人工确认，工作区位于 `workspaces/<工作流ID>/<运行ID>/`。
 
 **Q：任务执行的状态刷新后还在吗？**
-页面刷新后会自动恢复当前服务进程内的执行会话；重启服务会清空实时会话。Agent 模式会把执行记录写入工作区旁的同名 `.execution.json`，并支持下载工作区与产物。首页预置演示案例使用固化的只读执行记录，不依赖实时会话。
+页面刷新后会自动恢复当前服务进程内的执行会话；重启服务会清空实时会话。Agent 模式会把执行记录写入工作区旁的同名 `.execution.json`，并支持下载工作区与产物。
 
 **Q：报告里的工期和流程图的“关键路径”不完全一致？**
 后端 HEFT 报告会把跨 Agent 交接成本、资源并发和调度等待算进去；流程图的 CPM 只按任务工作量计算。两者口径不同，流程图是主视图，报告接口保留供调试/集成。

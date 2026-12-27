@@ -1,21 +1,10 @@
-import type { DemoCase, RequirementRun } from '../../api/home'
-
-export const demoCasesFixture: DemoCase[] = [
-  {
-    id: 'daily-todo',
-    title: '每日待办',
-    summary:
-      '一个单用户本地待办应用首版：任务增删改、完成标记、页面打开时的一次性提醒和 SQLite 持久化。',
-    steps: ['需求讨论回放', '任务分解与 Agent 编排', '内置代码 Agent 真实执行'],
-    deliverable_label: 'Flask + SQLite 可运行应用',
-  },
-]
+import type { RequirementRun } from '../../api/home'
 
 export const requirementRunsFixture: RequirementRun[] = [
   {
     at: '2026-12-17T15:45:51.142389+00:00',
     busy: false,
-    idea: '我要做一个每日待办应用，支持任务管理、完成标记和一次性提醒。',
+    idea: '我要做一个课程管理应用，支持课程、作业和考试管理。',
     mode: 'mock',
     revision: 560,
     run_id: 'e5957a3d3d765ac39ff282445eae9153',

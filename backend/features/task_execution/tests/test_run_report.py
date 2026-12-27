@@ -74,7 +74,7 @@ def _client(monkeypatch, settings, manager, plan_id, source_plan):
     monkeypatch.setattr(api, "AGENT_EXECUTION_MANAGER", manager)
     app = Flask(__name__)
     app.register_blueprint(api.create_blueprint(
-        get_store=lambda: {plan_id: source_plan}, ensure_plan=lambda _: None, plan_locked=lambda _: False,
+        get_store=lambda: {plan_id: source_plan},
     ))
     return app.test_client()
 
