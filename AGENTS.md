@@ -45,7 +45,7 @@ npm run build
 - `backend/shared/engine/`：当前平台共享引擎（按约定整体保留，后续再评估拆分）。
 - `backend/features/`：业务功能，包括 `design_spec`、`task_planning`、`task_execution`、`quality`。
 - `backend/integrations/`：Studio 等平台接入。
-- `vendor/`：第三方代码；`reference/`：M2-M4 参考实现。
+- `vendor/`：第三方代码。
 - `tests/platform/`：平台测试；`tests/vendor/`：第三方测试；`tests/quality_gate/`：质量门禁和 M6 测试。
 - 功能自己的测试继续放在对应功能引擎的 `tests/` 下。
 - `data/`、`workspaces/`：运行时目录，由 git 忽略。

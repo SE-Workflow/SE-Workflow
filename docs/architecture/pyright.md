@@ -9,7 +9,6 @@
 - `backend/`、`app.py`
 - 顶层 `tests/`（`tests/platform/`、`tests/quality_gate/`）
 - 各功能引擎测试，例如 `backend/features/*/engine/tests/`
-- `reference/m2_m4/`
 
 排除：
 

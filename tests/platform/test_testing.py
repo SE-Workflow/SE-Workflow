@@ -1,21 +1,14 @@
-"""测试板块与 M2/M3/M4 参考实现冒烟测试。"""
+"""测试板块回归测试。"""
 
 from __future__ import annotations
 
 import json
-import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-REFERENCE_ROOT = ROOT / "reference" / "m2_m4"
-if str(REFERENCE_ROOT) not in sys.path:
-    sys.path.insert(0, str(REFERENCE_ROOT))
 
-import assign  # noqa: E402
-import executor  # noqa: E402
-import taskdoc  # noqa: E402
 import backend.app.main as app_module  # noqa: E402
 from backend.app.main import app  # noqa: E402
 
@@ -62,30 +55,6 @@ class TestingPageTests(unittest.TestCase):
         self.assertTrue(payload["available"])
         self.assertEqual(payload["total_collected"], 329)
         self.assertEqual(payload["suites"][0]["label"], "平台与 V5 引擎")
-
-
-class ReferenceModulesSmokeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        from backend.shared.engine import generate
-        from backend.shared.config import load_settings
-
-        cls.plan = generate("我要做一个小红书", settings=load_settings(), force_mock=True)
-
-    def test_taskdoc_assignment_execution_chain(self) -> None:
-        docs = taskdoc.build_task_docs(self.plan)
-        self.assertEqual(len(docs["docs"]), len(self.plan["nodes"]))
-        self.assertTrue(taskdoc.render_markdown(docs).startswith("# 任务文档"))
-
-        assignment = assign.assign(self.plan)
-        self.assertEqual(len(assignment["assignments"]), len(self.plan["nodes"]))
-        self.assertGreaterEqual(assignment["waves"], 1)
-
-        result = executor.run(self.plan, assignment)
-        self.assertEqual(len(result["tasks"]), len(self.plan["nodes"]))
-        self.assertGreaterEqual(result["counts"]["succeeded"], 1)
-        timeline = executor.build_timeline(result)
-        self.assertIn("rows", timeline)
 
 
 if __name__ == "__main__":

@@ -70,7 +70,7 @@
 - M1 归位到 `backend/features/design_spec/engine/`，需求平台适配层归位到 `backend/features/design_spec/api.py`。
 - M5 归位到 `backend/features/task_planning/engine/`，M5 适配层归位到 `backend/features/task_planning/adapter.py`。
 - `agent_orchestrator` 归位到 `vendor/agent_orchestrator/`。
-- M2/M3/M4 参考实现归位到 `reference/m2_m4/`。
+- M2/M3/M4 参考实现曾归位到 `reference/m2_m4/`，后续清理时已移除。
 - 新增 M1、M5 测试路径引导；更新测试、运行门禁、依赖引用和多个硬编码路径。
 - 平台测试：328 passed；M1：127 passed；M5：通过；M6：721 passed（4 skipped, 1 xfailed）。
 - 根启动入口、需求页、设置页、测试页和任务计划页可正常打开；三个演示构建脚本的 `--help` 均可执行。

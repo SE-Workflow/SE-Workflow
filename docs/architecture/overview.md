@@ -51,7 +51,6 @@ SE-Workflow/
 │     └─ quality/                 # 功能边界已保留，质量门禁测试在 tests/quality_gate
 │
 ├─ vendor/agent_orchestrator/     # 第三方 HEFT 引擎（保留 LICENSE / UPSTREAM.md）
-├─ reference/m2_m4/               # M2/M3/M4 参考实现
 ├─ tests/
 │  ├─ platform/                   # 平台测试
 │  ├─ vendor/                     # 第三方引擎测试
@@ -94,7 +93,6 @@ SE-Workflow/
 ### 外部与测试
 
 - `vendor/agent_orchestrator/`：第三方 HEFT 引擎，保留 `LICENSE`、`UPSTREAM.md`。
-- `reference/m2_m4/`：M2/M3/M4 参考实现，不作为主业务实现。
 - `tests/platform/`：平台集成测试。
 - `frontend/src/**/*.test.tsx`：Vitest 前端测试；`frontend/e2e/`：Playwright 流程测试。
 - `tests/quality_gate/`：全仓质量门禁和 M6 测试。
