@@ -1291,7 +1291,7 @@ def render_orchestration_md(plan: OrchestrationPlan) -> str:
             lines.append("**阻塞项**：" + "；".join(str(item) for item in readiness["blockers"]))
             lines.append("")
     else:
-        lines.append("- 未执行规格就绪检查；建议由调用方在 `analyze_spec` 后传入 `readiness`。")
+        lines.append("- 未执行规格就绪检查；建议由调用方先执行规格就绪检查后传入 `readiness`。")
         lines.append("")
 
     lines.extend(_render_topology_summary(plan))
