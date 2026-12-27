@@ -22,6 +22,7 @@ from datetime import datetime
 
 from backend.shared.config import AGENTS
 from backend.shared.engine.graph import topological_order
+from .plan_preflight import plan_issues
 from .task_executor import ExecutorError, HttpTaskExecutor, TaskExecutor
 
 SUCCESS_STATES = {"completed", "skipped"}
@@ -158,6 +159,18 @@ class ExecutionManager:
         return {"completed"} if self._block_on_skip(session) else SUCCESS_STATES
 
     # ------------------------------------------------------------------
+    def _check_release_graph(self, executor):
+        if executor is None:
+            return
+        release = getattr(self, "plan", None) or getattr(executor, "plan", None)
+        if isinstance(release, dict) and isinstance(release.get("tasks"), list):
+            problems = plan_issues(release)
+            if problems:
+                raise ExecutionGateError(
+                    "执行前检查未通过，请在任务编排中修正依赖、重新排期并发布。"
+                    + "；".join(problems)
+                )
+
     def start(self, plan_id: str, plan: dict, *, inject_conflict: bool = False) -> dict:
         # 模拟执行（executor=None）只验证结构；真实 HTTP 执行走完整就绪门禁。
         with self._lock:
@@ -171,6 +184,7 @@ class ExecutionManager:
         gate_reason = execution_gate_reason(plan, simulated=simulated)
         if gate_reason:
             raise ExecutionGateError(f"计划未通过执行就绪门禁：{gate_reason}")
+        self._check_release_graph(executor)
         nodes = plan.get("nodes") or []
         if not nodes:
             raise ExecutionError("当前方案没有任务节点，无法执行")
@@ -340,6 +354,8 @@ class ExecutionManager:
                 raise ExecutionError("当前没有待人工处理的问题")
             if option not in {"retry", "skip", "abort"}:
                 raise ExecutionError("人工决定必须是 retry / skip / abort")
+            if option != "abort":
+                self._check_release_graph(self._session_executors.get(plan_id))
             task = session["tasks"].get(human["task_id"])
             if task is None:
                 raise ExecutionError("待处理任务已不存在")
