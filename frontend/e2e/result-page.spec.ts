@@ -27,7 +27,7 @@ test.describe('React result page shell', () => {
       sequence: 2,
       revision: 1,
       status: 'awaiting_approval',
-      source: { project_name: '每日待办', requirements: {}, files: {} },
+      source: { project_name: '示例项目', requirements: {}, files: {} },
       agents: {},
       graph: { modules: [], work_packages: [], tasks: [], dependencies: [] },
       stages: {},
@@ -73,7 +73,7 @@ test.describe('React result page shell', () => {
     await page.getByRole('button', { name: '关闭弹窗' }).click()
 
     await expect(
-      page.getByRole('heading', { level: 1, name: '每日待办' }),
+      page.getByRole('heading', { level: 1, name: '示例项目' }),
     ).toBeVisible()
     await expect(page.getByText('M5 V2 · 正式任务图工作台')).toBeVisible()
   })

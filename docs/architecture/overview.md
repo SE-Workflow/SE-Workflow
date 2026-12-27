@@ -32,15 +32,14 @@ SE-Workflow/
 │  ├─ src/                         # React + TypeScript 新前端
 │  ├─ dist/                        # 构建产物（随仓库提交）
 │  ├─ e2e/                         # Playwright 测试
-│  ├─ templates/                   # 保留的旧 Jinja 错误页和表单兼容响应
-│  │  ├─ app/                     # 基础布局、错误页、旧表单回退页
-│  │  └─ features/                # 任务生成兼容回退页
+│  ├─ templates/                   # 保留的旧 Jinja 错误页和提示页
+│  │  └─ app/                      # 基础布局、错误页
 │  └─ static/                      # 保留的旧基础样式（兼容表单/错误页）
 │     └─ css/
 │
 ├─ backend/
 │  ├─ README.md
-│  ├─ app/                        # Flask 平台壳、API 网关、演示案例注册
+│  ├─ app/                        # Flask 平台壳、API 网关、平台能力注册
 │  ├─ shared/
 │  │  ├─ config/                  # .env、配置、Prompt、Agent/规则数据
 │  │  └─ engine/                  # 平台共享引擎（当前整体保留）
@@ -52,7 +51,6 @@ SE-Workflow/
 │     └─ quality/                 # 功能边界已保留，质量门禁测试在 tests/quality_gate
 │
 ├─ vendor/agent_orchestrator/     # 第三方 HEFT 引擎（保留 LICENSE / UPSTREAM.md）
-├─ reference/m2_m4/               # M2/M3/M4 参考实现
 ├─ tests/
 │  ├─ platform/                   # 平台测试
 │  ├─ vendor/                     # 第三方引擎测试
@@ -61,9 +59,6 @@ SE-Workflow/
 │  ├─ guides/                     # 操作流程、任务执行流程说明
 │  ├─ architecture/               # 结构总览与迁移记录
 │  └─ images/                     # 页面截图
-├─ scripts/
-├─ examples/                      # 演示案例
-├─ demo_cases/                    # 案例回放数据
 ├─ deliverables/                  # 正常任务生成的交付物
 ├─ data/                          # 运行时数据（git 忽略）
 └─ workspaces/                    # 运行时工作区（git 忽略）
@@ -98,7 +93,6 @@ SE-Workflow/
 ### 外部与测试
 
 - `vendor/agent_orchestrator/`：第三方 HEFT 引擎，保留 `LICENSE`、`UPSTREAM.md`。
-- `reference/m2_m4/`：M2/M3/M4 参考实现，不作为主业务实现。
 - `tests/platform/`：平台集成测试。
 - `frontend/src/**/*.test.tsx`：Vitest 前端测试；`frontend/e2e/`：Playwright 流程测试。
 - `tests/quality_gate/`：全仓质量门禁和 M6 测试。

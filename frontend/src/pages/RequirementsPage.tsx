@@ -188,15 +188,7 @@ export function RequirementsPage() {
     requestIdRef.current = undefined
   }
 
-  const demo = Boolean(data?.demo)
   const guided = !advanced && (!data || data.profile === 'core')
-  const demoCase = data?.demo_case || {}
-  const handoff = data?.handoff || null
-  const demoScope =
-    demoCase.scope_note ||
-    (demoCase.scope === 'mvp'
-      ? '需求讨论保留完整记录；后续代码执行聚焦首版 MVP：任务增删改、完成标记、页面打开时的一次性提醒与 SQLite 持久化。'
-      : '')
   const nextStepHelp = data
     ? data.busy
       ? '后台正在运行。可查看已保存的工件和会议发言。'
@@ -259,18 +251,16 @@ export function RequirementsPage() {
               <ToggleButton value="advanced">高级视图</ToggleButton>
             </ToggleButtonGroup>
           )}
-          {!demo && (
-            <Button
-              variant="outlined"
-              onClick={() => setCreateOpen((previous) => !previous)}
-            >
-              ＋ 新建需求流程
-            </Button>
-          )}
+          <Button
+            variant="outlined"
+            onClick={() => setCreateOpen((previous) => !previous)}
+          >
+            ＋ 新建需求流程
+          </Button>
         </Stack>
       </Box>
 
-      {!demo && createOpen && (
+      {createOpen && (
         <Card sx={{ mb: 2.5 }}>
           <CardContent sx={{ p: { xs: 2.5, md: 3 } }}>
             {guided && <GuidedStages />}
@@ -387,63 +377,47 @@ export function RequirementsPage() {
         {nextStepHelp}
       </Typography>}
 
-      {!demo && (
-        <>
-          <Stack
-            direction={{ xs: 'column', sm: 'row' }}
-            spacing={1}
-            sx={{
-              mt: 2.5,
-              alignItems: { xs: 'flex-start', sm: 'baseline' },
-              justifyContent: 'space-between',
-            }}
-          >
-            <Typography variant="h6" component="h2" id="saved-runs-title" sx={{ fontWeight: 650 }}>
-              已保存的需求流程
-            </Typography>
-            <Typography
-              id="connection"
-              variant="body2"
-              color="text.secondary"
-              role="status"
-            >
-              {connection}
-            </Typography>
-          </Stack>
-          <TextField
-            select
-            label="选择已有需求流程"
-            value={selectedRun}
-            onChange={(event) => selectRun(event.target.value)}
-            fullWidth
-            size="small"
-            sx={{ mt: 1 }}
-          >
-            <MenuItem value="">选择已保存流程…</MenuItem>
-            {runs.map((row) => (
-              <MenuItem key={row.run_id} value={row.run_id}>
-                {`${row.idea.slice(0, 60)} · ${row.mode === 'mock' ? 'Mock' : '真实模型'}`}
-              </MenuItem>
-            ))}
-          </TextField>
-        </>
-      )}
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        spacing={1}
+        sx={{
+          mt: 2.5,
+          alignItems: { xs: 'flex-start', sm: 'baseline' },
+          justifyContent: 'space-between',
+        }}
+      >
+        <Typography variant="h6" component="h2" id="saved-runs-title" sx={{ fontWeight: 650 }}>
+          已保存的需求流程
+        </Typography>
+        <Typography
+          id="connection"
+          variant="body2"
+          color="text.secondary"
+          role="status"
+        >
+          {connection}
+        </Typography>
+      </Stack>
+      <TextField
+        select
+        label="选择已有需求流程"
+        value={selectedRun}
+        onChange={(event) => selectRun(event.target.value)}
+        fullWidth
+        size="small"
+        sx={{ mt: 1 }}
+      >
+        <MenuItem value="">选择已保存流程…</MenuItem>
+        {runs.map((row) => (
+          <MenuItem key={row.run_id} value={row.run_id}>
+            {`${row.idea.slice(0, 60)} · ${row.mode === 'mock' ? 'Mock' : '真实模型'}`}
+          </MenuItem>
+        ))}
+      </TextField>
 
       {error && (
         <Alert severity="error" role="alert" sx={{ mt: 2 }}>
           {error}
-        </Alert>
-      )}
-
-      {demo && (
-        <Alert severity="info" sx={{ mt: 2 }}>
-          <strong>演示案例 · {demoCase.title || ''}</strong> — 当前为只读回放，不能修改讨论、审批或重新生成。
-          {demoScope ? ` ${demoScope}` : ''}{' '}
-          {handoff?.url && (
-            <a href={handoff.url} className="inline-link">
-              {handoff.label || '下一步'}
-            </a>
-          )}
         </Alert>
       )}
 

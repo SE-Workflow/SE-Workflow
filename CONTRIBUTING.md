@@ -53,7 +53,7 @@ python app.py
 
 也可以双击 Windows 的 `start_windows.bat`，然后打开 <http://127.0.0.1:5000>。
 
-新前端的开发服务器（当前尚未接管旧页面路由）：
+新前端的开发服务器：
 
 ```powershell
 cd frontend
@@ -62,19 +62,7 @@ npm run dev
 
 ## 修改前先看目录约定
 
-当前主要目录：
-
-- `frontend/src/`：React + TypeScript 新前端；`frontend/e2e/`：Playwright 测试。
-- `frontend/templates/`、`frontend/static/`：保留的旧错误页、兼容表单和基础样式；主要页面和旧页面 JavaScript 已移除。
-- `backend/app/`：Flask 平台壳、路由注册、API 网关和演示案例注册。
-- `backend/shared/config/`：配置、Prompt、Agent 与规则数据。
-- `backend/shared/engine/`：当前平台共享引擎，内部模块暂未拆分。
-- `backend/features/`：需求/设计、任务计划、任务执行、测试与质量等功能入口。
-- `vendor/`：第三方代码；`reference/`：M2-M4 参考实现。
-- `tests/`：平台、第三方和质量门禁测试；前端测试位于 `frontend/src/**/*.test.tsx` 与 `frontend/e2e/`。
-- `data/`、`workspaces/`：运行时目录，不应提交；`examples/`、`demo_cases/`、`deliverables/` 保持顶层独立。
-
-更完整的目录说明见 [结构总览](docs/architecture/overview.md)。新增代码请遵循现有功能边界，不要直接把某个功能的内部实现导入到另一个功能中。
+目录边界和各层职责以 [结构总览](docs/architecture/overview.md) 为准。新增代码请遵循现有功能边界，不要直接把某个功能的内部实现导入到另一个功能中。
 
 ## 编写代码时
 

@@ -2,13 +2,7 @@
   "extraPaths": [
     "backend/features/task_planning/engine",
     "backend/features/design_spec/engine",
-    "vendor",
-    "reference/m2_m4"
-  ],
-  "executionEnvironments": [
-    {
-      "root": "examples/daily-todo"
-    }
+    "vendor"
   ],
   "exclude": [
     "workspaces",

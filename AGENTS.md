@@ -40,16 +40,16 @@ npm run build
 - `frontend/src/`：React + TypeScript 新前端；`frontend/e2e/`：Playwright 测试。
 - `frontend/dist/`：构建产物，随仓库提交；修改 `frontend/src/` 后需重新运行 `npm run build` 并提交对应构建产物。
 - `frontend/templates/`、`frontend/static/`：保留的旧错误页、兼容表单和基础样式；不再承载主要页面或旧页面 JavaScript。
-- `backend/app/`：Flask 平台壳、路由注册、API 网关、首页/设置/演示案例注册。
+- `backend/app/`：Flask 平台壳、路由注册、API 网关、首页/设置/健康检查等平台能力。
 - `backend/shared/config/`：配置、Prompt、Agent 与规则数据。
 - `backend/shared/engine/`：当前平台共享引擎（按约定整体保留，后续再评估拆分）。
 - `backend/features/`：业务功能，包括 `design_spec`、`task_planning`、`task_execution`、`quality`。
 - `backend/integrations/`：Studio 等平台接入。
-- `vendor/`：第三方代码；`reference/`：M2-M4 参考实现。
+- `vendor/`：第三方代码。
 - `tests/platform/`：平台测试；`tests/vendor/`：第三方测试；`tests/quality_gate/`：质量门禁和 M6 测试。
 - 功能自己的测试继续放在对应功能引擎的 `tests/` 下。
 - `data/`、`workspaces/`：运行时目录，由 git 忽略。
-- `examples/`、`demo_cases/`、`deliverables/`：演示案例、回放数据、正常任务交付物，保持在顶层。
+- `deliverables/`：正常任务交付物，保持在顶层。
 
 功能之间不要直接导入彼此的内部实现；当前跨功能流程由 `backend/shared/engine/` 承载，后续需要时再拆出 `backend/workflow/`。功能代码只依赖 `backend/shared`，不反向依赖 `backend/app`。
 

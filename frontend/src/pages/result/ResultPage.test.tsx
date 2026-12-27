@@ -17,7 +17,7 @@ const workflowState = {
   revision: 1,
   status: 'awaiting_approval',
   source: {
-    project_name: '每日待办',
+    project_name: '示例项目',
     requirements: {},
     files: {},
   },
@@ -93,7 +93,7 @@ describe('ResultPage', () => {
     renderApp(`/result/${M5_ID}`)
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: '每日待办', hidden: true }),
+      await screen.findByRole('heading', { level: 1, name: '示例项目', hidden: true }),
     ).toBeInTheDocument()
     expect(await screen.findByText('发布审批待处理')).toBeInTheDocument()
     expect(screen.getByText('M5 V2 · 正式任务图工作台')).toBeInTheDocument()

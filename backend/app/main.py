@@ -159,30 +159,7 @@ def _quality_summary() -> dict:
     return {"available": True, **payload}
 
 
-def _public_demo_cases() -> list[dict]:
-    cases = []
-    for case in list_demo_cases():
-        steps = case.get("steps")
-        cases.append(
-            {
-                "id": case["id"],
-                "title": case.get("title") or case["id"],
-                "summary": case.get("summary") or "",
-                "steps": [str(step) for step in steps] if isinstance(steps, list) else [],
-                "deliverable_label": case.get("deliverable_label") or "可运行交付物",
-            }
-        )
-    return cases
-
-from backend.app.demo_cases import (
-    case_for_plan,
-    demo_case_for_plan,
-    get_demo_case,
-    is_demo_plan,
-    list_demo_cases,
-)
 from backend.features.design_spec.api import bp as requirements_blueprint
-from backend.features.design_spec.api import install_demo_requirements_state
 from backend.features.task_execution.api import (
     create_blueprint as create_task_execution_blueprint,
 )
@@ -192,87 +169,18 @@ from backend.integrations.se_workflow_studio import (
 
 app.register_blueprint(requirements_blueprint)
 
-
-def install_demo_case(case_id: str) -> dict:
-    """把一个项目内演示案例装入既有存储（只读回放数据）。"""
-    case = get_demo_case(case_id)
-    if case is None:
-        raise ValueError("演示案例不存在")
-    directory = ROOT / str(case.get("directory") or f"demo_cases/{case['id']}")
-
-    requirement_run_id = str(case.get("requirement_run_id") or "").strip()
-    requirement_file = directory / "requirements_state.json"
-    if requirement_run_id and requirement_file.is_file():
-        payload = json.loads(requirement_file.read_text(encoding="utf-8-sig"))
-        install_demo_requirements_state(requirement_run_id, payload)
-
-    plan_id = str(case.get("plan_id") or "").strip()
-    plan_file = directory / "plan.json"
-    if plan_id and plan_file.is_file():
-        plan = json.loads(plan_file.read_text(encoding="utf-8-sig"))
-        if not isinstance(plan, dict) or not plan.get("nodes"):
-            raise ValueError("演示案例计划文件不完整")
-        meta = dict(plan.get("meta") or {})
-        meta["demo_case"] = case["id"]
-        meta["plan_id"] = plan_id
-        plan["meta"] = meta
-        store.save(plan_id, plan)
-
-    execution_file = directory / "execution.json"
-    if plan_id and execution_file.is_file():
-        execution = json.loads(execution_file.read_text(encoding="utf-8-sig"))
-        if not isinstance(execution, dict) or not execution.get("tasks"):
-            raise ValueError("演示案例执行记录不完整")
-        execution["plan_id"] = plan_id
-        if case.get("workspace"):
-            execution["workspace"] = str(case["workspace"])
-        AGENT_EXECUTION_MANAGER.register_snapshot(plan_id, execution)
-    return case
-
-
-def _ensure_demo_plan(plan_id: str) -> dict | None:
-    """直接访问演示计划时按需装入案例数据。"""
-    case = next(
-        (item for item in list_demo_cases() if item.get("plan_id") == plan_id),
-        None,
-    )
-    if case is None:
-        return None
-    try:
-        install_demo_case(case["id"])
-    except Exception:  # 展示页应回退到正常错误页
-        LOGGER.exception("按需装入演示案例失败：%s", case["id"])
-        return None
-    return store.get(plan_id)
-
-
-def _demo_plan_locked(plan_id: str) -> bool:
-    return case_for_plan(plan_id) is not None or is_demo_plan(store.get(plan_id))
-
-
 app.register_blueprint(
     create_task_execution_blueprint(
         get_store=lambda: store,
-        ensure_plan=_ensure_demo_plan,
-        plan_locked=_demo_plan_locked,
     )
 )
 
 
-def _prepare_result_plan(plan_id: str) -> tuple[dict | None, dict | None]:
+def _prepare_result_plan(plan_id: str) -> dict | None:
     """Load the plan and make sure the result page has its snapshots ready."""
     plan = store.get(plan_id)
     if plan is None:
-        plan = _ensure_demo_plan(plan_id)
-    if plan is None:
-        return None, None
-    demo_case = demo_case_for_plan(plan)
-    if demo_case is not None and AGENT_EXECUTION_MANAGER.get(plan_id) is None:
-        try:
-            install_demo_case(demo_case["id"])
-            plan = store.get(plan_id) or plan
-        except Exception:  # 页面仍可展示计划
-            LOGGER.exception("演示案例执行记录装入失败：%s", plan_id)
+        return None
     snapshot = plan.get("orchestration")
     needs_snapshot = (
         not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
@@ -283,7 +191,7 @@ def _prepare_result_plan(plan_id: str) -> tuple[dict | None, dict | None]:
     if needs_agent_document(plan):
         plan["agent_document"] = generate_agent_document(plan)
         store.save(plan_id, plan)
-    return plan, demo_case
+    return plan
 
 
 # ----------------------------------------------------------------------
@@ -388,42 +296,6 @@ def _is_api() -> bool:
 @app.get("/")
 def index():
     return _frontend_index()
-
-
-@app.get("/demo/<case_id>")
-def demo_case_entry(case_id: str):
-    try:
-        case = install_demo_case(case_id)
-    except ValueError:
-        return (
-            render_template(
-                "app/message.html",
-                title="演示案例不存在",
-                message="请回到首页选择可用的演示案例。",
-                settings=load_settings().public(),
-            ),
-            404,
-        )
-    except Exception as exc:
-        LOGGER.exception("装入演示案例失败：%s", case_id)
-        return (
-            render_template(
-                "app/message.html",
-                title="演示案例暂时无法打开",
-                message=f"案例数据装入失败：{str(exc)[:300]}",
-                settings=load_settings().public(),
-            ),
-            500,
-        )
-    run_id = str(case.get("requirement_run_id") or "").strip()
-    if run_id:
-        return redirect(f"/requirements?demo={case['id']}&stage=discussion#{run_id}")
-    plan_id = str(case.get("plan_id") or "").strip()
-    if re.fullmatch(r"p[0-9a-f]{32}", plan_id):
-        return redirect(f"/result/{plan_id}")
-    if plan_id:
-        return redirect(url_for("planner_page"))
-    return redirect(url_for("index"))
 
 
 def _planner_context_payload() -> dict:
@@ -609,7 +481,7 @@ def api_testing_run():
                 exit_code=None,
                 log="",
             )
-            started_state = dict(_GATE_RUN_STATE)
+        started_state = dict(_GATE_RUN_STATE)
     if busy:
         return jsonify(error="门禁正在运行，请等待本次结束。", **_gate_run_payload()), 409
     # 先固定「刚启动」的快照再拉起线程，避免极快的运行让响应里 running 已是 False。
@@ -673,11 +545,6 @@ def api_testing_report():
     response.mimetype = "text/markdown"
     response.headers["Content-Disposition"] = f'attachment; filename="quality-gate-{stamp}.md"'
     return response
-
-
-@app.get("/api/demo-cases")
-def api_demo_cases():
-    return jsonify(cases=_public_demo_cases())
 
 
 @app.post("/analyze")
@@ -873,8 +740,6 @@ def api_analyze():
 def api_get_plan(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
-        plan = _ensure_demo_plan(plan_id)
-    if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
     snapshot = plan.get("orchestration")
     needs_snapshot = not isinstance(snapshot, dict) or not snapshot or snapshot.get("stale")
@@ -889,14 +754,9 @@ def api_get_plan(plan_id: str):
 
 @app.get("/api/plan/<plan_id>/graph-context")
 def api_plan_graph_context(plan_id: str):
-    plan, demo_case = _prepare_result_plan(plan_id)
+    plan = _prepare_result_plan(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
-    demo_locked = bool(
-        demo_case
-        or is_demo_plan(plan)
-        or case_for_plan(plan_id) is not None
-    )
     return jsonify(
         {
             "plan_id": plan_id,
@@ -905,9 +765,6 @@ def api_plan_graph_context(plan_id: str):
             "agents_catalog": [
                 {"id": agent_id, **meta} for agent_id, meta in AGENTS.items()
             ],
-            "read_only": demo_locked,
-            "demo_locked": demo_locked,
-            "demo_case": demo_case,
             "task_projects": store.recent(),
         }
     )
@@ -918,8 +775,6 @@ def api_save_plan(plan_id: str):
     original = store.get(plan_id)
     if original is None:
         return jsonify({"error": "方案不存在或已过期，无法保存"}), 404
-    if is_demo_plan(original) or case_for_plan(plan_id) is not None:
-        return jsonify({"error": "演示案例为只读回放，不能修改方案。"}), 403
     task_plan = original.get("task_decomposition") or {}
     if isinstance(task_plan, dict) and (task_plan.get("lifecycle") or {}).get("frozen"):
         return jsonify({"error": "TaskPlan 已冻结，不能编辑；请创建新修订版"}), 409
@@ -1067,9 +922,7 @@ def api_plan_document(plan_id: str):
     return jsonify(
         {
             "document": plan["agent_document"],
-            "read_only": bool(
-                is_demo_plan(plan) or case_for_plan(plan_id) is not None
-            ),
+            "read_only": False,
             "source_design": _source_design_for_plan(plan),
         }
     )
@@ -1080,8 +933,6 @@ def api_save_plan_document(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
-    if is_demo_plan(plan) or case_for_plan(plan_id) is not None:
-        return jsonify({"error": "演示案例为只读回放，不能修改编排文档。"}), 403
     payload = request.get_json(silent=True) or {}
     markdown = payload.get("markdown")
     if not isinstance(markdown, str) or not markdown.strip():
@@ -1104,8 +955,6 @@ def api_regenerate_plan_document(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
-    if is_demo_plan(plan) or case_for_plan(plan_id) is not None:
-        return jsonify({"error": "演示案例为只读回放，不能重新生成编排文档。"}), 403
     plan = ensure_schedule_snapshot(plan)
     plan["agent_document"] = generate_agent_document(plan)
     store.save(plan_id, plan)
@@ -1121,8 +970,6 @@ def api_plan_approval(plan_id: str):
     plan = store.get(plan_id)
     if plan is None:
         return jsonify({"error": "方案不存在或已过期"}), 404
-    if is_demo_plan(plan) or case_for_plan(plan_id) is not None:
-        return jsonify({"error": "演示案例为只读回放，不能提交人工放行。"}), 403
     task_plan = plan.get("task_decomposition")
     if not isinstance(task_plan, dict):
         return jsonify({"error": "当前方案没有 TaskPlan 编排快照"}), 400
@@ -1238,10 +1085,13 @@ def not_found(_error):
 def too_large(_error):
     if _is_api():
         return jsonify({"error": "请求体过大"}), 413
+    limit_mb = max(
+        1, int((app.config.get("MAX_CONTENT_LENGTH") or 0) / (1024 * 1024))
+    )
     return render_template(
         "app/message.html",
         title="内容过大",
-        message="需求或方案数据超过 4MB，请精简后重试。",
+        message=f"需求或方案数据超过 {limit_mb}MB，请精简后重试。",
         settings=load_settings().public(),
     ), 413
 

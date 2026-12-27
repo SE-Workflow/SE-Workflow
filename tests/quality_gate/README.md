@@ -55,8 +55,6 @@ $env:SE_REAL_SMOKE = "1"; python -m pytest tests/quality_gate/test_real_mode_smo
 
 M2/M3/M4 的契约测试**直接对准产品真实实现**：任务文档用 `backend/shared/engine/agent_document.py`，分配与排期用 `agent_orchestrator`（经 `backend/shared/engine/orchestrator_bridge.py`），执行用 `backend/features/task_execution/engine/execution_runtime.py`。
 
-仓库中另有 `reference/m2_m4/` 下的 `taskdoc`／`assign`／`executor` 三个包，是这些模块的参考实现，产品代码不引用它们。本套件不再对其建立契约。
-
 ## 门禁统计摘要
 
 `run_all.py` 依次运行四个套件，并把本次收集数、通过数、跳过数和门禁结果写入 `data/quality_gate/latest.json`。测试与质量页面通过 `GET /api/testing/summary` 读取这份摘要，页面只展示最近一次完整门禁的真实数据；运行门禁后刷新页面即可更新。旧的 `testing.html` 仍保留到最终清理阶段，但已不再作为 `/testing` 提供；页面自检已移除，React 页面也不再使用写死的用例数。

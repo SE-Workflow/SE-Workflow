@@ -399,42 +399,4 @@ describe('RequirementsPage', () => {
     expect(screen.getByRole('table', { name: '六阶段指标' })).toHaveTextContent('1234')
   })
 
-  it('keeps the demo run read-only and hides create/list controls', async () => {
-    window.history.replaceState(
-      null,
-      '',
-      `/requirements#${requirementsRunId}`,
-    )
-    mockRequirementsApi({
-      snapshot: {
-        ...ideaGateSnapshot,
-        demo: true,
-        actions: [],
-        demo_case: {
-          title: '每日待办',
-          scope: 'mvp',
-          scope_note: '只读回放。',
-        },
-        handoff: {
-          url: '/result/demo-plan#decompose',
-          label: '下一步：查看任务分解与编排 →',
-        },
-      },
-    })
-    renderApp('/requirements')
-
-    expect(await screen.findByText(/演示案例 · 每日待办/)).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: /新建需求流程/ }),
-    ).not.toBeInTheDocument()
-    expect(
-      screen.queryByLabelText('选择已有需求流程'),
-    ).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('操作者姓名')).not.toBeInTheDocument()
-    const demoLinks = screen.getAllByRole('link', {
-      name: '下一步：查看任务分解与编排 →',
-    })
-    expect(demoLinks.length).toBeGreaterThan(0)
-    expect(demoLinks[0]).toHaveAttribute('href', '/result/demo-plan#decompose')
-  })
 })

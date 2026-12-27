@@ -21,7 +21,7 @@ export const plannerContextFixture: PlannerContext = {
   plans: [
     {
       plan_id: PLANNER_V2_PLAN_ID,
-      title: '每日待办',
+      title: '示例项目',
       demo: true,
       kind: 'm5_v2',
       status: 'published',

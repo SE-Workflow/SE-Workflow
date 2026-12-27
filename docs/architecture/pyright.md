@@ -9,8 +9,6 @@
 - `backend/`、`app.py`
 - 顶层 `tests/`（`tests/platform/`、`tests/quality_gate/`）
 - 各功能引擎测试，例如 `backend/features/*/engine/tests/`
-- `examples/`
-- `reference/m2_m4/`
 
 排除：
 
@@ -28,11 +26,4 @@ python -m pytest tests/platform tests/vendor -q
 python -m pytest tests/quality_gate -q
 python -m pytest backend/features/design_spec/engine/tests -q
 python -m pytest backend/features/task_planning/engine/tests -q
-```
-
-每日待办示例：
-
-```powershell
-cd examples/daily-todo
-python -m pytest -q
 ```

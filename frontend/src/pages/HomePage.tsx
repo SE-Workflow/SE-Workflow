@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import {
-  Alert,
   Box,
   Button,
   Card,
@@ -11,9 +10,7 @@ import {
   Typography,
 } from '@mui/material'
 import {
-  getDemoCases,
   getRequirementRuns,
-  type DemoCase,
   type RequirementRun,
 } from '../api/home'
 
@@ -207,70 +204,6 @@ function StageCard({ stage }: { stage: (typeof STAGES)[number] }) {
   )
 }
 
-function DemoCard({ demoCase }: { demoCase: DemoCase }) {
-  return (
-    <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <CardContent sx={{ flex: 1 }}>
-        <Stack direction="row" spacing={1} sx={{ mb: 1.5, flexWrap: 'wrap' }}>
-          <Chip label="演示案例" color="primary" size="small" />
-          <Chip label="真实交付物" size="small" variant="outlined" />
-        </Stack>
-        <Typography variant="h6" component="h3" sx={{ fontWeight: 650 }}>
-          {demoCase.title}
-        </Typography>
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{ mt: 1.25, lineHeight: 1.8 }}
-        >
-          {demoCase.summary}
-        </Typography>
-        {demoCase.steps.length > 0 && (
-          <Box
-            component="ol"
-            sx={{
-              pl: 2.5,
-              m: 0,
-              mt: 2,
-              display: 'grid',
-              gap: 0.75,
-              color: 'text.secondary',
-              fontSize: 13,
-              lineHeight: 1.7,
-            }}
-          >
-            {demoCase.steps.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </Box>
-        )}
-      </CardContent>
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 2,
-          px: 2.5,
-          pb: 2.5,
-        }}
-      >
-        <Typography variant="body2" color="text.secondary">
-          {demoCase.deliverable_label || '可运行交付物'}
-        </Typography>
-        <Button
-          component="a"
-          href={`/demo/${demoCase.id}`}
-          variant="contained"
-          size="small"
-        >
-          打开完整流程 →
-        </Button>
-      </Box>
-    </Card>
-  )
-}
-
 function RunCard({ run }: { run: RequirementRun }) {
   const idea = run.idea.length > 70 ? `${run.idea.slice(0, 70)}…` : run.idea
   const href = `/requirements#${encodeURIComponent(run.run_id)}`
@@ -351,8 +284,6 @@ function EmptyRuns() {
 }
 
 export function HomePage() {
-  const [demoCases, setDemoCases] = useState<DemoCase[]>([])
-  const [demoError, setDemoError] = useState<string | null>(null)
   const [runs, setRuns] = useState<RequirementRun[]>([])
   const [runsLoading, setRunsLoading] = useState(true)
   const [runsError, setRunsError] = useState<string | null>(null)
@@ -367,14 +298,6 @@ export function HomePage() {
 
   useEffect(() => {
     let cancelled = false
-    getDemoCases()
-      .then((nextCases) => {
-        if (!cancelled) setDemoCases(nextCases)
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setDemoError(errorMessage(error))
-      })
-
     getRequirementRuns()
       .then((nextRuns) => {
         if (!cancelled) setRuns(nextRuns)
@@ -517,32 +440,6 @@ export function HomePage() {
           </CardContent>
         </Card>
       </Box>
-
-      {(demoCases.length > 0 || demoError) && (
-        <Box sx={{ mt: 6 }}>
-          {sectionHeading({
-            eyebrow: 'DEMO CASE',
-            title: '演示案例',
-            description:
-              '选择一个案例，直接查看它从需求讨论到真实代码交付的完整流程。',
-          })}
-          {demoError ? (
-            <Alert severity="warning">演示案例加载失败：{demoError}</Alert>
-          ) : (
-            <Box
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: { xs: '1fr', md: 'repeat(auto-fit, minmax(320px, 1fr))' },
-                gap: 3,
-              }}
-            >
-              {demoCases.map((demoCase) => (
-                <DemoCard key={demoCase.id} demoCase={demoCase} />
-              ))}
-            </Box>
-          )}
-        </Box>
-      )}
 
       <Box component="section" aria-label="完整开发流程" sx={{ mt: 6 }}>
         {sectionHeading({

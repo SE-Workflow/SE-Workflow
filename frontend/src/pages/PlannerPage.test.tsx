@@ -68,8 +68,8 @@ describe('PlannerPage', () => {
       screen.getByRole('heading', { name: '最近的任务计划' }),
     ).toBeInTheDocument()
     expect(screen.getByText('2 个 · 打开后进入任务工作台')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '每日待办' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /每日待办/ })).toHaveAttribute(
+    expect(screen.getByRole('heading', { name: '示例项目' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /示例项目/ })).toHaveAttribute(
       'href',
       `/result/${PLANNER_V2_PLAN_ID}`,
     )

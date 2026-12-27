@@ -14,7 +14,7 @@
 - M5 可以独立安装和运行，`engine/pyproject.toml` 保留。
 - 平台代码需要 M5 时通过 `backend.features.task_planning.adapter` 定位引擎。
 - 输入统一为模块 1 标准 SDD 设计规格 Markdown（以 `design-v001.md` 为唯一标准）。
-- 扩展需求的测试路径和 CI 安装命令会在后续阶段更新。
+- 测试位于 `engine/tests/`；CI 使用 `engine` 的 `[api,dev]` 可选依赖安装并运行独立测试。
 
 ## 运行测试
 

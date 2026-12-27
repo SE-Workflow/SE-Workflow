@@ -37,8 +37,8 @@ frontend/
 │  └─ test/                       # 测试工具和 setup
 ├─ e2e/                           # Playwright 端到端测试
 ├─ public/                        # 浏览器静态资源（favicon 等）
-├─ templates/                     # 保留的旧 Jinja 错误页和表单兼容响应
-└─ static/                        # 保留的旧基础 CSS（兼容表单/错误页）
+├─ templates/                     # 保留的旧 Jinja 错误页和提示页
+└─ static/                        # 保留的旧基础 CSS（错误页/提示页）
 ```
 
 保留的旧页面文件：

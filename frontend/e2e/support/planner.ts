@@ -14,7 +14,7 @@ const workflowState = {
   sequence: 2,
   status: 'awaiting_approval',
   source: {
-    project_name: '每日待办',
+    project_name: '示例项目',
     requirements: {},
     files: { 'design-v001.md': '# 软件设计规格 SDD-001\n' },
   },

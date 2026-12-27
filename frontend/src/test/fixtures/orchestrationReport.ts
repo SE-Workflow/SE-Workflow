@@ -4,7 +4,7 @@ import type { OrchestrationReportData } from '../../api/orchestrationReport'
 export const orchestrationReportFixture = {
   "plan": {
     "schema_version": 1,
-    "requirement": "每日待办",
+    "requirement": "示例项目",
     "policy": "heft",
     "edges": [
       {
@@ -1547,7 +1547,7 @@ export const orchestrationReportFixture = {
   "tasks": {
     "T01": {
       "id": "T01",
-      "name": "设计工作包：每日待办首版规格（2 个子项）",
+      "name": "设计工作包：示例项目首版规格（2 个子项）",
       "description": "合并设计子项：总体设计：架构基线、组件边界与需求映射；设计 需求：接口、状态与数据契约",
       "module": "接口与契约",
       "priority": "P0",
@@ -1710,7 +1710,7 @@ export const orchestrationReportFixture = {
     "T10": {
       "id": "T10",
       "name": "交付文档：安装、配置、接口与需求追溯说明",
-      "description": "为 每日待办首版规格 编写可执行交付文档：安装/构建、配置项、外部接口、运行限制、错误处理、需求追溯索引和验证入口；文档必须能由未参与开发的人复现。",
+      "description": "为 示例项目首版规格 编写可执行交付文档：安装/构建、配置项、外部接口、运行限制、错误处理、需求追溯索引和验证入口；文档必须能由未参与开发的人复现。",
       "module": "文档与可观测性",
       "priority": "P1",
       "effort": 2.125,

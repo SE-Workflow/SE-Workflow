@@ -74,8 +74,6 @@ export interface RequirementsSnapshot {
   gate: RequirementGate | null
   can_resume: boolean
   retry_budget: RetryBudget | null
-  demo?: boolean
-  demo_case?: JsonRecord
 }
 
 export interface RequirementArtifactDocument {

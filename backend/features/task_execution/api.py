@@ -43,8 +43,6 @@ from .engine.execution_runtime import (
 def create_blueprint(
     *,
     get_store: Callable[[], PlanStore],
-    ensure_plan: Callable[[str], dict | None],
-    plan_locked: Callable[[str], bool],
 ) -> Blueprint:
     """创建任务执行蓝图。
 
@@ -163,8 +161,8 @@ def create_blueprint(
         plan = get_store().get(plan_id)
         if plan is None:
             return jsonify(error="原计划不存在"), 404
-        if settings.execution_backend != "agent" or plan_locked(plan_id):
-            return jsonify(error="只允许在真实 Agent 模式续跑非演示计划。"), 403
+        if settings.execution_backend != "agent":
+            return jsonify(error="只允许在真实 Agent 模式续跑。"), 403
         if block := _execution_block(plan, settings):
             return jsonify(block), 400
         configure_agent_execution(settings)
@@ -180,8 +178,6 @@ def create_blueprint(
         found = AGENT_EXECUTION_MANAGER.get_run(run_id, settings)
         if found is None:
             return jsonify({"error": "找不到此 Agent 执行记录", "code": "execution_run_not_found"}), 404
-        if plan_locked(found[0]["plan_id"]):
-            return jsonify({"error": "演示案例为只读回放，不能归档。"}), 403
         try:
             result = AGENT_EXECUTION_MANAGER.retry_archive(run_id, settings)
         except ExecutionGateError as exc:
@@ -220,8 +216,6 @@ def create_blueprint(
         store = get_store()
         plan = store.get(plan_id)
         if plan is None:
-            plan = ensure_plan(plan_id)
-        if plan is None:
             return jsonify({"error": "方案不存在或已过期"}), 404
         settings = load_settings()
         simulation = settings.execution_backend not in {"http", "agent"}
@@ -231,7 +225,6 @@ def create_blueprint(
         validation = (
             (plan.get("task_decomposition") or {}).get("validation_result") or {}
         )
-        demo_locked = plan_locked(plan_id)
         return jsonify(
             {
                 "plan_id": plan_id,
@@ -239,17 +232,15 @@ def create_blueprint(
                 "execution_block": block,
                 "execution_gate": gate,
                 "http_gate": http_gate,
-                "demo_locked": demo_locked,
                 "can_approve": bool(
                     http_gate
                     and not block
                     and validation.get("passed") is True
-                    and not demo_locked
                 ),
                 "approval": (plan.get("meta") or {}).get("approval"),
                 "resumable_run_id": (
                     AGENT_EXECUTION_MANAGER.latest_resumable_run(plan_id, settings)
-                    if settings.execution_backend == "agent" and not demo_locked
+                    if settings.execution_backend == "agent"
                     else None
                 ),
             }
@@ -350,8 +341,6 @@ def create_blueprint(
         plan = store.get(plan_id)
         if plan is None:
             return jsonify({"error": "方案不存在或已过期"}), 404
-        if plan_locked(plan_id):
-            return jsonify({"error": "演示案例为只读回放，不能重新启动执行。"}), 403
         payload = request.get_json(silent=True) or {}
         inject_conflict = bool(payload.get("inject_conflict"))
         settings = load_settings()
@@ -401,8 +390,6 @@ def create_blueprint(
 
     @bp.post("/api/plan/<plan_id>/execution/step")
     def api_execution_step(plan_id: str):
-        if plan_locked(plan_id):
-            return jsonify({"error": "演示案例为只读回放，不能单步推进执行。"}), 403
         if AGENT_EXECUTION_MANAGER.get(plan_id) is not None:
             return (
                 jsonify(
@@ -418,8 +405,6 @@ def create_blueprint(
 
     @bp.post("/api/plan/<plan_id>/execution/stop")
     def api_execution_stop(plan_id: str):
-        if plan_locked(plan_id):
-            return jsonify({"error": "演示案例为只读回放，不能停止或修改执行。"}), 403
         if AGENT_EXECUTION_MANAGER.get(plan_id) is not None:
             try:
                 return jsonify(AGENT_EXECUTION_MANAGER.stop(plan_id))
@@ -433,8 +418,6 @@ def create_blueprint(
 
     @bp.post("/api/plan/<plan_id>/execution/decision")
     def api_execution_decision(plan_id: str):
-        if plan_locked(plan_id):
-            return jsonify({"error": "演示案例为只读回放，不能提交人工决定。"}), 403
         payload = request.get_json(silent=True) or {}
         option = str(payload.get("option") or "")
         note = str(payload.get("note") or "")[:500]
