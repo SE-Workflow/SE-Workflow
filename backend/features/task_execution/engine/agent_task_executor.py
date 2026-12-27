@@ -9,6 +9,7 @@ M5 任务执行直接复用平台已有的 ``CodingAgent`` 与受控工作区：
 from __future__ import annotations
 
 import time
+import re
 from dataclasses import replace
 from typing import Any, Callable
 
@@ -315,7 +316,18 @@ class AgentTaskExecutor:
             "仅环境探测不绑定。服务测试应限时启动、探活并清理子进程，勿直接运行不退出的服务。"
             "Windows 下使用单条跨平台命令（如 python 脚本.py），不要使用 bash 的 ;、&&、$?。"
         )
+        def module_names(deliverables):
+            return {
+                match.group(0).lower() for label in deliverables or []
+                if (match := re.match(r"[A-Za-z][\w]*[-_][a-zA-Z0-9_-]+(?=\s|\.|$)", str(label)))
+            }
+
+        reserved = set()
+        for other in self.plan.get("tasks") or []:
+            if isinstance(other, dict) and other.get("task_id") != task.get("id"):
+                reserved.update(module_names(other.get("deliverables")))
         payload = {
+            "reserved_modules": sorted(reserved - module_names(m5.get("deliverables"))),
             "id": str(task.get("id") or ""),
             "name": str(task.get("name") or task.get("id") or ""),
             "agent": str(task.get("agent") or ""),
@@ -362,6 +374,14 @@ class AgentTaskExecutor:
             texts.append(f"人工补充要求：{note}")
         reason = previous.get("failure_reason") or previous.get("output")
         action = previous.get("next_action")
+        failed_items = [check["item"] for check in checks if not check["passed"]]
+        if failed_items:
+            action = (
+                "按以下未通过项修复，先补缺失文件和测试入口，再进行定向复测："
+                + "；".join(failed_items)[:720]
+                + "。"
+                + str(action or "")
+            )
         if not checks and not texts and not reason and not action:
             return []
         return [{

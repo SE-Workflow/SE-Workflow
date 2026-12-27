@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import platform
+from pathlib import PureWindowsPath
 import re
 import shlex
 import time
@@ -610,6 +611,7 @@ class CodingAgent:
         self._has_write = False
         self._pre_write_reads = 0
         self._pre_write_targets: dict[str, int] = {}
+        self._reserved_modules: set[str] = set()
         self._pre_write_loop_detected = False
         self._post_write_reads = 0
         self._post_write_targets: dict[str, int] = {}
@@ -634,6 +636,7 @@ class CodingAgent:
         )
         self._binding_reminders = 0
         self._wrote_files = False
+        repair_pending = self.mode == "execute" and bool(feedback)
         base_messages = self._build_messages(task, context, feedback=feedback)
         messages = list(base_messages)
         if self.protocol == "json":
@@ -660,7 +663,24 @@ class CodingAgent:
                 try:
                     _compact_history(messages)
                     request = _execution_window(messages, self.tool_events) if self.mode == "execute" else messages
-                    result = self._call_model(request)
+                    if repair_pending and not self._has_write and (
+                        max(self._pre_write_targets.values(), default=0) >= 2
+                        or self._pre_write_reads >= 5
+                    ):
+                        request = [*request, {"role": "user", "content": (
+                            "返工已重复读取。现在只允许写入、修改或提交。先用 write_file 新建缺失交付物，"
+                            "已有文件只做必要编辑。若信息不足，submit_task 说明缺口。\n" + base_messages[1]["content"][-1200:]
+                        )}]
+                        repair_pending = False
+                        original_tools = self.tools
+                        self.tools = [tool for tool in original_tools
+                                      if tool["function"]["name"] in _WRITE_TOOLS_EXEC or tool == FINISH_TOOL]
+                        try:
+                            result = self._call_model(request)
+                        finally:
+                            self.tools = original_tools
+                    else:
+                        result = self._call_model(request)
                 except LLMError as exc:
                     if (
                         self.protocol == "native"
@@ -820,6 +840,7 @@ class CodingAgent:
         acceptance_items = split_acceptance(task.get("acceptance") or "")
         role = str(task.get("agent_role") or (AGENTS.get(task.get("agent") or "") or {}).get("role") or "")
         workspace_files = self.workspace.list_files(".", max_depth=3, limit=200).get("entries", [])
+        self._reserved_modules = set(task.get("reserved_modules") or [])
         files_text = "\n".join(f"- {item}" for item in workspace_files[:200]) or "（工作区为空）"
         plan_lines = []
         nodes = [n for n in plan if isinstance(n, dict)] if isinstance(plan, list) else []
@@ -925,6 +946,11 @@ class CodingAgent:
                 "\n14. 若上一轮因反复读取设计上下文或同一文件且未写出交付物而停止，本轮必须直接使用上方已提供的设计原文摘录、"
                 "完整验收标准和交付物要求先落盘交付物（代码任务先写可运行的入口文件与核心实现，文档任务先写骨架）；"
                 "仅在有明确信息缺口时再按需补读，不得仅靠切换 offset 或行号反复翻页。"
+                "\n15. 当前任务的说明、交付物和验收项决定本轮范围。整体任务图和设计只提供接口背景。"
+                "保留已有文件，优先补齐本任务缺失交付物。需要入口时只加载现存且属于当前阶段的模块，"
+                "把未来接入点写入交接文档，不提前实现后续任务。"
+                "\n16. 返工先按失败项逐条补文件或修正断言，再对这些项做有限、会退出的验证。"
+                "已知文件缺失时先落盘，禁止用重复命令确认缺失。"
             )
             user = (
                 f"项目需求：\n{_truncate(requirement, 12000) or '（未提供）'}\n\n"
@@ -962,6 +988,9 @@ class CodingAgent:
                 f"\n人工补充说明（供核对上下文，不可替代实际命令验证）：\n{_truncate(human_note, 1500)}\n"
                 if human_note
                 else ""
+                "\n10. 按当前任务验收项检查当前阶段的交付物。仅在当前验收项明确要求时检查完整应用行为。"
+                "当前入口若引用缺失资源，按实际影响记录证据。确认必需文件缺失后记录失败并继续检查其他条目，"
+                "不要反复启动服务。使用有界、自动退出的检查命令。"
             )
             user = (
                 f"项目需求：\n{_truncate(requirement, 10000) or '（未提供）'}\n\n"
@@ -980,6 +1009,11 @@ class CodingAgent:
                 + f"\n上游任务摘要：\n{upstream_text}\n\n"
                 f"当前工作区文件：\n{files_text}\n"
             )
+        if self.mode == "execute" and self._reserved_modules:
+            user += "\n其他任务负责的模块（只读）：" + "、".join(sorted(self._reserved_modules))
+        if self.mode == "execute" and feedback:
+            user += "\n优先补交：" + "、".join(str(item) for item in task.get("deliverables") or [])
+            user += "\n先写缺失的文档和测试，再修正入口引用。不要生成后续模块或占位实现。"
         return [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -1272,6 +1306,23 @@ class CodingAgent:
             self._similar_count = 0
             self._last_run_command = ""
         repeat_level = max(self._repeat_count, self._similar_count)
+        if repeat_level == 2 and name in {"run_command", "read_file"} and self.tool_events:
+            previous_result = self.tool_events[-1].get("result") or {}
+            if self.mode == "verify":
+                covered = {
+                    key for event in self.tool_events
+                    for key in ((event.get("args") or {}).get("acceptance_ids") or [])
+                    if isinstance(key, str)
+                }
+                pending = [row["id"] for row in self._acceptance_checks if row["id"] not in covered]
+                correction = f"尚未绑定检查的 ID：{pending}。只补缺失检查，失败或无法验证时如实提交。"
+            else:
+                correction = "先补缺失交付物，失败时修复具体原因后复测，完成后提交。"
+            if isinstance(previous_result, dict):
+                correction += f" 上次退出码：{previous_result.get('exit_code', '无')}。"
+            repeat_guidance = correction
+        else:
+            repeat_guidance = ""
         if repeat_level >= 3:
             hint_action = (
                 "请基于已有检查结果立即调用 submit_verification 提交结论，或改用不同的单条合并命令。"
@@ -1300,6 +1351,8 @@ class CodingAgent:
                 )
             return payload, None
         try:
+            if name in _WRITE_TOOLS_EXEC and PureWindowsPath(str(args.get("path"))).stem.lower() in self._reserved_modules:
+                raise WorkspaceError("该模块由其他任务交付，请只修改当前任务的交付物和接入点。")
             if name == "read_context":
                 offset = args.get("offset")
                 if type(offset) is not int or not 0 <= offset < len(self._design_context):
@@ -1380,6 +1433,8 @@ class CodingAgent:
         except (WorkspaceError, OSError, ValueError, TypeError) as exc:
             payload = {"ok": False, "error": str(exc)}
         self._track_progress(name, payload)
+        if repeat_guidance:
+            payload["hint"] = (payload.get("hint", "") + " " + repeat_guidance).strip()
         self._record_tool(name, args, payload, started, turn)
         return payload, None
 
