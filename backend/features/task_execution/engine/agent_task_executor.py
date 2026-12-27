@@ -13,6 +13,7 @@ from dataclasses import replace
 from typing import Any, Callable
 
 from .acceptance_stages import delivery_task, integration_checks
+from .acceptance_trace import link_local_checks, source_checks, trace_delivery
 from .artifact_checks import _workspace_has_files, _no_artifact_verification
 from .agent_workspace import AgentWorkspace, WorkspaceError, workspace_for_run
 from .coding_agent import (
@@ -48,6 +49,7 @@ class AgentTaskExecutor:
         self.settings = settings
         self.plan = plan if isinstance(plan, dict) else {}
         self.staged = any(t.get("task_type") for t in self.plan.get("tasks") or [])
+        self.sources = source_checks(self.plan) if self.staged else []
         self._llm_factory = llm_factory
         self._workspaces: dict[tuple[str, str], AgentWorkspace] = {}
         self._workspace_paths: dict[tuple[str, str], str] = {}
@@ -289,6 +291,7 @@ class AgentTaskExecutor:
             }
             for index, text in enumerate(dict.fromkeys(items), 1)
         ]
+        link_local_checks(checks, self.sources, task_id)
         return "；".join(item["text"] for item in checks), checks
 
     def _task_payload(self, task: dict, m5: dict) -> dict:
@@ -436,8 +439,17 @@ class AgentTaskExecutor:
         """Run once after the complete M5 graph has passed its local and edge checks."""
         task = delivery_task()
         checks = task["acceptance_checks"]
+        checks.extend(self.sources)
+        task["verification_statement"] = (
+            "原始验收编号必须按原文逐条实测。任务关联仅供追溯，不代表通过。"
+            "每个编号单独绑定命令，或运行有逐项断言的测试套件，成功断言后每行输出“编号 PASS”。"
+            "禁止只打印结果或把整套命令退出码当作逐项结论。"
+        )
         verifier = None
         try:
+            invalid = [row["id"] for row in self.sources if not row["text"] or not row["task_ids"]]
+            if invalid:
+                raise ExecutorError("原始验收项缺少唯一原文或任务关联：" + "、".join(invalid))
             workspace = self._workspace(session["plan_id"], session["run_id"])
             completed = {}
             specs = {row["task_id"]: row for row in self.plan["tasks"]}
@@ -488,6 +500,7 @@ class AgentTaskExecutor:
             message = self._redact(exc)
             report = normalize_verification({}, checks, [], error=message)
             report.update(passed=False, summary=message)
+        trace_delivery(report, self.sources)
         for row in report["checks"]:
             row["stage"] = "delivery"
             row["tool_evidence"] = self._compact_tool_evidence(row.get("tool_evidence"))
@@ -613,10 +626,12 @@ class AgentTaskExecutor:
             verification["checks"] = collected
 
         checks: list[dict] = []
+        links = {row["id"]: row["source_acceptance_ids"] for row in payload["acceptance_checks"]}
         for item in verification.get("checks") or []:
             checks.append(
                 {
                     "acceptance_id": str(item.get("acceptance_id") or ""),
+                    "source_acceptance_ids": links.get(item.get("acceptance_id"), []),
                     "item": str(item.get("item") or "验收项"),
                     "passed": bool(item.get("passed")),
                     "error": self._redact(item.get("error"))[:1000],
@@ -716,6 +731,7 @@ class AgentTaskExecutor:
             "mode": "agent",
             "verified": passed,
             "verification": {
+                "related_acceptance_ids": [row["id"] for row in self.sources if task["id"] in row["task_ids"]],
                 "stages": stages,
                 "passed": passed,
                 "summary": self._redact(verification.get("summary"))[:2000],
