@@ -1208,6 +1208,8 @@ export function M5ExecutionView({
   state: M5WorkflowState
   onError: (msg: string) => void
 }) {
+  const artifactUrl = (runId: string) =>
+    `/api/v1/task-plans/workflows/${encodeURIComponent(state.id)}/execution/${encodeURIComponent(runId)}/artifacts`
   const [execData, setExecData] = useState<M5ExecutionPayload | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
@@ -1374,6 +1376,11 @@ export function M5ExecutionView({
       {session && (
         <>
           <Box>
+            {session.execution_mode === 'agent' && session.status === 'completed' && (
+              <Button component="a" href={artifactUrl(session.run_id)} size="small">
+                下载全部产物 ZIP
+              </Button>
+            )}
             <Typography variant="body2" sx={{ mb: 0.75 }}>
               运行号 <code>{session.run_id.slice(0, 8)}</code> · 状态{' '}
               <strong>{STATUS_LABELS[session.status] ?? session.status}</strong>
@@ -1500,10 +1507,19 @@ export function M5ExecutionView({
                             component="div"
                             sx={{ mt: 0.25 }}
                           >
-                            产物：{t.result.artifacts.slice(0, 4).join('、')}
-                            {t.result.artifacts.length > 4
-                              ? ` 等 ${t.result.artifacts.length} 个文件`
-                              : ''}
+                            产物：
+                            {session.execution_mode === 'agent' && session.status === 'completed'
+                              ? t.result.artifacts.map((file) => (
+                                  <Button
+                                    key={file}
+                                    component="a"
+                                    size="small"
+                                    href={`${artifactUrl(session.run_id)}?path=${encodeURIComponent(file)}`}
+                                  >
+                                    下载 {file}
+                                  </Button>
+                                ))
+                              : t.result.artifacts.join('、')}
                           </Typography>
                         )}
                       </TableCell>

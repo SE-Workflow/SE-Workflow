@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import tempfile
 import threading
 import time
 from collections import Counter
@@ -11,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_file
 
 import backend.features.task_planning.adapter  # noqa: F401
 from backend.features.task_execution.engine.agent_task_executor import AgentTaskExecutor
@@ -583,3 +584,41 @@ def execution(pid):
             str(getattr(settings, "effective_coding_model", "")) if agent_ready else ""
         ),
     )
+
+
+@bp.get("/api/v1/task-plans/workflows/<pid>/execution/<run_id>/artifacts")
+def download_artifacts(pid, run_id):
+    from backend.features.task_execution.engine.agent_workspace import (
+        iter_run_artifacts, safe_path_segment, zip_workspace,
+    )
+
+    with runs(graph_api.versions()) as db:
+        state = latest(db, pid, run_id)
+    if not state or state.get("execution_backend") != "agent" or state["status"] != "completed":
+        return jsonify(error="没有可下载的执行产物"), 404
+
+    base = Path(load_settings().workspace_root or ROOT / "workspaces").resolve()
+    root = base / safe_path_segment(pid) / safe_path_segment(run_id)
+    if root.resolve() != root:
+        return jsonify(error="工作区路径无效"), 404
+    files = list(iter_run_artifacts(root))
+    requested = request.args.get("path")
+    if requested is not None:
+        target = next((path for path in files if path.relative_to(root).as_posix() == requested), None)
+        if target is None:
+            return jsonify(error="未找到产物"), 404
+        response = send_file(target, as_attachment=True, mimetype="application/octet-stream")
+    else:
+        if not files:
+            return jsonify(error="没有可下载的执行产物"), 404
+        buffer = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+        try:
+            zip_workspace(root, buffer, files=files)
+            buffer.seek(0)
+            response = send_file(buffer, as_attachment=True, download_name=f"{run_id}.zip")
+        except BaseException:
+            buffer.close()
+            raise
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    return response
