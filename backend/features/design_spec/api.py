@@ -375,7 +375,8 @@ def resume(run_id):
         state = records.load(run_id)
         if state.stage == "FAILED":
             body = request.get_json(silent=True) or {}
-            options = ("model_timeout", "agenda_time_limit", "max_stage_calls", "max_context_chars")
+            options = ("model_timeout", "agenda_time_limit", "max_stage_calls", "max_context_chars",
+                       "max_output_tokens")
             overrides = {key: body[key] for key in options if key in body}
             if overrides.get("max_stage_calls") is None and (budget := exhausted_call_budget(state, m)):
                 overrides["max_stage_calls"] = budget["configured_limit"]

@@ -54,6 +54,7 @@ def parser() -> argparse.ArgumentParser:
                         help="重试时设置该流程中每次模型请求的时限")
     resume.add_argument("--max-stage-calls", type=int, help="六阶段流程的阶段调用预算")
     resume.add_argument("--max-context-chars", type=int, help="六阶段流程的单次请求字符预算")
+    resume.add_argument("--max-output-tokens", type=int, help="六阶段流程的单次输出 token 预算")
     resume.add_argument("--non-interactive", action="store_true")
 
     human = sub.add_parser("respond", help="记录实际操作者的补充、裁决或审批")
@@ -298,12 +299,14 @@ def _run(args) -> int:
     state = store.load(args.run_id)
     match args.command:
         case "resume":
-            limits = (args.agenda_time_limit, args.model_timeout, args.max_stage_calls, args.max_context_chars)
+            limits = (args.agenda_time_limit, args.model_timeout, args.max_stage_calls,
+                      args.max_context_chars, args.max_output_tokens)
             if any(limit is not None for limit in limits) and not args.retry_failed:
                 raise ValueError("重试预算参数须与 --retry-failed 一起使用")
             if args.retry_failed:
                 retry_failed(store, state, agenda_time_limit=args.agenda_time_limit, model_timeout=args.model_timeout,
-                             max_stage_calls=args.max_stage_calls, max_context_chars=args.max_context_chars)
+                             max_stage_calls=args.max_stage_calls, max_context_chars=args.max_context_chars,
+                             max_output_tokens=args.max_output_tokens)
             return drive(store, state, args.non_interactive)
         case "respond":
             content = json.loads(args.content_file.read_text(encoding="utf-8-sig")) if args.content_file else None

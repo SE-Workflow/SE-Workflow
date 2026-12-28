@@ -1179,7 +1179,8 @@ def test_rework_context_budget_and_resume(test_store, settings):
     state = advance(test_store, state)
     assert state.stage == Stage.FAILED and state.recoverable and "返工上下文" in (state.error or "")
     assert state.metrics.model_calls == calls and state.review_revisions == 1
-    retry_failed(test_store, state, max_context_chars=500000)
+    retry_failed(test_store, state, max_context_chars=500000, max_output_tokens=24000)
+    assert state.configuration["workflow"]["max_output_tokens"] == 24000
     state = advance(test_store, state)
     assert state.stage == Stage.REVIEW_APPROVAL and "approve-review" in actions(state)
     assert state.issue_ledger[0].closure_evidence and state.issue_ledger[0].closed_version == 2
