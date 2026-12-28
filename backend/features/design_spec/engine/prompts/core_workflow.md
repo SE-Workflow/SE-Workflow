@@ -42,11 +42,11 @@ claim 写具体可验证的决定，rationale 写依据和适用条件。重试�
 
 ## core_proposal_links
 
-以 data.section_evidence 中的固定正文建立追溯。decision_evidence 的键为 data.decisions 的 decision_id，source_evidence 的键为 data.facts 的 source_id。值为直接支撑该决定或事实的证据编号数组。程序按章节填入引文。覆盖每个决定及每个 data.required_source_ids 中的来源，其他来源按需引用。若正文确实缺少依据，省略对应映射并保留其他有效映射。
+以 data.section_evidence 中的固定正文建立追溯。decision_evidence 的键为 data.decisions 的 decision_id，source_evidence 的键为 data.facts 的 source_id。值为直接支撑该决定或事实的证据编号数组，只能填写 data.section_evidence 中的 E 编号键，禁止填写 data.facts 的 source_id（如 IDEA-001/...）或 decision_id。程序按章节填入引文。覆盖每个决定及每个 data.required_source_ids 中的来源，其他来源按需引用。若正文确实缺少依据，省略对应映射并保留其他有效映射。
 
 为 data.open_issues 中的每个 issue_id 填写一条 issue_plans。section_id 使用 data.section_evidence 中的实际章节编号，沿用会议记录的 status 和 decision_owner，并说明处理方式、影响和风险。
 
-review_responses 仅引用 data.review_ids 中的真实评审编号或意见编号，覆盖 data.remediation 要求的响应。根据 data.section_evidence 和 data.document_sections 的正文填写整改章节和具体改动。data.review_ids 为空时填写空数组。correction 仅用于修正本次输出，重试时提交完整对象。
+review_responses 仅引用 data.review_ids 中的真实评审编号或意见编号，覆盖 data.remediation 要求的响应。data.remediation 只列出本轮需要新增的响应；历史整改响应由程序从上一版继承，不要重复提交。根据 data.section_evidence 和 data.document_sections 的正文填写整改章节和具体改动。data.review_ids 为空时填写空数组。correction 仅用于修正本次输出，重试时提交完整对象。
 
 ## core_proposal_patch
 

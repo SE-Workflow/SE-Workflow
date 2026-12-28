@@ -877,6 +877,35 @@ def test_proposal_rebuild_requires_real_remediation_responses(test_store, settin
     assert {row.review_id for row in rebuilt.proposals[-1].review_responses} == expected
 
 
+def test_review_response_context_inherits_prior_and_requests_only_new():
+    from types import SimpleNamespace
+
+    from idea2req.core import merge_review_responses, review_response_context
+
+    prior = SimpleNamespace(review_responses=[
+        SimpleNamespace(review_id="RV-001", section_ids=["A.process"], change="旧整改"),
+    ])
+    remediation = {
+        "RV-001": {"review_id": "RV-001"},
+        "RV-002": {"review_id": "RV-002"},
+        "RV-003": {"review_id": "RV-003"},
+    }
+    inherited, pending, new_remediation = review_response_context(prior, remediation, set(remediation))
+    assert [row.review_id for row in inherited] == ["RV-001"]
+    assert pending == {"RV-002", "RV-003"}
+    assert {row["review_id"] for row in new_remediation} == {"RV-002", "RV-003"}
+
+    replies = [
+        SimpleNamespace(review_id="RV-001", section_ids=["A.process"], change="重复提交"),
+        SimpleNamespace(review_id="RV-002", section_ids=["A.acceptance"], change="新增整改"),
+        SimpleNamespace(review_id="RV-UNKNOWN", section_ids=["A.acceptance"], change="未知"),
+    ]
+    merged = {row.review_id: row for row in merge_review_responses(inherited, replies, pending)}
+    assert set(merged) == {"RV-001", "RV-002"}
+    assert merged["RV-001"].change == "旧整改"
+    assert merged["RV-002"].change == "新增整改"
+
+
 def test_requirements_reference_resolved_reviews_without_archived_text(test_store, settings):
     state = reach(test_store, create_run(test_store, SIMPLE, "mock", settings), Stage.REVIEW_APPROVAL)
     artifact = require_current(state, "review", approved=False)
