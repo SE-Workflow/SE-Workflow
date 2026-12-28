@@ -15,6 +15,10 @@ def context_pack(state, stage, limits):
     current = versions[-1].model_dump(mode="json") if versions else {}
     prior = versions[-2].model_dump(mode="json") if len(versions) > 1 else {}
     changes = sorted(k for k in current.keys() | prior.keys() if current.get(k) != prior.get(k))
+    if stage == "requirements":
+        # SRS calls already carry the current requirements and previous-item context;
+        # duplicating both whole specs makes large projects exceed the request budget.
+        current, prior, changes = {}, {}, []
     spec = state.specs[-1] if state.specs else None
     return {
         "raw_idea": state.raw_idea, "facts": facts(state) if state.brief else {},

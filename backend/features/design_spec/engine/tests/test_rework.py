@@ -65,6 +65,21 @@ def test_review_closes_multiple_resolved_issues_with_distinct_evidence(state, mo
     assert first.closure_evidence != second.closure_evidence
 
 
+def test_requirements_rework_context_omits_duplicate_spec_versions(state):
+    from types import SimpleNamespace
+
+    from idea2req.context_pack import context_pack
+
+    spec = SimpleNamespace(model_dump=lambda **_: {"requirement": "large"}, constraints=[], requirements=[])
+    state.specs = [spec, spec]
+    state.loop_usage.pending_stage = "requirements"
+
+    pack = context_pack(state, "requirements", Settings().workflow)
+
+    assert pack is not None
+    assert pack["current"] == {} and pack["previous"] == {} and pack["changed_fields"] == []
+
+
 @pytest.mark.parametrize("limit,reason", [
     ("max_issue_attempts", "单个问题"), ("max_auto_revisions", "全流程"),
     ("max_design_revisions", "design"), ("max_stalled_revisions", "无有效进展"),
