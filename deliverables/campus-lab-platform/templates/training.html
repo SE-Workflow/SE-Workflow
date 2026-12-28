@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}培训准入 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}培训准入{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>安全培训与准入资格</h2>
+    <p>提交预约、审批、安全复核与签到都会重新核验所需培训资格；过期、撤销或未登记均会阻断。</p>
+  </div>
+</div>
+
+<div class="grid auto">
+  {% for tt in types %}
+  <div class="card">
+    <div class="stat-label">培训类型</div>
+    <h3 style="margin:5px 0 3px;font-size:15px">{{ tt.name }}</h3>
+    <div class="muted small">{{ tt.description }}</div>
+    <div class="pill-row" style="margin-top:10px"><span class="mini-pill mono">{{ tt.code }}</span></div>
+  </div>
+  {% endfor %}
+</div>
+
+{% if can_manage %}
+<details class="create" style="margin-top:16px">
+  <summary>新增培训类型</summary>
+  <div class="create-body">
+    <form method="post" action="{{ url_for('training_type_add') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field"><label>编码</label><input name="code" required placeholder="laser_safety"></div>
+        <div class="field"><label>名称</label><input name="name" required placeholder="激光设备安全"></div>
+        <div class="field field-wide"><label>说明</label><input name="description" placeholder="培训内容与适用范围"></div>
+        <div class="actions"><button class="btn btn-primary" type="submit">保存培训类型</button></div>
+      </div>
+    </form>
+  </div>
+</details>
+<details class="create">
+  <summary>登记培训记录</summary>
+  <div class="create-body">
+    <form method="post" action="{{ url_for('training_record_add') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field"><label>人员</label>
+          <select name="user_id" required>
+            {% for u in users %}<option value="{{ u.id }}">{{ u.name }}（{{ u.username }} · {{ role_labels[u.role] }}）</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>培训类型</label>
+          <select name="training_type_id" required>
+            {% for tt in types %}<option value="{{ tt.id }}">{{ tt.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>生效日期</label><input name="valid_from" type="date"></div>
+        <div class="field"><label>有效截止日期（留空按默认有效期）</label><input name="valid_until" type="date"></div>
+        <div class="field field-wide"><label>备注</label><input name="note" placeholder="登记说明，例如：2026 年实验室安全培训"></div>
+        <div class="actions"><button class="btn btn-primary" type="submit">登记培训记录</button></div>
+      </div>
+    </form>
+  </div>
+</details>
+{% endif %}
+
+<div class="card" style="margin-top:16px">
+  <div class="section-title"><span>培训记录（{{ records|length }}）</span></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>人员</th><th>培训类型</th><th>生效日期</th><th>有效期至</th><th>当前状态</th><th>备注</th>{% if can_manage %}<th>撤销</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for r in records %}
+        <tr>
+          <td><strong>{{ r.user_name }}</strong><br><span class="muted small mono">{{ r.username }}</span></td>
+          <td>{{ r.type_name }}</td>
+          <td>{{ r.valid_from|dt(true) }}</td>
+          <td>{{ r.valid_until|dt(true) }}</td>
+          <td><span class="badge {{ r.computed_status|badge }}">{{ r.computed_status }}</span></td>
+          <td class="small">{{ r.note or '—' }}</td>
+          {% if can_manage %}
+          <td>
+            {% if r.status != '已撤销' %}
+            <form class="inline-form" method="post" action="{{ url_for('training_record_revoke', record_id=r.id) }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input name="reason" placeholder="撤销原因" required>
+              <button class="btn btn-danger btn-sm" type="submit">撤销</button>
+            </form>
+            {% else %}
+            <span class="muted small">已撤销</span>
+            {% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="empty">暂无培训记录。</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

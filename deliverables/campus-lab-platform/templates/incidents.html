@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}事件报修 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}事件与报修{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>安全事件与设备故障</h2>
+    <p>安全事件进入“上报 → 调查 → 整改 → 关闭”流程；设备故障自动生成维修工单并把设备置为故障停用。</p>
+  </div>
+</div>
+
+<div class="grid two">
+  <details class="create" open>
+    <summary>上报安全事件</summary>
+    <div class="create-body">
+      <form method="post" action="{{ url_for('incident_report') }}" enctype="multipart/form-data">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="form-grid">
+          <div class="field"><label>实验室</label>
+            <select name="lab_id" required>{% for lab in labs %}<option value="{{ lab.id }}">{{ lab.name }}</option>{% endfor %}</select>
+          </div>
+          <div class="field"><label>设备（可选）</label>
+            <select name="device_id"><option value="">不指定设备</option>{% for d in devices %}<option value="{{ d.id }}">{{ d.code }} · {{ d.name }}</option>{% endfor %}</select>
+          </div>
+          <div class="field"><label>严重程度</label><select name="severity"><option>低</option><option selected>中</option><option>高</option></select></div>
+          <div class="field field-wide"><label>事件描述</label><textarea name="description" required placeholder="发生了什么、当前状态、已采取的措施"></textarea></div>
+          <div class="field"><label>现场证据（可选）</label><input name="attachment" type="file"></div>
+          <div class="actions"><button class="btn btn-primary" type="submit">上报事件</button></div>
+        </div>
+      </form>
+    </div>
+  </details>
+  <details class="create" open>
+    <summary>设备故障报修</summary>
+    <div class="create-body">
+      <form method="post" action="{{ url_for('fault_report') }}" enctype="multipart/form-data">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="form-grid">
+          <div class="field"><label>故障设备</label>
+            <select name="device_id" required>{% for d in devices %}<option value="{{ d.id }}">{{ d.code }} · {{ d.name }}（{{ d.lab_id }}）</option>{% endfor %}</select>
+          </div>
+          <div class="field field-wide"><label>故障现象</label><textarea name="description" required placeholder="故障现象、发生时间、是否影响使用"></textarea></div>
+          <div class="field"><label>现场证据（可选）</label><input name="attachment" type="file"></div>
+          <div class="actions"><button class="btn btn-primary" type="submit">提交报修</button></div>
+        </div>
+      </form>
+    </div>
+  </details>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="section-title"><span>安全事件（{{ incidents|length }}）</span><span class="muted small">演示时间 {{ now_text }}</span></div>
+  {% if incidents %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>编号</th><th>实验室 / 设备</th><th>报告人</th><th>严重度</th><th>状态</th><th>事件与处置</th><th>证据</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for i in incidents %}
+        <tr>
+          <td class="mono">{{ i.code }}</td>
+          <td>{{ i.lab_name }}{% if i.device_name %}<br><span class="muted small">{{ i.device_name }}</span>{% endif %}</td>
+          <td>{{ i.reporter_name }}<br><span class="muted small">{{ i.created_at|dt(true) }}</span></td>
+          <td><span class="badge {{ i.severity|badge }}">{{ i.severity }}</span></td>
+          <td><span class="badge {{ i.status|badge }}">{{ i.status }}</span></td>
+          <td class="small">
+            <div>{{ i.description }}</div>
+            {% if i.investigation %}<div class="muted">调查：{{ i.investigation }}</div>{% endif %}
+            {% if i.corrective_action %}<div class="muted">整改：{{ i.corrective_action }}</div>{% endif %}
+            {% if i.close_note %}<div class="muted">关闭：{{ i.close_note }}</div>{% endif %}
+            {% if i.assignee_name %}<div class="muted">处理人：{{ i.assignee_name }}</div>{% endif %}
+          </td>
+          <td class="small">
+            {% for att in attachments_map.get(i.id|string, []) %}
+              <a class="link" href="{{ url_for('attachment_download', attachment_id=att.id) }}">{{ att.original_name }}</a><br>
+            {% else %}
+              <span class="muted">—</span>
+            {% endfor %}
+          </td>
+          <td class="actions-cell">
+            {% if is_safety %}
+            <div class="action-stack">
+              {% if i.status == '已上报' %}
+                <form method="post" action="{{ url_for('incident_start', incident_id=i.id) }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <button class="btn btn-primary btn-sm" type="submit">开始调查</button>
+                </form>
+              {% elif i.status == '调查中' %}
+                <form method="post" action="{{ url_for('incident_rectify', incident_id=i.id) }}" enctype="multipart/form-data">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input name="investigation" placeholder="调查结论">
+                  <input name="corrective_action" placeholder="整改措施" required>
+                  <input name="attachment" type="file">
+                  <button class="btn btn-primary btn-sm" type="submit">转整改</button>
+                </form>
+              {% elif i.status == '整改中' %}
+                <form method="post" action="{{ url_for('incident_close', incident_id=i.id) }}" enctype="multipart/form-data">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input name="close_note" placeholder="复核与关闭说明" required>
+                  <input name="attachment" type="file">
+                  <button class="btn btn-success btn-sm" type="submit">关闭事件</button>
+                </form>
+              {% else %}
+                <span class="muted small">已闭环</span>
+              {% endif %}
+            </div>
+            {% else %}
+            <span class="muted small">仅安全员可处置</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">暂无安全事件。</div>
+  {% endif %}
+</div>
+{% endblock %}

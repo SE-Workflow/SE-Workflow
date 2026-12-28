@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}导入·备份·演示数据 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}导入、备份与演示数据{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>系统运维工具</h2>
+    <p>CSV 导入采用“有效行写入 + 错误行报告”策略；备份 zip 包含 SQLite 数据库与附件目录。</p>
+  </div>
+</div>
+
+{% if import_result %}
+<div class="card" style="margin-bottom:16px;border-color:#fde68a;background:#fffbeb">
+  <div class="section-title">
+    <span>导入结果：{{ '实验室' if import_result.kind == 'labs' else '设备' }}</span>
+    <span class="badge ok">成功写入 {{ import_result.success }} 行</span>
+  </div>
+  <div class="hint">导入任务：<span class="mono">{{ import_result.task_code }}</span> · 数据行 {{ import_result.total }} · 错误 {{ import_result.errors|length }} 行（最多展示 100 条）</div>
+  {% if import_result.errors %}
+  <div class="page-note" style="background:#fff;border-color:#fecaca;color:#991b1b">
+    以下错误行未写入；其余有效行已按单一事务写入。
+  </div>
+  <ul>
+    {% for err in import_result.errors %}<li class="small">{{ err }}</li>{% endfor %}
+  </ul>
+  {% else %}
+  <div class="hint">没有错误行。</div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="two-col">
+  <div class="card">
+    <div class="section-title"><span>导入实验室</span><span class="small"><a class="link" href="{{ url_for('admin_import_template', kind='labs') }}">CSV 模板</a> · <a class="link" href="{{ url_for('admin_import_template_xlsx', kind='labs') }}">XLSX 模板</a></span></div>
+    <p class="muted small">列：name, building, room, capacity, required_training, status, note。required_training 填培训类型编码；status 为开放/停用。</p>
+    <form method="post" action="{{ url_for('admin_import_labs') }}" enctype="multipart/form-data" style="margin-top:10px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="inline-actions"><input name="file" type="file" accept=".csv,.xlsx" required><button class="btn btn-primary" type="submit">导入实验室</button></div>
+    </form>
+    <div class="hint" style="margin-top:8px">支持 CSV 与 XLSX；重复名称或无效培训编码的行会进入错误报告。</div>
+  </div>
+  <div class="card">
+    <div class="section-title"><span>导入设备</span><span class="small"><a class="link" href="{{ url_for('admin_import_template', kind='devices') }}">CSV 模板</a> · <a class="link" href="{{ url_for('admin_import_template_xlsx', kind='devices') }}">XLSX 模板</a></span></div>
+    <p class="muted small">列：code, name, lab, category, risk_score, required_training, status, note。lab 填实验室名称；risk_score 为 0–100。</p>
+    <form method="post" action="{{ url_for('admin_import_devices') }}" enctype="multipart/form-data" style="margin-top:10px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="inline-actions"><input name="file" type="file" accept=".csv,.xlsx" required><button class="btn btn-primary" type="submit">导入设备</button></div>
+    </form>
+    <div class="hint" style="margin-top:8px">重复设备编号、未知实验室或非法状态的行会进入错误报告。</div>
+  </div>
+</div>
+
+<div class="two-col section">
+  <div class="card">
+    <div class="section-title"><span>本地备份</span>
+      <form method="post" action="{{ url_for('backup_create') }}" class="inline-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn btn-primary btn-sm" type="submit">创建备份</button>
+      </form>
+    </div>
+    {% if backups %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>文件名</th><th>大小</th><th>时间</th><th>下载</th><th>恢复</th></tr></thead>
+        <tbody>
+        {% for b in backups %}
+        <tr>
+          <td class="mono small">{{ b.name }}</td>
+          <td>{{ (b.size / 1024)|round(1) }} KB</td>
+          <td class="small">{{ b.mtime }}</td>
+          <td><a class="btn btn-ghost btn-sm" href="{{ url_for('backup_download', name=b.name) }}">下载</a></td>
+          <td>
+            <form method="post" action="{{ url_for('backup_restore', name=b.name) }}" class="inline-form" onsubmit="return confirm('确认恢复该备份吗？当前数据会被覆盖，且会自动退出登录。');">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <label style="margin:0"><input type="checkbox" name="confirm" value="1" required> 确认</label>
+              <button class="btn btn-ghost btn-sm" type="submit">恢复</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty">还没有备份文件。</div>
+    {% endif %}
+    <div class="hint" style="margin-top:8px">备份保留数量由系统参数 backup_retention_count 控制。</div>
+  </div>
+  <div class="card">
+    <div class="section-title"><span>演示数据</span></div>
+    <p class="muted small">重置后将恢复全部演示账号、实验室、设备、培训、预约、巡检、维修、事件、通知与审计初始数据。当前登录会话会退出。</p>
+    <form method="post" action="{{ url_for('admin_demo_reset') }}" style="margin-top:12px" onsubmit="return confirm('确认重置演示数据吗？当前手工录入的数据会被覆盖。');">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-danger" type="submit">重置演示数据</button>
+    </form>
+    <div class="hint" style="margin-top:12px">演示账号口令统一为 {{ demo_password }}。</div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}工作台 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}工作台{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>你好，{{ g.user.name }}</h2>
+    <p>当前身份：{{ role_labels[g.user.role] }} · 演示时间 {{ now_text }}</p>
+  </div>
+  <div class="actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('case_page') }}">查看案例过程</a>
+    <a class="btn btn-primary btn-sm" href="{{ url_for('reservations') }}">预约中心</a>
+  </div>
+</div>
+
+<div class="grid cards">
+  {% for card in cards %}
+  <div class="card stat-card">
+    <div class="stat-label">{{ card.label }}</div>
+    <div class="stat-value">{{ card.value }}</div>
+    <div class="stat-hint">{{ card.hint }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="section">
+  <div class="section-title">下一步可以做什么</div>
+  <div class="todo-grid">
+    {% for item in todos %}
+    <a class="todo" href="{{ url_for(item.endpoint) }}">
+      <strong>{{ item.label }}</strong>
+      <span>{{ item.hint }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="two-col section">
+  <div class="card">
+    <div class="section-title">
+      <span>最近预约</span>
+      <a class="link small" href="{{ url_for('reservations') }}">全部预约 →</a>
+    </div>
+    {% if recent_reservations %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>编号</th><th>申请人</th><th>资源</th><th>使用时间</th><th>状态</th></tr>
+        </thead>
+        <tbody>
+          {% for r in recent_reservations %}
+          <tr>
+            <td class="mono">{{ r.code }}</td>
+            <td>{{ r.user_name }}</td>
+            <td>{{ r.lab_name }}{% if r.device_name %}<br><span class="muted small">{{ r.device_name }}</span>{% endif %}</td>
+            <td>{{ r.start_at|dt(true) }}<br><span class="muted small">至 {{ r.end_at|dt(true) }}</span></td>
+            <td><span class="badge {{ r.state|badge }}">{{ r.state }}</span>{% if r.affected %} <span class="badge danger">受影响</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty">暂无可见预约记录。</div>
+    {% endif %}
+  </div>
+  <div class="card">
+    <div class="section-title">
+      <span>最近通知</span>
+      <a class="link small" href="{{ url_for('notifications') }}">通知中心 →</a>
+    </div>
+    {% for n in recent_notifications %}
+    <div class="mini-item">
+      <div>
+        <strong>{{ n.title }}</strong>
+        <small>{{ n.body }}</small>
+      </div>
+      <span class="muted small">{{ n.created_at|dt(true) }}</span>
+    </div>
+    {% else %}
+    <div class="empty">暂无通知。</div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="page-note" style="margin-top:18px">
+  演示提示：从“预约中心”提交或审批预约；安全员负责高风险复核、培训登记、巡检/维修复核与事件关闭；系统管理员负责账号、参数、导入、备份和演示数据重置。
+</div>
+{% endblock %}

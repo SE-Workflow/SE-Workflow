@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}校园实验室设备预约与安全管理平台{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="{% block body_class %}{% if g.user %}app-shell{% else %}public-shell{% endif %}{% endblock %}">
+  {% macro messages() %}
+    {% with items = get_flashed_messages(with_categories=true) %}
+      {% if items %}
+        <div class="flash-stack">
+          {% for category, message in items %}
+            <div class="flash {{ category }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+  {% endmacro %}
+  {% macro badge(value) %}<span class="badge {{ value|badge }}">{{ value }}</span>{% endmacro %}
+
+  {% if g.user %}
+    <aside class="sidebar">
+      <a class="brand" href="{{ url_for('dashboard') }}">
+        <span class="brand-mark">CL</span>
+        <span>
+          <strong>校园实验室</strong>
+          <small>设备预约与安全管理平台</small>
+        </span>
+      </a>
+      <nav class="side-nav" aria-label="主导航">
+        {% for endpoint, label, icon in nav_items %}
+          <a class="nav-link {{ 'active' if request.endpoint == endpoint else '' }}" href="{{ url_for(endpoint) }}">
+            <span class="nav-icon" aria-hidden="true">{{ icon }}</span>
+            <span>{{ label }}</span>
+            {% if endpoint == 'notifications' and g.unread_count %}
+              <span class="nav-badge">{{ g.unread_count }}</span>
+            {% endif %}
+          </a>
+        {% endfor %}
+      </nav>
+      <div class="sidebar-foot">
+        <div class="role-pill">{{ role_labels[g.user.role] }}</div>
+        <div class="side-user">
+          <strong>{{ g.user.name }}</strong>
+          <small>{{ g.user.username }}</small>
+        </div>
+        <form method="post" action="{{ url_for('logout') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="side-logout" type="submit">退出登录</button>
+        </form>
+        <a class="side-card-link" href="{{ url_for('case_page') }}">查看本案例形成过程</a>
+      </div>
+    </aside>
+    <div class="shell-main">
+      <header class="topbar">
+        <div>
+          <div class="eyebrow">SE-WORKFLOW 案例 · 实验室安全准入</div>
+          <h1 class="topbar-title">{% block page_title %}工作台{% endblock %}</h1>
+        </div>
+        <div class="topbar-actions">
+          <span class="date-chip">{{ g.now.strftime('%Y-%m-%d') }}</span>
+          <a class="top-link" href="{{ url_for('notifications') }}">
+            通知{% if g.unread_count %}<span class="unread-dot">{{ g.unread_count }}</span>{% endif %}
+          </a>
+          <span class="user-chip">{{ g.user.name }} <small>{{ role_labels[g.user.role] }}</small></span>
+        </div>
+      </header>
+      <main class="content">
+  {% else %}
+    <header class="public-header">
+      <a class="brand brand-public" href="{{ url_for('case_page') }}">
+        <span class="brand-mark">CL</span>
+        <span>
+          <strong>校园实验室</strong>
+          <small>设备预约与安全管理平台</small>
+        </span>
+      </a>
+      <nav class="public-nav">
+        <a href="{{ url_for('case_page') }}">案例过程</a>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('login') }}">进入平台</a>
+      </nav>
+    </header>
+    <main class="public-content">
+  {% endif %}
+      {{ messages() }}
+      {% block content %}{% endblock %}
+  {% if g.user %}
+      <footer class="footer">
+        <span>校园实验室设备预约与安全管理平台 · 功能演示</span>
+        <a href="{{ url_for('case_page') }}">案例过程</a>
+      </footer>
+    </main>
+  </div>
+  {% else %}
+      <footer class="public-footer">校园实验室设备预约与安全管理平台 · 演示环境</footer>
+    </main>
+  {% endif %}
+  {% block scripts %}{% endblock %}
+</body>
+</html>

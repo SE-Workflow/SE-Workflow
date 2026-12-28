@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}审计日志 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}审计日志{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>审计与失败尝试</h2>
+    <p>审计只追加；不提供修改或删除入口。导出 CSV 对公式前缀做了中和处理。</p>
+  </div>
+  <a class="btn btn-ghost btn-sm" href="{{ url_for('audit_export', action=action, actor=actor, result=result) }}">导出当前筛选 CSV</a>
+</div>
+
+<div class="card" style="margin-bottom:14px">
+  <form method="get" action="{{ url_for('audit') }}" class="form-grid">
+    <div class="field"><label>动作</label>
+      <select name="action">
+        <option value="">全部动作</option>
+        {% for a in actions %}<option value="{{ a }}" {{ 'selected' if a == action else '' }}>{{ a }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field"><label>操作人</label><input name="actor" value="{{ actor }}" placeholder="姓名或角色"></div>
+    <div class="field"><label>结果</label>
+      <select name="result">
+        <option value="">全部</option>
+        <option value="成功" {{ 'selected' if result == '成功' else '' }}>成功</option>
+        <option value="失败" {{ 'selected' if result == '失败' else '' }}>失败</option>
+      </select>
+    </div>
+    <div class="actions"><button class="btn btn-primary" type="submit">查询</button><a class="btn btn-ghost" href="{{ url_for('audit') }}">重置</a></div>
+  </form>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>结果</th><th>原因</th><th>详情</th><th>IP</th></tr></thead>
+      <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="small">{{ row.created_at|dt(true) }}</td>
+        <td>{{ row.actor_name }}<br><span class="muted small">{{ role_labels.get(row.actor_role, row.actor_role) }}</span></td>
+        <td>{{ row.action }}</td>
+        <td class="small">{{ row.object_type }} {{ row.object_id }}</td>
+        <td><span class="badge {{ 'ok' if row.result == '成功' else 'danger' }}">{{ row.result }}</span></td>
+        <td class="small">{{ row.reason or '—' }}</td>
+        <td class="small">{{ row.detail or '—' }}</td>
+        <td class="small mono">{{ row.ip or '—' }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" class="empty">没有符合条件且可查看的审计记录。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

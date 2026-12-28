@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}案例过程 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}案例过程{% endblock %}
+{% block content %}
+<div class="case-page">
+  <section class="case-hero">
+    <div class="eyebrow" style="color:#99f6e4">答辩案例 · 从一个想法到可运行平台</div>
+    <h1>校园实验室设备预约与安全管理平台</h1>
+    <p>这个案例保留了一条完整的工程链路：M1 需求规格与设计、M5 任务规划与人工裁决、内置 Agent 执行失败记录、人工接管实现，以及当前可操作的目标平台。案例页嵌入在平台内，便于答辩时逐段展示。</p>
+    <div class="case-stats">
+      <div class="case-stat"><strong>58</strong><span>需求条目（44 FR / 14 NFR）</span></div>
+      <div class="case-stat"><strong>17</strong><span>设计模块</span></div>
+      <div class="case-stat"><strong>38</strong><span>M5 任务</span></div>
+      <div class="case-stat"><strong>55</strong><span>任务依赖</span></div>
+      <div class="case-stat"><strong>9</strong><span>人工裁决 R1–R9</span></div>
+      <div class="case-stat"><strong>{{ counts.users }}</strong><span>平台演示用户</span></div>
+      <div class="case-stat"><strong>{{ counts.devices }}</strong><span>设备台账</span></div>
+    </div>
+    <div class="case-actions">
+      {% if g.user %}
+      <a class="case-link" href="{{ url_for('dashboard') }}">进入工作台</a>
+      <a class="case-link" href="{{ url_for('reservations') }}">打开预约流程</a>
+      {% else %}
+      <a class="case-link" href="{{ url_for('login') }}">登录演示平台</a>
+      {% endif %}
+      <a class="case-link" href="{{ case.result_url }}" target="_blank" rel="noopener">在 SE-Workflow 查看 M5 任务计划 ↗</a>
+      <a class="case-link" href="{{ case.requirements_url }}" target="_blank" rel="noopener">查看需求与设计工作流 ↗</a>
+    </div>
+  </section>
+
+  <div class="case-actions" style="margin-top:16px">
+    <span class="mini-pill">SRS-009 冻结</span>
+    <span class="mini-pill">SDD-001 冻结</span>
+    <span class="mini-pill">M5 计划已发布</span>
+    <span class="mini-pill">plan <span class="mono">{{ case.plan_id }}</span></span>
+    <span class="mini-pill">模拟环境 · 本地 SQLite</span>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span>一、案例形成时间线</span><span class="muted small">保留真实阶段与失败记录</span></div>
+    <div class="timeline">
+      <div class="timeline-item">
+        <div class="timeline-dot">1</div>
+        <div class="timeline-card">
+          <h3>需求澄清与 SRS 冻结</h3>
+          <p>从“校园实验室设备预约与安全管理”初始想法出发，经过需求分析、版本迭代和评审，形成 SRS-009。规格共 58 条需求：44 条功能需求（FR）与 14 条非功能需求（NFR），并冻结为后续设计基线。</p>
+          <p><span class="mini-pill">M1 · 需求规格</span> <span class="mini-pill">SRS-009</span> <span class="mini-pill">58 条</span></p>
+        </div>
+      </div>
+      <div class="timeline-item">
+        <div class="timeline-dot">2</div>
+        <div class="timeline-card">
+          <h3>设计规格与模块边界</h3>
+          <p>基于冻结需求完成架构与详细设计，形成 SDD-001，共 17 个设计模块。设计阶段明确五类角色、业务边界、状态机、安全默认值、验收场景和跨模块约束。</p>
+          <p><span class="mini-pill">M1 · 设计规格</span> <span class="mini-pill">SDD-001</span> <span class="mini-pill">17 个设计模块</span></p>
+        </div>
+      </div>
+      <div class="timeline-item">
+        <div class="timeline-dot">3</div>
+        <div class="timeline-card">
+          <h3>M5 任务规划、独立图审查与发布</h3>
+          <p>内置任务规划 Agent 将 SRS/SDD 分解为任务图，经过生成、修复、独立图审查和质量门禁后发布。最终计划为 38 个任务、55 条依赖、估算 152 人日；用户对语义门禁与质量风险逐项接受。</p>
+          <p><span class="mini-pill">M5 · 任务计划</span> <span class="mini-pill">38 任务 / 55 依赖</span> <span class="mini-pill">published</span></p>
+        </div>
+      </div>
+      <div class="timeline-item">
+        <div class="timeline-dot">4</div>
+        <div class="timeline-card">
+          <h3>人工裁决 R1–R9：把冲突规则收敛为唯一值</h3>
+          <p>任务图中出现多处互斥或未定规则。通过人工裁决逐项冻结：设备状态迁移、导入策略、provided 冲突、取消/终止、CSRF 留痕、维修触发、风险阈值骨架、会话安全默认值与完整默认参数表。裁决全文保存在工作流记录中。</p>
+          <p><span class="mini-pill">人工裁决</span> <span class="mini-pill">9 项规则组</span> <span class="mini-pill">可追溯</span></p>
+        </div>
+      </div>
+      <div class="timeline-item">
+        <div class="timeline-dot">5</div>
+        <div class="timeline-card">
+          <h3>任务执行：内置 Agent 失败，触发人工接管</h3>
+          <p>按已发布任务图启动内置 Agent，首个任务 T-AUTH-01 连续两轮失败。Agent 陷入重复读文件循环，未能写出可运行的应用；执行记录保留了失败状态、尝试次数与产物缺口。随后按授权终止本次执行，进入人工接管实现。</p>
+          <p><span class="mini-pill">内置 Agent</span> <span class="mini-pill">T-AUTH-01</span> <span class="mini-pill">失败记录</span> <span class="mini-pill">人工接管</span></p>
+        </div>
+      </div>
+      <div class="timeline-item">
+        <div class="timeline-dot">6</div>
+        <div class="timeline-card">
+          <h3>人工接管并完成可运行目标平台</h3>
+          <p>人工接管不是把失败抹掉，而是继续完成目标：在保留 M1/M5 证据与失败记录的同时，直接实现 Flask 目标平台。平台覆盖账号权限、资源台账、培训准入、预约审批、安全复核、签到签退、巡检维修、事件报修、通知、统计、审计、附件、配置、导入、备份与演示数据。</p>
+          <p><span class="mini-pill">可运行平台</span> <span class="mini-pill">12 类业务能力</span> <span class="mini-pill">本地 SQLite</span></p>
+        </div>
+      </div>
+      <div class="timeline-item">
+        <div class="timeline-dot">7</div>
+        <div class="timeline-card">
+          <h3>把案例过程嵌回前端，用于答辩展示</h3>
+          <p>本页即案例嵌入入口：可从登录页、侧边栏和平台内各页面进入。平台入口、演示账号、裁决摘要、失败与接管经过、能力清单和演示路线集中在一页，便于按时间线讲解。</p>
+          <p><span class="mini-pill">答辩展示</span> <span class="mini-pill">只读叙事</span> <span class="mini-pill">可操作演示</span></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span>二、M5 人工裁决 R1–R9</span><span class="muted small">规则冲突的唯一选择</span></div>
+    <div class="decision-table">
+      {% for rid, title, body in case.decisions %}
+      <div class="decision"><b>{{ rid }} · {{ title }}</b><span>{{ body }}</span></div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span>三、质量审查与已接受风险</span></div>
+    <div class="case-grid">
+      <div class="case-box">
+        <h3>图结构与追溯性</h3>
+        <p>最终任务图经过结构、DAG、追溯、估算与诊断检查；38 个任务、55 条依赖，估算约 152 人日。任务规划阶段还接受了 QA 图审查发现的覆盖类风险，人工裁决与风险接受均留下记录。</p>
+      </div>
+      <div class="case-box">
+        <h3>已接受的 QA 覆盖风险</h3>
+        <p>独立验收任务只覆盖了 27 个验收 ID，其余大量验收 ID 尚无独立测试任务。该风险已被用户明确接受；答辩时如实展示“质量门禁通过”与“覆盖不足被接受”的区别，而不把风险包装成不存在。</p>
+      </div>
+      <div class="case-box">
+        <h3>失败也是过程的一部分</h3>
+        <p>T-AUTH-01 的失败、重复尝试和人工接管被保留在案例页与工作流记录中。最终平台是人工接管交付的，不是伪装成 Agent 自动完成的产物。</p>
+      </div>
+      <div class="case-box">
+        <h3>安全与可审计的默认值</h3>
+        <p>会话空闲 30 分钟、绝对 480 分钟；登录失败 5 次/15 分钟锁定 15 分钟；附件白名单与大小上限；CSV 公式中和；审计只追加。配置页按 owner 分权，风险规则修改会递增版本。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span>四、可运行平台的能力清单</span></div>
+    <div class="feature-grid">
+      <div class="feature"><strong>登录与会话</strong><span>五类角色、会话超时、CSRF、登录失败锁定</span></div>
+      <div class="feature"><strong>资源台账</strong><span>实验室、设备、状态迁移、风险评分</span></div>
+      <div class="feature"><strong>培训准入</strong><span>培训类型、记录、有效期、撤销与门禁</span></div>
+      <div class="feature"><strong>预约中心</strong><span>提交、冲突校验、审批、安全复核</span></div>
+      <div class="feature"><strong>使用闭环</strong><span>签到、签退、异常归还、安全终止</span></div>
+      <div class="feature"><strong>巡检</strong><span>任务、执行、问题发现与工单联动</span></div>
+      <div class="feature"><strong>维修</strong><span>待处理→处理中→待复核→完成→关闭</span></div>
+      <div class="feature"><strong>事件与报修</strong><span>上报、调查、整改、关闭、故障报修</span></div>
+      <div class="feature"><strong>通知</strong><span>审批、复核、维修、事件通知与未读状态</span></div>
+      <div class="feature"><strong>统计与导出</strong><span>分布、培训覆盖、使用率、CSV 安全导出</span></div>
+      <div class="feature"><strong>审计</strong><span>成功留痕、失败尝试 best-effort、筛选导出</span></div>
+      <div class="feature"><strong>运维工具</strong><span>账号、指导关系、参数、导入、备份、演示重置</span></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span>五、答辩演示路线</span></div>
+    <div class="case-box">
+      <ol style="margin:4px 0 0;padding-left:20px;color:#475569;font-size:12px;line-height:1.9">
+        <li><b>学生视角</b>：使用 student1 登录，查看资源、培训记录、预约列表；对已通过预约执行签到/签退，或提交新预约。</li>
+        <li><b>实验室管理员视角</b>：使用 labadmin1 登录，审批待审批预约；高风险预约（如涉及电阻炉/危险品或人数阈值）通过后进入安全复核；执行巡检或处理巡检异常。</li>
+        <li><b>安全员视角</b>：使用 safety1 登录，处理待安全复核预约；执行维修复核、关闭已完成工单；处理事件上报、调查、整改与关闭；维护风险参数。</li>
+        <li><b>指导教师视角</b>：使用 teacher1 登录，查看本人及指导学生记录；指导教师的权限不包含代替学生普通取消或终止预约。</li>
+        <li><b>系统管理员视角</b>：使用 admin1 登录，查看账号与指导关系、权限变更原因、参数与风险规则、CSV 导入、备份与演示数据重置。</li>
+        <li><b>案例展示</b>：打开本页，按时间线讲述 M1、M5、R1–R9、内置 Agent 失败、人工接管与最终平台；可点击 SE-Workflow 链接查看任务计划。</li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span>六、演示账号与证据入口</span></div>
+    <div class="case-grid">
+      <div class="case-box">
+        <h3>演示账号</h3>
+        <p>统一口令：<code>{{ demo_password }}</code></p>
+        <div class="pill-row" style="margin-top:8px">
+          {% for username, label in demo_accounts %}<span class="mini-pill"><span class="mono">{{ username }}</span> · {{ label }}</span>{% endfor %}
+        </div>
+        <div class="case-actions">
+          <a class="btn btn-primary btn-sm" href="{{ url_for('login') if not g.user else url_for('dashboard') }}">{{ '登录演示平台' if not g.user else '回到工作台' }}</a>
+        </div>
+      </div>
+      <div class="case-box">
+        <h3>工作流证据入口</h3>
+        <ul>
+          <li>M1 需求工作流 run：<span class="mono">{{ case.run_id }}</span></li>
+          <li>M5 任务计划 plan：<span class="mono">{{ case.plan_id }}</span>（published）</li>
+          <li>任务计划：<a class="link" href="{{ case.result_url }}" target="_blank" rel="noopener">打开 SE-Workflow /result/&lt;plan_id&gt; ↗</a></li>
+          <li>需求工作流：<a class="link" href="{{ case.requirements_url }}" target="_blank" rel="noopener">打开 SE-Workflow /requirements ↗</a></li>
+          <li>本页嵌入于平台：登录页、侧边栏与顶栏均可进入。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="page-note" style="margin-top:18px">
+    当前目标平台数据：用户 {{ counts.users }}、实验室 {{ counts.labs }}、设备 {{ counts.devices }}、预约 {{ counts.reservations }}、审计记录 {{ counts.audit }} 条。以上为演示数据，可在系统管理员的“导入·备份·演示数据”中重置。
+  </div>
+</div>
+{% endblock %}

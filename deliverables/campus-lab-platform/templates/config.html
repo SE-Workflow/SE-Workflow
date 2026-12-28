@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}参数与风险规则 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}参数与风险规则{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>默认参数与敏感判定</h2>
+    <p>专门判定层参数按 owner 分权：系统管理员维护运行/安全默认值，安全员维护风险阈值与敏感预约维度；保存风险规则会递增版本号。</p>
+  </div>
+  <div class="actions"><span class="mini-pill">当前风险规则版本 v{{ risk_version }}</span></div>
+</div>
+
+<div class="risk-note">
+  风险评分区间：低 ≤ <code>{{ params|selectattr('key', 'equalto', 'risk_low_max')|map(attribute='value')|first }}</code>，中 ≤ <code>{{ params|selectattr('key', 'equalto', 'risk_medium_max')|map(attribute='value')|first }}</code>，高 ≥ <code>{{ params|selectattr('key', 'equalto', 'risk_high_min')|map(attribute='value')|first }}</code>。
+  当前登录角色为 {{ role_labels[g.user.role] }}，只能修改归属本角色的参数；其他参数展示但禁用。
+</div>
+
+<form method="post" action="{{ url_for('admin_config_save') }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div class="card">
+    <div class="table-wrap">
+      <table class="config-table">
+        <thead><tr><th>层级</th><th>参数</th><th>当前值</th><th>Owner</th><th>说明</th></tr></thead>
+        <tbody>
+        {% for p in params %}
+        <tr>
+          <td class="small">{{ p.layer }}</td>
+          <td><strong>{{ p.label }}</strong><br><span class="mono muted small">{{ p.key }}</span></td>
+          <td><input name="param_{{ p.key }}" value="{{ p.value }}" {{ 'disabled' if p.owner != editable_owner else '' }}></td>
+          <td class="small">{{ role_labels.get(p.owner, p.owner) }}</td>
+          <td class="small">{{ p.description }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">保存可编辑参数</button>
+      <span class="hint">风险阈值需满足 低风险上限 &lt; 中风险上限 &lt; 高风险下限；非法输入不会写入。</span>
+    </div>
+  </div>
+</form>
+{% endblock %}

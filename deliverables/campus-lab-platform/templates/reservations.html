@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}预约中心 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}预约中心{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>预约、审批与安全复核</h2>
+    <p>预约提交时检查准入资格、资源可用性与占用冲突；命中高风险设备或敏感规则时需安全员复核。</p>
+  </div>
+  <form method="get" action="{{ url_for('reservations') }}" class="inline-form">
+    <label for="state-filter" style="margin:0">状态</label>
+    <select id="state-filter" name="state">
+      <option value="">全部</option>
+      {% for state in reservation_states %}<option value="{{ state }}" {{ 'selected' if state == state_filter else '' }}>{{ state }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-ghost btn-sm" type="submit">筛选</button>
+  </form>
+</div>
+
+{% if can_create %}
+<details class="create">
+  <summary>提交新预约</summary>
+  <div class="create-body">
+    <form method="post" action="{{ url_for('reservation_new') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field"><label>实验室</label>
+          <select name="lab_id" required>
+            {% for lab in labs %}<option value="{{ lab.id }}">{{ lab.name }}（{{ lab.status }}）</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>设备（可留空，仅申请实验室）</label>
+          <select name="device_id">
+            <option value="">仅实验室，不指定设备</option>
+            {% for d in devices %}<option value="{{ d.id }}">{{ d.lab_name }} · {{ d.name }}（{{ d.status }}）</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>开始时间</label><input name="start_at" type="datetime-local" value="{{ default_start }}" required></div>
+        <div class="field"><label>结束时间</label><input name="end_at" type="datetime-local" value="{{ default_end }}" required></div>
+        <div class="field"><label>用途</label><input name="purpose" required placeholder="实验名称或用途"></div>
+        <div class="field"><label>参与人数</label><input name="participants" type="number" min="1" value="1" required></div>
+        <div class="field" style="display:flex;align-items:end;gap:8px"><label style="margin:0"><input name="hazardous" type="checkbox" value="1"> 涉及危险品</label></div>
+        <div class="actions"><button class="btn btn-primary" type="submit">提交预约</button></div>
+      </div>
+      <div class="hint" style="margin-top:8px">提交即校验：培训准入资格、设备状态、逾期巡检与已有占用冲突。高风险设备、夜间时段（22:00–06:00）、人数达到阈值或涉及危险品时，实验室管理员通过后进入待安全复核。</div>
+    </form>
+  </div>
+</details>
+{% endif %}
+
+<div class="card">
+  <div class="section-title"><span>预约列表（{{ reservations|length }}）</span><span class="muted small">演示时间 {{ now_text }}</span></div>
+  {% if reservations %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>编号</th><th>申请人</th><th>资源</th><th>时间</th><th>风险/资格</th><th>状态</th><th>原因/备注</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+      {% for r in reservations %}
+        {% set is_owner = r.user_id == g.user.id %}
+        {% set is_lab_scope = g.user.role == 'lab_admin' and r.lab_id in g.scope_labs %}
+        <tr>
+          <td class="mono">{{ r.code }}</td>
+          <td>{{ r.user_name }}<br><span class="muted small">#{{ r.user_id }}</span></td>
+          <td>{{ r.lab_name }}{% if r.device_name %}<br><span class="muted small">{{ r.device_name }}</span>{% endif %}</td>
+          <td>{{ r.start_at|dt(true) }}<br><span class="muted small">至 {{ r.end_at|dt(true) }}</span></td>
+          <td>
+            {% if r.mandatory_review %}<span class="badge warn">需安全复核</span>{% else %}<span class="muted small">常规预约</span>{% endif %}
+            {% if r.affected %}<br><span class="badge danger">受事件影响</span>{% endif %}
+          </td>
+          <td><span class="badge {{ r.state|badge }}">{{ r.state }}</span></td>
+          <td class="small">
+            {% if r.review_note %}<div>审批：{{ r.review_note }}</div>{% endif %}
+            {% if r.safety_note %}<div>复核：{{ r.safety_note }}</div>{% endif %}
+            {% if r.cancel_reason %}<div>取消：{{ r.cancel_reason }}</div>{% endif %}
+            {% if r.terminate_reason %}<div>终止：{{ r.terminate_reason }}</div>{% endif %}
+            {% if r.purpose %}<div class="muted">{{ r.purpose }} · {{ r.participants }} 人</div>{% endif %}
+          </td>
+          <td class="actions-cell">
+            <div class="action-stack">
+              {% if g.user.role == 'lab_admin' and r.state == '待审批' and is_lab_scope %}
+                <form method="post" action="{{ url_for('reservation_review', reservation_id=r.id) }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input name="reason" placeholder="审批意见（驳回必填）">
+                  <button class="btn btn-primary btn-sm" name="decision" value="approve">通过</button>
+                  <button class="btn btn-danger btn-sm" name="decision" value="reject">驳回</button>
+                </form>
+                <form method="post" action="{{ url_for('reservation_cancel', reservation_id=r.id) }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input name="reason" placeholder="取消原因" required>
+                  <button class="btn btn-ghost btn-sm" type="submit">管理员取消</button>
+                </form>
+              {% endif %}
+              {% if g.user.role == 'safety_officer' and r.state == '待安全复核' %}
+                <form method="post" action="{{ url_for('reservation_safety', reservation_id=r.id) }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input name="reason" placeholder="复核意见（驳回必填）">
+                  <button class="btn btn-primary btn-sm" name="decision" value="approve">复核通过</button>
+                  <button class="btn btn-danger btn-sm" name="decision" value="reject">复核驳回</button>
+                </form>
+              {% endif %}
+              {% if is_owner and r.state == '已通过/待使用' %}
+                <form method="post" action="{{ url_for('reservation_cancel', reservation_id=r.id) }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input name="reason" placeholder="撤销原因（可选）">
+                  <button class="btn btn-ghost btn-sm" type="submit">撤销预约</button>
+                </form>
+              {% endif %}
+              {% if is_owner and r.state == '已通过/待使用' %}
+                <form method="post" action="{{ url_for('reservation_checkin', reservation_id=r.id) }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <button class="btn btn-success btn-sm" type="submit">签到</button>
+                </form>
+              {% endif %}
+              {% if r.state == '使用中' and (is_owner or is_lab_scope or g.user.role == 'safety_officer') %}
+                <form method="post" action="{{ url_for('reservation_checkout', reservation_id=r.id) }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <select name="return_condition"><option value="normal">正常归还</option><option value="damaged">损坏</option><option value="lost">丢失</option></select>
+                  {% if not is_owner %}<input name="reason" placeholder="代签退原因" required>{% endif %}
+                  <button class="btn btn-primary btn-sm" type="submit">签退</button>
+                </form>
+              {% endif %}
+              {% if r.state == '使用中' and (is_lab_scope or g.user.role == 'safety_officer') %}
+                <form method="post" action="{{ url_for('reservation_terminate', reservation_id=r.id) }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                  <input name="reason" placeholder="安全终止原因" required>
+                  <button class="btn btn-danger btn-sm" type="submit">安全终止</button>
+                </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">当前筛选条件下没有预约。</div>
+  {% endif %}
+</div>
+{% endblock %}

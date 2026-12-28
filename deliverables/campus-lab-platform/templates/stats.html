@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}统计看板 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}统计看板{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>运行统计</h2>
+    <p>统计范围遵循当前角色的数据范围；导出 CSV 使用 UTF-8 BOM、CRLF，并对公式前缀做中和。</p>
+  </div>
+  <div class="actions">
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('export_reservations') }}">导出预约 CSV</a>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('export_devices') }}">导出设备 CSV</a>
+  </div>
+</div>
+
+<div class="grid cards">
+  {% for card in cards %}
+  <div class="card stat-card">
+    <div class="stat-label">{{ card.label }}</div>
+    <div class="stat-value">{{ card.value }}</div>
+    <div class="stat-hint">{{ card.hint }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="two-col section">
+  <div class="card">
+    <div class="section-title"><span>预约状态分布</span></div>
+    {% for bar in reservation_bars %}
+    <div class="progress-row">
+      <span>{{ bar.label }}</span>
+      <div class="progress-track"><div class="progress-fill" style="width: {{ bar.pct }}%"></div></div>
+      <span class="muted">{{ bar.count }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="card">
+    <div class="section-title"><span>设备状态分布</span></div>
+    {% for bar in device_bars %}
+    <div class="progress-row">
+      <span>{{ bar.label }}</span>
+      <div class="progress-track"><div class="progress-fill" style="width: {{ bar.pct }}%"></div></div>
+      <span class="muted">{{ bar.count }}</span>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="two-col section">
+  <div class="card">
+    <div class="section-title"><span>培训覆盖</span><span class="muted small">有效 / 过期</span></div>
+    {% for bar in training_bars %}
+    <div class="mini-item">
+      <strong>{{ bar.label }}</strong>
+      <span><span class="badge ok">{{ bar.valid }} 有效</span> <span class="badge danger">{{ bar.expired }} 过期</span></span>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="card">
+    <div class="section-title"><span>运行观察</span></div>
+    <div class="mini-item"><span>未关闭维修工单</span><strong>{{ open_work_orders }}</strong></div>
+    <div class="mini-item"><span>未关闭安全事件</span><strong>{{ open_incidents }}</strong></div>
+    {% if utilization is not none %}
+    <div class="mini-item"><span>近 30 天设备使用率（估算）</span><strong>{{ utilization }}%</strong></div>
+    {% endif %}
+    <div class="hint" style="margin-top:10px">说明：使用率按已完成/使用中预约时长与开放实验室理论工时估算，仅用于演示。</div>
+  </div>
+</div>
+{% endblock %}
