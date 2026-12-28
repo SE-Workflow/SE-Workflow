@@ -1,7 +1,20 @@
 """Bind validated evidence to a run and resume extraction at a saved part boundary."""
+import re
+
 from .inputs import SECRET, load_input
 from .project_inputs import assess_project
 from .schemas import DocumentCitation, DocumentFacts
+
+_PRESENTATION = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-+*][ \t]+|\d+[.)][ \t]+)"
+    r"|\*\*|__|~~|`",
+    re.MULTILINE,
+)
+
+
+def _without_presentation(text: str) -> str:
+    """Ignore only Markdown display syntax when matching a fact to its quote."""
+    return _PRESENTATION.sub("", text).strip()
 
 
 def bind_inputs(root, state):
@@ -32,10 +45,17 @@ def checked_documents(root, state) -> list[tuple[str, int, dict]]:
 
 
 def check_fact(fact, text):
-    if fact.quote not in text or fact.value not in fact.quote or SECRET.search(fact.quote):
+    if fact.quote not in text or SECRET.search(fact.quote):
         raise ValueError("文档摘录与指定位置原文不符")
     if len(fact.quote) > 600:
         raise ValueError("请将文档引用缩短到 600 字以内")
+    if fact.value not in fact.quote:
+        if _without_presentation(fact.value) not in _without_presentation(fact.quote):
+            raise ValueError("文档摘录与指定位置原文不符")
+        # Keep downstream provenance checks exact: values must be literal
+        # substrings of quotes. Markdown list/heading markers only affect how
+        # the model renders a value; the citation remains the original text.
+        fact.value = fact.quote
 
 
 async def extract_documents(flow):
