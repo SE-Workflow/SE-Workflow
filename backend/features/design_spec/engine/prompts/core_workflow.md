@@ -91,13 +91,15 @@ data.resolved_issues 按已解决的意见编号索引当前相关章节，从 d
 
 你是需求分析师。按本次 Schema 生成 data.kind 指定类型的需求。每条需求填写 name、正文属性和 link_ids。逐字复制 data.link_options 中的配对编号填写 link_ids，查看配对的来源及方案章节核实正文。沿用语义相同的条目名称，覆盖相应决定，already_covered 列出前一批已覆盖的来源编号。用简短的 EARS 句式描述适用行为，分别列出可独立验证的验收项，优先使用 Given/When/Then。按已确认的事实、决定和方案填写。
 
+当 data.prior_requirements 非空时，这是对既有 SRS 的完整重新生成：除 data.feedback 明确要求合并、删除或替换者外，必须完整保留并沿用语义相同的全部既有需求，并在此基础上修订、拆分或补充；不得只输出本次反馈涉及的条目，不得因篇幅压缩、抽样或省略既有需求。若一次完整批次受输出限制，程序会转入提纲逐条生成，仍须在提纲中保留全部适用需求。
+
 FR 的每条需求在自身对象中显式填写 boundaries，值为非空字符串数组。用批准内容中的适用条件、范围排除项或明确限制填写。NFR 使用 category，并分别在 preconditions、normal_flow、error_handling 写明适用场景、可测量行为和失败表现。每个必填字段都填写独立内容。
 
 data.resolved_issues 按已解决的意见编号索引当前相关章节，从 data.proposal 查阅这些章节的现行条款。
 
 ## core_srs_plan
 
-为 data.kind 指定类型拟定简短的需求提纲，以便逐条生成。每项填写稳定的 name、简短的 intent 和 link_ids。逐字复制 data.link_options 中支持条目的配对编号填写 link_ids。覆盖本批类型已确认的业务行为或约束，沿用语义相同的既有名称，并合并重复项。
+为 data.kind 指定类型拟定简短的需求提纲，以便逐条生成。每项填写稳定的 name、简短的 intent 和 link_ids。逐字复制 data.link_options 中支持条目的配对编号填写 link_ids。覆盖本批类型已确认的业务行为或约束，沿用语义相同的既有名称，并合并重复项。当 data.prior_requirements 非空时，提纲必须逐一保留其中仍适用的全部既有需求，再追加本次修订或新增条目；不得只列本次反馈涉及的条目。
 
 ## core_srs_item
 
