@@ -152,6 +152,34 @@ class RequirementsPlatformTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/requirements/runs/not-a-run').status_code,409)
         self.assertEqual(self.client.get('/tools/planner',follow_redirects=True).status_code,200)
 
+    def test_budget_override_updates_workflow_limits_at_human_gate(self):
+        response = self.client.post('/api/requirements/runs', json={
+            "idea": "名称：场地预约\n目标：核对时段占用\n用户：社团管理员\n范围：登记预约、确认取消\n验收：分日期核对预约和取消结果",
+            "mode": "mock",
+        })
+        self.assertEqual(response.status_code, 202, response.get_json())
+        run_id = response.get_json()["run_id"]
+        data = self.wait(run_id)
+        self.assertEqual(data["state"]["stage"], "PROPOSAL_APPROVAL", data["state"].get("error"))
+        endpoint = f"/api/requirements/runs/{run_id}"
+
+        updated = self.client.post(endpoint + "/budget", json={
+            "max_review_revisions": 4,
+            "max_human_reopens": 2,
+            "actor": "测试操作者",
+            "note": "大项目追加返工预算",
+        })
+        self.assertEqual(updated.status_code, 200, updated.get_json())
+        state = platform_a.store().load(run_id)
+        stage = platform_a.modules()["state_machine"].Stage
+        self.assertEqual(state.stage, stage.PROPOSAL_APPROVAL)
+        self.assertEqual(state.configuration["workflow"]["max_review_revisions"], 4)
+        self.assertEqual(state.configuration["workflow"]["max_human_reopens"], 2)
+        self.assertGreater(state.revision, data["state"]["revision"])
+
+        invalid = self.client.post(endpoint + "/budget", json={"max_review_revisions": 4})
+        self.assertEqual(invalid.status_code, 409, invalid.get_json())
+
     def test_requirements_example_api(self):
         response = self.client.get('/api/requirements/example')
         self.assertEqual(response.status_code, 200)

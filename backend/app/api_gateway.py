@@ -219,6 +219,7 @@ def install_api_v1(app, remember=None) -> None:
         ("/api/v1/requirements/runs/<run_id>/events", "v1_requirements_events", "requirements.events", ["GET"]),
         ("/api/v1/requirements/runs/<run_id>/respond", "v1_requirements_respond", "requirements.respond", ["POST"]),
         ("/api/v1/requirements/runs/<run_id>/resume", "v1_requirements_resume", "requirements.resume", ["POST"]),
+        ("/api/v1/requirements/runs/<run_id>/budget", "v1_requirements_budget", "requirements.adjust_budget", ["POST"]),
         ("/api/v1/requirements/runs/<run_id>/spec.<fmt>", "v1_requirements_spec", "requirements.download", ["GET"]),
         ("/api/v1/requirements/runs/<run_id>/artifacts.zip", "v1_requirements_artifacts", "requirements.artifacts", ["GET"]),
         ("/api/v1/requirements/runs/<run_id>/artifacts", "v1_requirements_artifact_list", "requirements.artifact_list", ["GET"]),
