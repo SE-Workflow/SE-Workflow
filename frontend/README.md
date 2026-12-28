@@ -2,7 +2,7 @@
 
 SE-Workflow 的主要页面已从 Jinja 模板 + 原生 JavaScript 迁移到 **React + TypeScript + Vite + Material UI**；结果页工作流程图使用 **React Flow**。旧 Jinja 仅保留错误页和已确认的后端表单兼容响应。
 
-当前已迁移 **工作台首页 `/`**、**需求与设计页 `/requirements`**、**任务与编排页 `/tools/planner`**、**任务生成页 `/tools/decomposition`**、**案例过程页 `/case`**、**设置页 `/settings`**、**测试与质量页 `/testing`** 和**结果页 `/result/<plan_id>`** 到 React + Material UI；结果页工作流程图使用 React Flow。React 工程、路由、API 请求层和测试基础设施已经建立。
+当前已迁移 **工作台首页 `/`**、**需求与设计页 `/requirements`**、**任务与编排页 `/tools/planner`**、**任务生成页 `/tools/decomposition`**、**设置页 `/settings`**、**测试与质量页 `/testing`** 和**结果页 `/result/<plan_id>`** 到 React + Material UI；结果页工作流程图使用 React Flow。React 工程、路由、API 请求层和测试基础设施已经建立。
 
 页面 URL、页面顺序和操作流程保持不变；旧前端模板、旧原生 JS、结果页旧分区 islands 和旧结果页组件已清理。M5 V2 是任务分解与编排的唯一入口；历史 32 位 `plan_id` 结果页显示已下线提示。错误页与提示页仍使用保留的旧模板和基础 CSS。
 
@@ -32,7 +32,7 @@ frontend/
 │  ├─ main.tsx                    # React 挂载入口
 │  ├─ theme.ts                    # Material UI 主题
 │  ├─ app/                        # 路由、应用外壳和导航
-│  ├─ pages/                      # 页面（首页、需求与设计页、任务与编排页、任务生成页、案例过程页、设置页、测试与质量页、结果页）
+│  ├─ pages/                      # 页面（首页、需求与设计页、任务与编排页、任务生成页、设置页、测试与质量页、结果页）
 │  ├─ api/                        # API 请求基础层
 │  └─ test/                       # 测试工具和 setup
 ├─ e2e/                           # Playwright 端到端测试
@@ -67,11 +67,11 @@ npm run build         # TypeScript 检查 + Vite 生产构建
 npm run preview       # 预览构建产物
 ```
 
-`npm run dev` 用于开发新 React 页面：`/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/case`、`/settings`、`/testing` 和 `/result/<plan_id>` 可预览；任务生成页和结果页还需要本地 Flask 提供 API、需求记录和方案数据。旧错误页和兼容表单继续通过根目录的 `python app.py` 访问；开发代理把 `/api` 请求转发到 `http://127.0.0.1:5000`。
+`npm run dev` 用于开发新 React 页面：`/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing` 和 `/result/<plan_id>` 可预览；任务生成页和结果页还需要本地 Flask 提供 API、需求记录和方案数据。旧错误页和兼容表单继续通过根目录的 `python app.py` 访问；开发代理把 `/api` 请求转发到 `http://127.0.0.1:5000`。
 
 ## 当前迁移状态
 
-- `/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/case`、`/settings`、`/testing` 和 `/result/<plan_id>` 已由 React 接管；主要页面迁移完成，旧 Jinja 仅保留错误页/提示页。
+- `/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing` 和 `/result/<plan_id>` 已由 React 接管；主要页面迁移完成，旧 Jinja 仅保留错误页/提示页。
 - 任务与编排页 `/tools/planner` 和任务生成页 `/tools/decomposition` 统一提交到 M5 V2 工作流 API；输入标准为模块 1 SDD 标准 Markdown（以 `design-v001.md` 为唯一输入标准）。
 - 结果页 `/result/<plan_id>` 使用 M5 V2 工作台（`M5WorkbenchPage`）；旧结果页 islands、旧结果视图组件、旧执行控制器和旧任务分解/排期/执行分区已移除；历史 32 位 `plan_id` 显示已下线提示。
 - 独立 Agent 排期报告页 `/result/<plan_id>/orchestration-report` 的路由与后端数据接口目前仍保留；旧结果页入口已不再展示该报告页。
@@ -79,15 +79,8 @@ npm run preview       # 预览构建产物
 - `src/api/client.ts` 统一处理 JSON 请求、错误信息和现有 `X-API-Key` 行为。
 - 新前端测试基础设施已接入 Vitest + Playwright。
 - `frontend/dist/` 已随仓库提交，保证最终用户不需安装 Node.js；前端代码变更后需要重新构建并提交构建产物。
-- Flask 已为 `/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/case`、`/settings`、`/testing` 和 `/result/<plan_id>` 提供 React 页面，并在 `/assets/` 提供构建资源；旧 Jinja 路由仅用于错误页/提示页。
+- Flask 已为 `/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing` 和 `/result/<plan_id>` 提供 React 页面，并在 `/assets/` 提供构建资源；旧 Jinja 路由仅用于错误页/提示页。
 - `main.tsx` 直接挂载 React Router，不再检测旧分区岛根节点。
-
-## 案例过程嵌入页 `/case`
-
-- 顶部导航顺序为“工作台 → 需求与规格 → 任务与编排 → 案例过程 → 测试与质量 → 设置”。
-- 该页用于答辩展示：以 iframe 嵌入目标平台的 `/case` 案例叙事页，并链接到目标平台、M5 任务计划、M1 需求与设计。
-- 目标平台默认地址为 `http://127.0.0.1:5001`，需先在 `deliverables/campus-lab-platform` 目录运行 `python app.py`。
-- 如目标平台运行在其他地址，可在构建前设置 `VITE_LAB_PLATFORM_URL`（例如 `http://127.0.0.1:5002`）；该变量在构建期读取，需要重新构建并重启 Studio。
 
 ## 后续页面迁移规则
 

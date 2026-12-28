@@ -5,14 +5,14 @@
 > 新手先看：[任务执行流程说明.md](docs/guides/任务执行流程说明.md) —— 一页看懂 Agent 任务执行流程和所有生成文件的位置。
 > 想了解目录分层和各层职责：[结构总览](docs/architecture/overview.md)。
 > 贡献方式与提交信息规范：[CONTRIBUTING.md](CONTRIBUTING.md)。
-> 前端主要页面已迁移到 React + Material UI：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、任务生成页 `/tools/decomposition`、案例过程页 `/case`、设置页 `/settings`、测试与质量页 `/testing` 和结果页 `/result/<plan_id>`；结果页工作流程图使用 React Flow。旧结果页 islands 和旧任务计划控制台已移除，旧 Jinja 仅保留错误页/提示页；新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
+> 前端主要页面已迁移到 React + Material UI：工作台首页 `/`、需求与设计页 `/requirements`、任务与编排页 `/tools/planner`、任务生成页 `/tools/decomposition`、设置页 `/settings`、测试与质量页 `/testing` 和结果页 `/result/<plan_id>`；结果页工作流程图使用 React Flow。旧结果页 islands 和旧任务计划控制台已移除，旧 Jinja 仅保留错误页/提示页；新前端工程在 `frontend/src/`，开发说明见 [frontend/README.md](frontend/README.md)。
 > 正常任务执行通过最终交付验收后，交付物会自动保存到 [deliverables/](deliverables/README.md)。
 
 ## 工作台与页面主题
 
-错误提示页继续使用 Studio 紫色基础模板；主要 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 和 `/tools/decomposition` 用于提交模块 1 已审批设计规格或标准 SDD 文档进入 M5 V2 工作流，`/case` 用于嵌入答辩案例过程，`/settings` 用于配置，`/testing` 用于查看质量门禁。结果页 `/result/<plan_id>` 展示 M5 V2 任务工作台；历史 32 位 `plan_id` 结果页已下线。
+错误提示页继续使用 Studio 紫色基础模板；主要 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 和 `/tools/decomposition` 用于提交模块 1 已审批设计规格或标准 SDD 文档进入 M5 V2 工作流，`/settings` 用于配置，`/testing` 用于查看质量门禁。结果页 `/result/<plan_id>` 展示 M5 V2 任务工作台；历史 32 位 `plan_id` 结果页已下线。
 
-答辩案例的目标平台位于 `deliverables/campus-lab-platform/`；在目标平台目录运行 `python app.py`（默认端口 5001）后，Studio 的 `/case` 页面会通过 iframe 嵌入其 `/case` 案例叙事页。目标平台默认地址可用构建期环境变量 `VITE_LAB_PLATFORM_URL` 覆盖。
+答辩案例的目标平台位于 `deliverables/campus-lab-platform/`，作为独立进程运行（默认端口 5001）；Studio 前端不嵌入、不加载该目标平台。工作流过程在 Studio（默认端口 5000）展示，产品功能演示在目标平台进行。
 
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
@@ -591,7 +591,6 @@ Mock 的数据来自 `backend/shared/engine/legacy/` 中保留的规则引擎：
 | `GET` | `/result/<plan_id>` | M5 V2 任务工作台；历史 32 位 `plan_id` 显示已下线提示 |
 | `GET` | `/tools/decomposition` | React 任务生成页；带 `run/version/design` 时校验已审批设计交接 |
 | `GET` | `/testing` | 测试与质量面板 / 一键测试说明 |
-| `GET` | `/case` | 答辩案例过程嵌入页（iframe 目标平台 `/case`） |
 | `GET` | `/api/testing/summary` | 最近一次完整门禁的收集数、通过数、跳过数和结果 |
 | `GET` | `/settings` | 配置状态 / 测试连接 / Prompt 预览 |
 | `POST` | `/api/analyze` | JSON `{ "requirement": "...", "mock": false }` → `{ plan_id, plan }` |

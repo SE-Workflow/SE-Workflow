@@ -6,7 +6,6 @@ const MIGRATED_PATHS = new Set([
   '/result',
   '/settings',
   '/testing',
-  '/case',
 ])
 
 /**

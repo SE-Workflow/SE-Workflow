@@ -24,11 +24,6 @@ export const NAV_ITEMS: NavItem[] = [
       pathname.startsWith('/result'),
   },
   {
-    label: '案例过程',
-    path: '/case',
-    isActive: (pathname) => pathname.startsWith('/case'),
-  },
-  {
     label: '测试与质量',
     path: '/testing',
     isActive: (pathname) => pathname.startsWith('/testing'),

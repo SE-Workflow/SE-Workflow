@@ -391,9 +391,6 @@ export function HomePage() {
             <Button component="a" href="/tools/planner" variant="outlined">
               已有规格？进入任务编排 →
             </Button>
-            <Button component="a" href="/case" variant="outlined">
-              查看答辩案例 →
-            </Button>
           </Stack>
         </Box>
 
