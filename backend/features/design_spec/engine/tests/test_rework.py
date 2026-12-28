@@ -1,9 +1,11 @@
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
+from idea2req import issue_ledger as ledger
 from idea2req.config import Settings
-from idea2req.issue_ledger import blocked, close, observe, record_checks
+from idea2req.issue_ledger import blocked, close, observe, record_checks, record_review
 from idea2req.loop_budget import assess, budget, schedule
 from idea2req.mock import MockModelClient
 from idea2req.model import ModelGateway
@@ -33,6 +35,34 @@ def test_rework_identity_and_evidence(state):
     assert second.status == "open"
     record_checks(state, limits, "proposal", artifact(3), [])
     assert not blocked(state, "proposal")
+
+
+def test_review_closes_multiple_resolved_issues_with_distinct_evidence(state, monkeypatch):
+    limits = Settings().workflow
+    old_proposal, new_proposal = SimpleNamespace(), SimpleNamespace()
+    old_item = SimpleNamespace(artifact_id="SP-001", version=1, digest="old")
+    new_item = SimpleNamespace(artifact_id="SP-002", version=2, digest="new")
+    first = observe(state, limits, "review", old_item, "review", "A.process", "问题一", ["REV-001"], "major")
+    second = observe(state, limits, "review", old_item, "review", "A.process", "问题二", ["REV-002"], "major")
+    state.proposals = [old_proposal, new_proposal]
+    previous = {"A.process": "旧流程"}
+    current = {"A.process": "新流程"}
+    monkeypatch.setattr(ledger, "latest", lambda _state, _kind: new_item)
+    monkeypatch.setattr(ledger, "proposal_sections",
+                        lambda proposal: previous if proposal is old_proposal else current)
+    resolved = [
+        (SimpleNamespace(status="resolved", target_section="A.process", affected_sections=[], change_request=None),
+         ["product"], ["REV-001"]),
+        (SimpleNamespace(status="resolved", target_section="A.process", affected_sections=[], change_request=None),
+         ["security"], ["REV-002"]),
+    ]
+    monkeypatch.setattr(ledger, "issue_groups", lambda _reviews: resolved)
+
+    record_review(state, limits, SimpleNamespace(scorecard_id="SC-002", reviews=[]))
+
+    assert first.status == second.status == "closed"
+    assert first.closure_evidence and second.closure_evidence
+    assert first.closure_evidence != second.closure_evidence
 
 
 @pytest.mark.parametrize("limit,reason", [
