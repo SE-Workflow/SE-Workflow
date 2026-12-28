@@ -100,6 +100,22 @@ def test_srs_validation_context_omits_stale_issue_ledger(state):
     assert without_issues["discussion_issues"] == []
 
 
+def test_first_design_context_does_not_fall_back_to_srs(state):
+    from types import SimpleNamespace
+
+    from idea2req.context_pack import context_pack
+
+    spec = SimpleNamespace(model_dump=lambda **_: {"requirement": "large"}, constraints=[], requirements=[])
+    state.specs = [spec]
+    state.loop_usage.reopens = [{"stage": "proposal"}]
+    state.loop_usage.pending_stage = "design"
+
+    pack = context_pack(state, "design", Settings().workflow)
+
+    assert pack is not None
+    assert pack["current"] == {} and pack["previous"] == {}
+
+
 @pytest.mark.parametrize("limit,reason", [
     ("max_issue_attempts", "单个问题"), ("max_auto_revisions", "全流程"),
     ("max_design_revisions", "design"), ("max_stalled_revisions", "无有效进展"),

@@ -10,7 +10,7 @@ def context_pack(state, stage, limits, *, include_issues=True):
         return None
     versions = {"proposal": state.proposals, "review": state.proposals,
                 "requirements": state.specs, "design": state.designs}.get(stage, [])
-    if not versions and usage.reopens:
+    if not versions and usage.reopens and stage != "design":
         versions = state.designs or state.specs or state.proposals
     current = versions[-1].model_dump(mode="json") if versions else {}
     prior = versions[-2].model_dump(mode="json") if len(versions) > 1 else {}
