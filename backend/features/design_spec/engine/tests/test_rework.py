@@ -116,6 +116,23 @@ def test_first_design_context_does_not_fall_back_to_srs(state):
     assert pack["current"] == {} and pack["previous"] == {}
 
 
+def test_design_context_omits_whole_design_versions(state):
+    from types import SimpleNamespace
+
+    from idea2req.context_pack import context_pack
+
+    spec = SimpleNamespace(model_dump=lambda **_: {"requirement": "large"}, constraints=[], requirements=[])
+    design = SimpleNamespace(model_dump=lambda **_: {"modules": ["large design"]})
+    state.specs = [spec]
+    state.designs = [design]
+    state.loop_usage.pending_stage = "design"
+
+    pack = context_pack(state, "design", Settings().workflow)
+
+    assert pack is not None
+    assert pack["current"] == {} and pack["previous"] == {}
+
+
 @pytest.mark.parametrize("limit,reason", [
     ("max_issue_attempts", "单个问题"), ("max_auto_revisions", "全流程"),
     ("max_design_revisions", "design"), ("max_stalled_revisions", "无有效进展"),

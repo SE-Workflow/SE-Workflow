@@ -229,5 +229,8 @@ async def review_design(flow, design, spec):
                 raise ValueError("设计评审须提供可核实的原文")
 
     return await flow._ask("design_reviewer", "core_design_review", {
-        "design": design.model_dump(mode="json"), "requirements": requirements,
+        # Verification plan and concerns are host-derived and very large; the reviewer
+        # checks modules, contracts, sections and requirements directly.
+        "design": design.model_dump(mode="json", exclude={"verification_plan", "concerns"}),
+        "requirements": requirements,
     }, DesignReview, check=check)
