@@ -7,7 +7,7 @@
 - v1 定位：单用户、本机运行、从 GitHub 下载到本地使用。
 - 暂不做登录、用户体系和多租户。
 - 当前技术栈：后端 Python 3.11+ + Flask；前端主要页面已迁移到 React + TypeScript + Vite + Material UI，结果页工作流程图使用 React Flow。
-- 目前 `/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/settings`、`/testing`、结果页 `/result/<plan_id>` 和独立 Agent 排期报告页 `/result/<plan_id>/orchestration-report` 已由 React 接管；旧 Jinja 仅保留错误页和已确认的后端表单兼容响应。
+- 目前 `/`、`/requirements`、`/tools/planner`、`/tools/decomposition`、`/case`、`/settings`、`/testing`、结果页 `/result/<plan_id>` 和独立 Agent 排期报告页 `/result/<plan_id>/orchestration-report` 已由 React 接管；旧 Jinja 仅保留错误页和已确认的后端表单兼容响应。
 - 目录结构迁移已完成；前端框架迁移是后续独立阶段，当前状态见 `frontend/README.md`。
 
 ## 当前目录
@@ -68,7 +68,7 @@ SE-Workflow/
 
 ### 前端
 
-- `frontend/src/`：React + TypeScript 新前端，目前包含应用外壳、路由、Material UI 主题、API 请求层、首页、需求与设计页、任务与编排页、任务生成页、设置页、测试与质量页、结果页和 M5 V2 任务工作台（`pages/m5/`）。
+- `frontend/src/`：React + TypeScript 新前端，目前包含应用外壳、路由、Material UI 主题、API 请求层、首页、需求与设计页、任务与编排页、任务生成页、案例过程页、设置页、测试与质量页、结果页和 M5 V2 任务工作台（`pages/m5/`）。
 - `frontend/dist/`：构建后的前端资源，随仓库提交；Flask 用它提供已迁移页面入口和 `/assets/` 构建资源。
 - `frontend/e2e/`：Playwright 浏览器流程测试。
 - `frontend/templates/`：保留的错误页/提示页模板；不再承载主要页面。

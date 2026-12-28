@@ -370,6 +370,12 @@ def testing_page():
     return _frontend_index()
 
 
+@app.get("/case")
+def case_page():
+    """案例过程页：嵌入目标平台案例叙事，供答辩展示使用。"""
+    return _frontend_index()
+
+
 @app.get("/api/testing/summary")
 def api_testing_summary():
     return jsonify(_quality_summary())

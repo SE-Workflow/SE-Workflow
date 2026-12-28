@@ -27,7 +27,14 @@ describe('AppShell', () => {
   it('renders the configured navigation order and content outlet', () => {
     renderShell()
 
-    for (const label of ['工作台', '需求与规格', '任务与编排', '测试与质量', '设置']) {
+    for (const label of [
+      '工作台',
+      '需求与规格',
+      '任务与编排',
+      '案例过程',
+      '测试与质量',
+      '设置',
+    ]) {
       expect(screen.getByRole('link', { name: label })).toBeInTheDocument()
     }
     expect(screen.getByText('本地运行')).toBeInTheDocument()
