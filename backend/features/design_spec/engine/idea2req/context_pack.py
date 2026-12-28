@@ -3,7 +3,7 @@ from .core_meetings import facts
 from .loop_budget import budget
 
 
-def context_pack(state, stage, limits):
+def context_pack(state, stage, limits, *, include_issues=True):
     usage = state.loop_usage
     legacy_feedback = state.spec_feedback or state.design_feedback or state.proposal_feedback
     if not (usage.pending_stage or legacy_feedback or any(row.status != "closed" for row in state.issue_ledger)):
@@ -24,10 +24,12 @@ def context_pack(state, stage, limits):
         "raw_idea": state.raw_idea, "facts": facts(state) if state.brief else {},
         "human_decisions": [row.model_dump(mode="json") for row in state.human_decisions],
         "decisions": [row.model_dump(mode="json") for row in state.meeting.consensus],
-        "open_issues": [row.model_dump(mode="json") for row in state.issue_ledger if row.status != "closed"],
-        "discussion_issues": [row.model_dump(mode="json") for row in state.meeting.open_issues],
+        "open_issues": [row.model_dump(mode="json") for row in state.issue_ledger
+                        if row.status != "closed"] if include_issues else [],
+        "discussion_issues": [row.model_dump(mode="json") for row in state.meeting.open_issues]
+                             if include_issues else [],
         "closed_issues": [{"id": row.issue_id, "description": row.description, "proof": row.closure_evidence}
-                          for row in state.issue_ledger if row.status == "closed"],
+                          for row in state.issue_ledger if row.status == "closed"] if include_issues else [],
         "current": current, "previous": prior, "changed_fields": changes,
         "failures": usage.failures, "budget": budget(state, limits),
         "constraints": spec.constraints if spec else (state.brief.confirmed_constraints if state.brief else []),

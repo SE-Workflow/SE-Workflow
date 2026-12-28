@@ -434,7 +434,10 @@ class Workflow:
 
             if self.state.project_impact and job not in ("core_document", "core_idea"):
                 data = data | {"existing_project": self.state.project_impact.model_dump(mode="json")}
-            pack = None if job == "core_document" else context_pack(self.state, stage_group(self.state), self.settings.workflow)
+            pack = None if job == "core_document" else context_pack(
+                self.state, stage_group(self.state), self.settings.workflow,
+                include_issues=job != "core_srs_check",
+            )
             if pack:
                 data = data | {"rework_context": pack}
                 options["context_limit"] = self.settings.workflow.max_context_chars

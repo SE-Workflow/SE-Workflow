@@ -80,6 +80,26 @@ def test_requirements_rework_context_omits_duplicate_spec_versions(state):
     assert pack["current"] == {} and pack["previous"] == {} and pack["changed_fields"] == []
 
 
+def test_srs_validation_context_omits_stale_issue_ledger(state):
+    from idea2req.context_pack import context_pack
+
+    limits = Settings().workflow
+    observe(state, limits, "requirements", artifact(1), "semantic", "requirements", "旧问题", ["SRS-001"], "blocker")
+    closed = observe(state, limits, "requirements", artifact(1), "semantic", "requirements", "已关闭旧问题",
+                     ["SRS-002"], "blocker")
+    assert close(state, closed, 2, "test-proof-2", "已修复")
+    state.loop_usage.pending_stage = "requirements"
+
+    with_issues = context_pack(state, "requirements", limits)
+    without_issues = context_pack(state, "requirements", limits, include_issues=False)
+
+    assert with_issues is not None and without_issues is not None
+    assert with_issues["open_issues"] and with_issues["closed_issues"]
+    assert without_issues["open_issues"] == []
+    assert without_issues["closed_issues"] == []
+    assert without_issues["discussion_issues"] == []
+
+
 @pytest.mark.parametrize("limit,reason", [
     ("max_issue_attempts", "单个问题"), ("max_auto_revisions", "全流程"),
     ("max_design_revisions", "design"), ("max_stalled_revisions", "无有效进展"),
