@@ -375,7 +375,8 @@ def resume(run_id):
         state = records.load(run_id)
         if state.stage == "FAILED":
             body = request.get_json(silent=True) or {}
-            options = ("model_timeout", "agenda_time_limit", "max_stage_calls", "max_context_chars")
+            options = ("model_timeout", "agenda_time_limit", "max_stage_calls", "max_context_chars",
+                       "max_output_tokens")
             overrides = {key: body[key] for key in options if key in body}
             if overrides.get("max_stage_calls") is None and (budget := exhausted_call_budget(state, m)):
                 overrides["max_stage_calls"] = budget["configured_limit"]
@@ -384,6 +385,47 @@ def resume(run_id):
             raise ValueError("当前节点需要人工处理，或流程已经结束")
         launch(run_id)
         return jsonify(run_id=run_id), 202
+
+
+@bp.post("/api/requirements/runs/<run_id>/budget")
+def adjust_budget(run_id):
+    """Raise review/rework budgets for a long-running core workflow at a human gate."""
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        raise ValueError("请输入有效的预算参数")
+    budget_keys = {"max_review_revisions", "max_human_reopens"}
+    unknown = set(payload) - budget_keys - {"actor", "note"}
+    if unknown:
+        raise ValueError("不支持的预算项：" + "、".join(sorted(unknown)))
+    budget = {key: payload[key] for key in budget_keys if key in payload}
+    if not budget:
+        raise ValueError("请至少调整一个预算项")
+    if any(type(value) is not int or value < 0 for value in budget.values()):
+        raise ValueError("预算项必须为非负整数")
+    actor = payload.get("actor")
+    note = payload.get("note")
+    if not isinstance(actor, str) or not actor.strip() or not isinstance(note, str) or not note.strip():
+        raise ValueError("请填写操作人和调整原因")
+    with _lock:
+        checked_id(run_id)
+        if run_id in _active:
+            raise ValueError("此流程正在运行，请等待人工门或失败状态")
+        m = modules()
+        records = store()
+        state = records.load(run_id)
+        if state.stage not in m["state_machine"].WAITING | {m["state_machine"].Stage.FAILED}:
+            raise ValueError("仅可在人工门或失败状态调整返工预算")
+        settings = m["config"].Settings.for_run(state.configuration)
+        workflow = settings.workflow.model_dump()
+        workflow.update(budget)
+        updated = m["config"].Settings.for_run(settings.model_dump() | {"workflow": workflow})
+        state.configuration = updated.model_dump(mode="json") | {
+            "model": state.configuration.get("model", {}) | updated.model.model_dump(),
+        }
+        records.save(state, "budget_override", {
+            "actor": actor.strip(), "note": note.strip(), "overrides": budget,
+        })
+        return jsonify(snapshot(run_id))
 
 
 @bp.get("/api/requirements/runs/<run_id>/spec.<fmt>")

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="six-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="six-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第一部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">一个想法，要走完六步，才变成设计规格</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">以校园实验室平台为例：最开始只有几句话，六步之后，才有能交给任务编排的需求和设计。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="six-cards" data-pptx-bounds="48 190 1180 430">
+    <rect x="64" y="210" width="368" height="188" rx="12" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="88" y="240" font-size="14" font-weight="bold" fill="#2F5D8A">01</text>
+    <text x="88" y="274" font-size="21" font-weight="bold" fill="#1E2A3A">想法</text>
+    <text x="88" y="310" font-size="16" fill="#4B5563">先记下想做什么、给谁用、<tspan x="88" dy="24">哪些暂时不做。</tspan></text>
+    <text x="88" y="374" font-size="14" fill="#2F5D8A">留下：想法说明</text>
+    <rect x="456" y="210" width="368" height="188" rx="12" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="480" y="240" font-size="14" font-weight="bold" fill="#2F5D8A">02</text>
+    <text x="480" y="274" font-size="21" font-weight="bold" fill="#1E2A3A">多方讨论</text>
+    <text x="480" y="310" font-size="16" fill="#4B5563">不同角色分别看，把范围、风险和<tspan x="480" dy="24">验收方式问清楚。</tspan></text>
+    <text x="480" y="374" font-size="14" fill="#2F5D8A">留下：决定 + 待定问题</text>
+    <rect x="848" y="210" width="368" height="188" rx="12" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="872" y="240" font-size="14" font-weight="bold" fill="#2F5D8A">03</text>
+    <text x="872" y="274" font-size="21" font-weight="bold" fill="#1E2A3A">建设方案</text>
+    <text x="872" y="310" font-size="16" fill="#4B5563">把决定整理成方案，比较几种做法，<tspan x="872" dy="24">选出推荐方案。</tspan></text>
+    <text x="872" y="374" font-size="14" fill="#2F5D8A">留下：建设方案</text>
+    <rect x="64" y="420" width="368" height="188" rx="12" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="88" y="450" font-size="14" font-weight="bold" fill="#2F5D8A">04</text>
+    <text x="88" y="484" font-size="21" font-weight="bold" fill="#1E2A3A">多方评审</text>
+    <text x="88" y="520" font-size="16" fill="#4B5563">产品、技术等角色分别看；有风险<tspan x="88" dy="24">再加安全、成本、合规；问题不关不能过。</tspan></text>
+    <text x="88" y="584" font-size="14" fill="#2F5D8A">留下：问题清单 + 修改版</text>
+    <rect x="456" y="420" width="368" height="188" rx="12" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="480" y="450" font-size="14" font-weight="bold" fill="#2F5D8A">05</text>
+    <text x="480" y="484" font-size="21" font-weight="bold" fill="#1E2A3A">需求规格</text>
+    <text x="480" y="520" font-size="16" fill="#4B5563">评审通过之后才写需求；<tspan x="480" dy="24">检查、由人确认，然后锁定。</tspan></text>
+    <text x="480" y="584" font-size="14" fill="#2F5D8A">留下：需求规格</text>
+    <rect x="848" y="420" width="368" height="188" rx="12" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="872" y="450" font-size="14" font-weight="bold" fill="#2F5D8A">06</text>
+    <text x="872" y="484" font-size="21" font-weight="bold" fill="#1E2A3A">设计规格</text>
+    <text x="872" y="520" font-size="16" fill="#4B5563">需求锁定之后才做设计；<tspan x="872" dy="24">拆模块、接口和依赖，复核后交接。</tspan></text>
+    <text x="872" y="584" font-size="14" fill="#2F5D8A">留下：设计规格</text>
+  </g>
+  <g id="six-result" data-pptx-bounds="48 622 1180 66">
+    <rect x="64" y="628" width="1152" height="56" fill="#F5F8FB"/>
+    <text x="84" y="648" font-size="16" fill="#1E2A3A">本案例：7 个议题 → 15 版方案 → 58 条需求 → 17 个设计模块。</text>
+    <text x="84" y="672" font-size="16" fill="#3F4A5A">特色不是“一次写出文档”，而是把不同意见、修改和门禁都留在了过程里。</text>
+  </g>
+  <g id="six-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">05 / 15</text>
+  </g>
+</svg>

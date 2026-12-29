@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}设备资源 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}设备资源{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>实验室与设备台账</h2>
+    <p>设备状态、风险评分与所需培训决定资源状态门；风险评分按当前阈值实时计算。</p>
+  </div>
+</div>
+
+{% if can_manage_labs %}
+<details class="create">
+  <summary>新增实验室</summary>
+  <div class="create-body">
+    <form method="post" action="{{ url_for('resources_add_lab') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field"><label>名称</label><input name="name" required placeholder="例如：生物实验室 D"></div>
+        <div class="field"><label>楼栋</label><input name="building" placeholder="理科楼"></div>
+        <div class="field"><label>房间</label><input name="room" placeholder="306"></div>
+        <div class="field"><label>容量</label><input name="capacity" type="number" min="0" value="30"></div>
+        <div class="field"><label>统一准入培训</label>
+          <select name="required_training_id">
+            <option value="">不要求</option>
+            {% for tt in training_types %}<option value="{{ tt.id }}">{{ tt.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>状态</label><select name="status"><option>开放</option><option>停用</option></select></div>
+        <div class="field field-wide"><label>备注</label><input name="note" placeholder="可选"></div>
+        <div class="actions"><button class="btn btn-primary" type="submit">保存实验室</button></div>
+      </div>
+    </form>
+  </div>
+</details>
+{% endif %}
+
+{% if can_manage_devices %}
+<details class="create">
+  <summary>新增设备</summary>
+  <div class="create-body">
+    <form method="post" action="{{ url_for('resources_add_device') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field"><label>设备编号</label><input name="code" required placeholder="EQ-101"></div>
+        <div class="field"><label>设备名称</label><input name="name" required placeholder="数字频率计"></div>
+        <div class="field"><label>所属实验室</label>
+          <select name="lab_id" required>
+            {% for lab in manageable_labs %}<option value="{{ lab.id }}">{{ lab.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>设备分类</label><input name="category" placeholder="电子仪器"></div>
+        <div class="field"><label>风险评分（0–100）</label><input name="risk_score" type="number" min="0" max="100" value="20"></div>
+        <div class="field"><label>状态</label>
+          <select name="status">{% for s in device_states %}<option>{{ s }}</option>{% endfor %}</select>
+        </div>
+        <div class="field"><label>要求培训</label>
+          <select name="required_training_id">
+            <option value="">不要求</option>
+            {% for tt in training_types %}<option value="{{ tt.id }}">{{ tt.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field field-wide"><label>备注</label><input name="note" placeholder="可选"></div>
+        <div class="actions"><button class="btn btn-primary" type="submit">保存设备</button></div>
+      </div>
+    </form>
+  </div>
+</details>
+{% endif %}
+
+<div class="card">
+  <div class="section-title"><span>实验室（{{ labs|length }}）</span></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>编号</th><th>名称</th><th>位置</th><th>容量</th><th>准入培训</th><th>状态</th>{% if can_manage_labs %}<th>状态维护</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for lab in labs %}
+        <tr>
+          <td class="mono">{{ lab.id }}</td>
+          <td><strong>{{ lab.name }}</strong></td>
+          <td>{{ lab.building }} {{ lab.room }}</td>
+          <td>{{ lab.capacity }}</td>
+          <td>{{ lab.required_training_name or '—' }}</td>
+          <td><span class="badge {{ lab.status|badge }}">{{ lab.status }}</span></td>
+          {% if can_manage_labs %}
+          <td>
+            <form class="inline-form" method="post" action="{{ url_for('resources_lab_status', lab_id=lab.id) }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <select name="status"><option {{ 'selected' if lab.status == '开放' else '' }}>开放</option><option {{ 'selected' if lab.status == '停用' else '' }}>停用</option></select>
+              <input name="reason" placeholder="原因" required>
+              <button class="btn btn-ghost btn-sm" type="submit">更新</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="section-title"><span>设备（{{ devices|length }}）</span><span class="muted small">状态流：正常可用 → 使用中 → 归还/签退；停用、维修、报废须经授权流程</span></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>编号</th><th>设备</th><th>实验室</th><th>风险</th><th>状态</th><th>要求培训</th><th>备注</th>{% if can_manage_devices %}<th>状态维护</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for d in devices %}
+        <tr>
+          <td class="mono">{{ d.code }}</td>
+          <td><strong>{{ d.name }}</strong><br><span class="muted small">{{ d.category }}</span></td>
+          <td>{{ d.lab_name }}</td>
+          <td><span class="badge {{ d.effective_risk|badge }}">{{ d.effective_risk }}风险</span><br><span class="muted small">评分 {{ d.risk_score }}</span></td>
+          <td><span class="badge {{ d.status|badge }}">{{ d.status }}</span></td>
+          <td>{{ d.required_training_name or '—' }}</td>
+          <td class="small">{{ d.note or '—' }}</td>
+          {% if can_manage_devices %}
+          {% if d.status != '已报废' and (g.user.role != 'lab_admin' or d.lab_id in g.scope_labs) %}
+          <td>
+            <form class="inline-form" method="post" action="{{ url_for('resources_device_status', device_id=d.id) }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <select name="status">
+                {% for target in allowed_transitions.get(d.status, []) %}
+                  {% if not (target == '正常可用' and g.user.role != 'safety_officer') and not (target == '安全停用' and g.user.role != 'safety_officer') %}
+                    <option>{{ target }}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+              <input name="reason" placeholder="原因" required>
+              <button class="btn btn-ghost btn-sm" type="submit">迁移</button>
+            </form>
+          </td>
+          {% else %}
+          <td><span class="muted small">—</span></td>
+          {% endif %}
+          {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

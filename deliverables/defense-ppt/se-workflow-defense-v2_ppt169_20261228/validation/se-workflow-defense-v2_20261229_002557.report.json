@@ -1,0 +1,263 @@
+{
+  "schema": "ppt-master.pptx-postflight-report.v1",
+  "status": "passed",
+  "output": {
+    "path": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228\\exports\\se-workflow-defense-v2_20261229_002557.pptx",
+    "bytes": 1613548
+  },
+  "source": {
+    "svg_slide_count": 15,
+    "layout_definition_count": 0,
+    "fingerprint": {
+      "algorithm": "sha256",
+      "digest": "02a3d8fd94a67e6804213bc9793b5e1018924cf37c2e7984407e32c4c337d87a",
+      "file_count": 15,
+      "files": [
+        {
+          "file": "01_cover.svg",
+          "sha256": "5c666e22db404adc1376641a5a63d8118b20f90619d76dc0e465d388cbbf762f"
+        },
+        {
+          "file": "02_why_workflow.svg",
+          "sha256": "f39d45bf260c742d4648520c9bb8270097f2c01d5bc0f183c4ca0f6763b158e0"
+        },
+        {
+          "file": "03_architecture.svg",
+          "sha256": "8d06c41110bd75c0d9d63a8a18703959024b87d5de434e8bfc961363933500bd"
+        },
+        {
+          "file": "04_workflow_flowchart.svg",
+          "sha256": "1463b60ea44b79fd1d8e81d2c3f69d95b45f60d4249a79260f0ac7585cc00cea"
+        },
+        {
+          "file": "05_m1_discussion.svg",
+          "sha256": "b8ac317a3154dfa958aa2a192e3ecb57bb0f9d3d3c5baae621a197e3f959404e"
+        },
+        {
+          "file": "06_m1_review.svg",
+          "sha256": "eb814d913626feb1f3c7837141ac046c0da3ad879a0ccce1d95a9bf7aedb0009"
+        },
+        {
+          "file": "07_m1_gates.svg",
+          "sha256": "3b83cb734448688b4345b23be1b46203cf2db0ac91bc93166e11554fbd47a651"
+        },
+        {
+          "file": "08_case_m1.svg",
+          "sha256": "a3049e5927ea9cdc03ac49c5eab0c66073b8bd95323d7459cb7e4b57602c04ee"
+        },
+        {
+          "file": "09_task_decomposition.svg",
+          "sha256": "5ce4ab0fc58fef58da933862e6718bb573018aaa1edd2dc09c478ff30e0a40f1"
+        },
+        {
+          "file": "10_task_validation.svg",
+          "sha256": "771453c631c429d3f6d28d4b0ee9b5d77db9faa42a94c87b358c36dc39c994de"
+        },
+        {
+          "file": "11_task_graph.svg",
+          "sha256": "74632071ec56bb6ec07baf8b2cc6c59403c5c21002ab32ade649d566e5221adc"
+        },
+        {
+          "file": "12_execution.svg",
+          "sha256": "253f77d556e779c05f8b7e56f5239e414adeba5aa6619b540f825b384525f4fa"
+        },
+        {
+          "file": "13_product_demo.svg",
+          "sha256": "a82b4719e6bfe1dc1aed3c64480e7b583c44f138850205cad0662224be72a4d9"
+        },
+        {
+          "file": "14_appendix_evidence.svg",
+          "sha256": "b76853c9cc1eb8d65418466861c1fb38bc796337a517371d56a583e2149576c0"
+        },
+        {
+          "file": "15_appendix_decisions.svg",
+          "sha256": "635560abd53da38625bc9f3d46ffe3b367ff566cd8c7e52e88689a00edf28d13"
+        }
+      ]
+    },
+    "authoring_roundtrip": null
+  },
+  "package": {
+    "zip_integrity": "passed",
+    "corrupt_member": null,
+    "slides": 15,
+    "notes": 15,
+    "masters": 1,
+    "layouts": 1,
+    "charts": 0,
+    "tables": 0,
+    "workbooks": 0
+  },
+  "checks": {
+    "zip_integrity": "passed",
+    "slide_count": "passed",
+    "internal_relationships": "enforced-at-build",
+    "structured_package": "not-applicable",
+    "transitions": "enforced-at-build",
+    "animations": "enforced-at-build",
+    "project_svg_contract": "enforced-at-build",
+    "compatibility_normalization": "not-applicable",
+    "authoring_roundtrip": "not-applicable",
+    "quality_gate": "passed",
+    "quality_warnings": "passed",
+    "template_tokens": "passed",
+    "external_images": "passed",
+    "font_portability": "passed"
+  },
+  "quality": {
+    "status": "loaded",
+    "path": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228\\validation\\svg_quality_report.json",
+    "schema": "ppt-master.svg-quality-report.v1",
+    "stage": "final",
+    "canonical_authoring": true,
+    "source_match": "passed",
+    "source_fingerprint": {
+      "algorithm": "sha256",
+      "digest": "02a3d8fd94a67e6804213bc9793b5e1018924cf37c2e7984407e32c4c337d87a",
+      "file_count": 15,
+      "files": [
+        {
+          "file": "01_cover.svg",
+          "sha256": "5c666e22db404adc1376641a5a63d8118b20f90619d76dc0e465d388cbbf762f"
+        },
+        {
+          "file": "02_why_workflow.svg",
+          "sha256": "f39d45bf260c742d4648520c9bb8270097f2c01d5bc0f183c4ca0f6763b158e0"
+        },
+        {
+          "file": "03_architecture.svg",
+          "sha256": "8d06c41110bd75c0d9d63a8a18703959024b87d5de434e8bfc961363933500bd"
+        },
+        {
+          "file": "04_workflow_flowchart.svg",
+          "sha256": "1463b60ea44b79fd1d8e81d2c3f69d95b45f60d4249a79260f0ac7585cc00cea"
+        },
+        {
+          "file": "05_m1_discussion.svg",
+          "sha256": "b8ac317a3154dfa958aa2a192e3ecb57bb0f9d3d3c5baae621a197e3f959404e"
+        },
+        {
+          "file": "06_m1_review.svg",
+          "sha256": "eb814d913626feb1f3c7837141ac046c0da3ad879a0ccce1d95a9bf7aedb0009"
+        },
+        {
+          "file": "07_m1_gates.svg",
+          "sha256": "3b83cb734448688b4345b23be1b46203cf2db0ac91bc93166e11554fbd47a651"
+        },
+        {
+          "file": "08_case_m1.svg",
+          "sha256": "a3049e5927ea9cdc03ac49c5eab0c66073b8bd95323d7459cb7e4b57602c04ee"
+        },
+        {
+          "file": "09_task_decomposition.svg",
+          "sha256": "5ce4ab0fc58fef58da933862e6718bb573018aaa1edd2dc09c478ff30e0a40f1"
+        },
+        {
+          "file": "10_task_validation.svg",
+          "sha256": "771453c631c429d3f6d28d4b0ee9b5d77db9faa42a94c87b358c36dc39c994de"
+        },
+        {
+          "file": "11_task_graph.svg",
+          "sha256": "74632071ec56bb6ec07baf8b2cc6c59403c5c21002ab32ade649d566e5221adc"
+        },
+        {
+          "file": "12_execution.svg",
+          "sha256": "253f77d556e779c05f8b7e56f5239e414adeba5aa6619b540f825b384525f4fa"
+        },
+        {
+          "file": "13_product_demo.svg",
+          "sha256": "a82b4719e6bfe1dc1aed3c64480e7b583c44f138850205cad0662224be72a4d9"
+        },
+        {
+          "file": "14_appendix_evidence.svg",
+          "sha256": "b76853c9cc1eb8d65418466861c1fb38bc796337a517371d56a583e2149576c0"
+        },
+        {
+          "file": "15_appendix_decisions.svg",
+          "sha256": "635560abd53da38625bc9f3d46ffe3b367ff566cd8c7e52e88689a00edf28d13"
+        }
+      ]
+    },
+    "summary": {
+      "total": 15,
+      "passed": 15,
+      "warnings": 0,
+      "errors": 0,
+      "file_errors": 0,
+      "file_warnings": 0,
+      "project_errors": 0,
+      "project_warnings": 0
+    },
+    "categories": {
+      "blocking": {
+        "count": 0,
+        "issues": []
+      },
+      "introduced": {
+        "count": 0,
+        "issues": []
+      },
+      "inherited": {
+        "count": 0,
+        "issues": []
+      },
+      "source-import": {
+        "count": 0,
+        "summary": {
+          "warning_count": 0,
+          "by_code": {}
+        }
+      }
+    }
+  },
+  "resources": {
+    "unresolved_template_tokens": [],
+    "fonts": {
+      "stacks": [
+        "Arial, Microsoft YaHei"
+      ],
+      "generic_only_stacks": [],
+      "unsafe_exported_faces": []
+    },
+    "images": {
+      "data_uri": 0,
+      "local": 6,
+      "external": 0,
+      "external_references": []
+    }
+  },
+  "export_policy": {
+    "project_svg_contract": "strict",
+    "dangerous_normalization_count": 0
+  },
+  "deck_motion": {
+    "kiosk": false,
+    "transition": {
+      "effect": "fade",
+      "effect_options": {},
+      "duration": 0.4,
+      "auto_advance": null,
+      "sound": null
+    },
+    "animation": {
+      "effect": "none",
+      "effect_request": null,
+      "duration": 0.5,
+      "stagger": 0.2,
+      "trigger": "after-previous"
+    },
+    "cli_overrides": {
+      "transition": false,
+      "transition_duration": false,
+      "auto_advance": false,
+      "transition_sound": false,
+      "animation": false,
+      "animation_duration": false,
+      "animation_stagger": false,
+      "animation_trigger": false
+    },
+    "narration_timings": false
+  },
+  "backup_path": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228\\backup\\20261229_002557\\svg_output",
+  "conversion_trace_path": null
+}

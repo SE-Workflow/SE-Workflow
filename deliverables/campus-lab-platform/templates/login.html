@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}登录 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block body_class %}public-shell login-shell{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <section class="auth-hero">
+    <div>
+      <div class="hero-brand"><span class="brand-mark">CL</span> 校园实验室 · 安全准入与设备预约</div>
+      <h1>先准入、后预约、<br>再使用、全程可追踪。</h1>
+      <p>面向高校实验室的本地 Web 管理平台，覆盖账号权限、设备台账、安全培训、预约审批、风险复核、签到签退、巡检维修、事件处置、通知、统计与审计。</p>
+      <div class="auth-feature">
+        <div><strong>五类角色</strong>学生、指导教师、实验室管理员、安全员与系统管理员，服务端执行最小权限。</div>
+        <div><strong>四类硬阻断</strong>准入资格门、资源状态门、占用门、流程门，各自返回可区分的拒绝结果。</div>
+        <div><strong>全过程留痕</strong>成功操作同事务审计，失败尝试 best-effort 留痕，审计只追加。</div>
+        <div><strong>安全默认值</strong>双会话超时、登录失败锁定、CSRF 校验、HttpOnly/SameSite Cookie。</div>
+      </div>
+    </div>
+    <div class="auth-quote">答辩案例 · SE-Workflow M1 → M5 → 人工接管 → 可运行平台</div>
+  </section>
+  <section class="auth-panel">
+    <div class="auth-card">
+      <h2>进入平台</h2>
+      <p class="sub">演示环境使用本地 SQLite；点击下方演示身份可自动填充账号与口令。</p>
+      <form method="post" action="{{ url_for('login') }}" id="login-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="field" style="margin-bottom:12px">
+          <label for="username">用户名</label>
+          <input id="username" name="username" type="text" autocomplete="username" required autofocus placeholder="student1">
+        </div>
+        <div class="field" style="margin-bottom:16px">
+          <label for="password">口令</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="演示口令">
+        </div>
+        <button class="btn btn-primary" type="submit" style="width:100%;padding:10px 14px;font-size:13px">登录</button>
+      </form>
+      <div class="demo-accounts">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <label style="margin:0">演示账号（口令 {{ demo_password }}）</label>
+          <a href="{{ url_for('case_page') }}" class="small">案例过程 →</a>
+        </div>
+        <div class="demo-account-grid">
+          {% for username, label in demo_accounts %}
+          <button type="button" class="demo-account" data-username="{{ username }}" data-password="{{ demo_password }}">
+            <strong>{{ label }}</strong>
+            <small>{{ username }}</small>
+          </button>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('.demo-account').forEach(function (button) {
+  button.addEventListener('click', function () {
+    var u = document.getElementById('username');
+    var p = document.getElementById('password');
+    if (u && p) {
+      u.value = button.dataset.username || '';
+      p.value = button.dataset.password || '';
+      u.focus();
+    }
+  });
+});
+</script>
+{% endblock %}

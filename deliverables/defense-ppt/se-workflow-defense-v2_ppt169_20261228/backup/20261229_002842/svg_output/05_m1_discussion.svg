@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="discussion-v2-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="discussion-v2-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第一部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">多方讨论：谁在说，怎么收敛</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">六阶段中的第 1–3 阶段：想法 → 多方讨论 → 建设方案。角色代理独立发言，产出 DEC 与 OI，不直接成为需求规格。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="discussion-v2-rail" data-pptx-bounds="48 176 1180 32" font-size="14">
+    <text x="64" y="198" font-weight="bold" fill="#2F5D8A">01 想法</text>
+    <text x="256" y="198" font-weight="bold" fill="#2F5D8A">02 多方讨论</text>
+    <text x="448" y="198" font-weight="bold" fill="#2F5D8A">03 建设方案</text>
+    <text x="640" y="198" fill="#5F6B7A">04 多方评审</text>
+    <text x="832" y="198" fill="#5F6B7A">05 需求规格</text>
+    <text x="1024" y="198" fill="#5F6B7A">06 设计规格</text>
+  </g>
+  <g id="discussion-v2-roles" data-pptx-bounds="48 222 380 300">
+    <text x="64" y="242" font-size="14" font-weight="bold" fill="#2F5D8A">本案例的发言角色（52 条）</text>
+    <text x="64" y="272" font-size="14" fill="#6B7280">角色</text>
+    <text x="400" y="272" font-size="14" fill="#6B7280" text-anchor="end">发言</text>
+    <line x1="64" y1="282" x2="400" y2="282" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="64" y="312" font-size="18" fill="#1E2A3A">产品经理（提案）</text>
+    <text x="400" y="312" font-size="18" fill="#2F5D8A" text-anchor="end">12</text>
+    <text x="64" y="342" font-size="18" fill="#1E2A3A">技术专家</text>
+    <text x="400" y="342" font-size="18" fill="#2F5D8A" text-anchor="end">19</text>
+    <text x="64" y="372" font-size="18" fill="#1E2A3A">领域专家</text>
+    <text x="400" y="372" font-size="18" fill="#2F5D8A" text-anchor="end">6</text>
+    <text x="64" y="402" font-size="18" fill="#1E2A3A">测试专家</text>
+    <text x="400" y="402" font-size="18" fill="#2F5D8A" text-anchor="end">6</text>
+    <text x="64" y="432" font-size="18" fill="#1E2A3A">安全专家</text>
+    <text x="400" y="432" font-size="18" fill="#2F5D8A" text-anchor="end">6</text>
+    <text x="64" y="462" font-size="18" fill="#1E2A3A">用户体验专家</text>
+    <text x="400" y="462" font-size="18" fill="#2F5D8A" text-anchor="end">3</text>
+    <line x1="64" y1="478" x2="400" y2="478" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="64" y="506" font-size="14" fill="#4B5563">另有主持人负责拆题与检查共识；不参与发言计数。</text>
+  </g>
+  <g id="discussion-v2-steps" data-pptx-bounds="440 222 780 310">
+    <text x="476" y="242" font-size="14" font-weight="bold" fill="#2F5D8A">讨论如何推进</text>
+    <text x="476" y="278" font-size="20" font-weight="bold" fill="#1E2A3A">01  主持人拆题</text>
+    <text x="476" y="304" font-size="16" fill="#3F4A5A">从想法中拆出 3–5 个有实质取舍的议题，并决定需要哪些专业角色；本案例 7 个。</text>
+    <text x="476" y="342" font-size="20" font-weight="bold" fill="#1E2A3A">02  产品经理提案，专家独立表态</text>
+    <text x="476" y="368" font-size="16" fill="#3F4A5A">产品经理给出候选；技术、领域、测试、安全、体验角色第一轮相互独立回答。</text>
+    <text x="476" y="406" font-size="20" font-weight="bold" fill="#1E2A3A">03  异议、质询与修订</text>
+    <text x="476" y="432" font-size="16" fill="#3F4A5A">不同角色提出异议或附加条件；提案人逐条回应；下一轮只讨论尚未解决的分歧。</text>
+    <text x="476" y="470" font-size="20" font-weight="bold" fill="#1E2A3A">04  共识检查或转人工</text>
+    <text x="476" y="496" font-size="16" fill="#3F4A5A">必要角色全部接受、且无未结异议才形成共识；超过 3 轮、连续 2 轮无新增或<tspan x="476" dy="24">缺少关键信息时，转人工裁决或延期。</tspan></text>
+  </g>
+  <g id="discussion-v2-result" data-pptx-bounds="48 548 1180 90">
+    <rect x="64" y="558" width="1152" height="78" fill="#F5F8FB"/>
+    <text x="84" y="586" font-size="17" fill="#1E2A3A">本案例：7 个议题、12 轮、52 条发言；5 个异议全部得到回应，7 个议题均达成共识。</text>
+    <text x="84" y="612" font-size="17" fill="#1E2A3A">输出：DEC（有理由的决策）/ OI（未决项），映射进建设方案；不是需求规格本身。</text>
+    <text x="84" y="634" font-size="14" fill="#4B5563">角色代理由独立模型调用生成、按 JSON Schema 校验；最终人工门仍由人操作。</text>
+  </g>
+  <g id="discussion-v2-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">05 / 15</text>
+  </g>
+</svg>

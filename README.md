@@ -12,6 +12,8 @@
 
 错误提示页继续使用 Studio 紫色基础模板；主要 React 页面使用 Material UI 的蓝/青主题。首页 `/` 提供阶段说明和需求记录，`/requirements` 用于分析和审批需求，`/tools/planner` 和 `/tools/decomposition` 用于提交模块 1 已审批设计规格或标准 SDD 文档进入 M5 V2 工作流，`/settings` 用于配置，`/testing` 用于查看质量门禁。结果页 `/result/<plan_id>` 展示 M5 V2 任务工作台；历史 32 位 `plan_id` 结果页已下线。
 
+答辩案例的目标平台位于 `deliverables/campus-lab-platform/`，作为独立进程运行（默认端口 5001）；Studio 前端不嵌入、不加载该目标平台。工作流过程在 Studio（默认端口 5000）展示，产品功能演示在目标平台进行。
+
 启动：在项目根目录运行 `python -m pip install -r requirements.txt`，再运行 `python app.py`。
 
 需求工作页连接 `backend/features/design_spec/engine`，新运行依次完成**想法、讨论、建设方案、评审、需求规格、设计规格**。阶段产物支持历史版本、原文和决策追踪、人工审批、局部返工及 Markdown／JSON 导出。Mock 可填入课程案例，也可按「名称、目标、用户、范围、验收」分行填写自定义输入。真实模型连接读取根目录 `.env` 的 `LLM_*`，独立需求模块也识别 `MODEL_*`。

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="validation-v2-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="validation-v2-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第二部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">校验与编排：先验证，再排期，最后由人确认</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">结构、DAG、引用、估算和粒度先由程序检查；独立审查与人工确认后，HEFT 才按工作日历和资源排期。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="validation-v2-table" data-pptx-bounds="48 182 1180 430">
+    <rect x="64" y="186" width="1152" height="46" fill="#EFF6FC"/>
+    <text x="80" y="216" font-size="16" font-weight="bold" fill="#2F5D8A">环节</text>
+    <text x="230" y="216" font-size="16" font-weight="bold" fill="#2F5D8A">谁</text>
+    <text x="370" y="216" font-size="16" font-weight="bold" fill="#2F5D8A">检查 / 产出</text>
+    <text x="950" y="216" font-size="16" font-weight="bold" fill="#2F5D8A">本案例</text>
+    <line x1="64" y1="232" x2="1216" y2="232" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="214" y1="232" x2="214" y2="602" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="354" y1="232" x2="354" y2="602" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="934" y1="232" x2="934" y2="602" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="80" y="270" font-size="17" font-weight="bold" fill="#1E2A3A">任务图生成</text>
+    <text x="230" y="270" font-size="16" fill="#3F4A5A">模型</text>
+    <text x="370" y="262" font-size="16" fill="#1E2A3A">按设计模块、工作包、需求/验收生成<tspan x="370" dy="22">任务、依赖、角色与估算</tspan></text>
+    <text x="950" y="262" font-size="16" fill="#1E2A3A">38 任务 / 55 依赖 /<tspan x="950" dy="22">22 次模型调用</tspan></text>
+    <line x1="64" y1="306" x2="1216" y2="306" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="80" y="344" font-size="17" font-weight="bold" fill="#1E2A3A">结构与 DAG</text>
+    <text x="230" y="344" font-size="16" fill="#3F4A5A">服务端</text>
+    <text x="370" y="336" font-size="16" fill="#1E2A3A">编号唯一、字段完整、工作包引用；<tspan x="370" dy="22">依赖有效、无环</tspan></text>
+    <text x="950" y="344" font-size="16" fill="#1E2A3A">全部通过</text>
+    <line x1="64" y1="380" x2="1216" y2="380" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="80" y="418" font-size="17" font-weight="bold" fill="#1E2A3A">追溯与粒度</text>
+    <text x="230" y="418" font-size="16" fill="#3F4A5A">服务端</text>
+    <text x="370" y="410" font-size="16" fill="#1E2A3A">需求/设计/验收引用、源引文、角色、<tspan x="370" dy="22">三点估算；中粒度阈值</tspan></text>
+    <text x="950" y="410" font-size="16" fill="#1E2A3A">58/58 覆盖；<tspan x="950" dy="22">1 项超限（未自动拆）</tspan></text>
+    <line x1="64" y1="454" x2="1216" y2="454" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="80" y="492" font-size="17" font-weight="bold" fill="#1E2A3A">独立审查</text>
+    <text x="230" y="492" font-size="16" fill="#3F4A5A">独立模型</text>
+    <text x="370" y="484" font-size="16" fill="#1E2A3A">实现、依赖、估算、验收；<tspan x="370" dy="22">阻断项必须处理</tspan></text>
+    <text x="950" y="492" font-size="16" fill="#1E2A3A">15 项检查 / 4 项提醒</text>
+    <line x1="64" y1="528" x2="1216" y2="528" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="80" y="566" font-size="17" font-weight="bold" fill="#1E2A3A">人确认 + 排期</text>
+    <text x="230" y="566" font-size="16" fill="#3F4A5A">人 + HEFT</text>
+    <text x="370" y="558" font-size="16" fill="#1E2A3A">人确认任务图与风险；按工作日历、容量、<tspan x="370" dy="22">效率、独占资源排期；生成任务文档并发布</tspan></text>
+    <text x="950" y="558" font-size="16" fill="#1E2A3A">R1–R9 接受；<tspan x="950" dy="22">147 天；v2 已发布</tspan></text>
+    <line x1="64" y1="602" x2="1216" y2="602" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="validation-v2-note" data-pptx-bounds="48 604 1180 80">
+    <text x="64" y="632" font-size="16" fill="#1E2A3A">关键路径：T-AUTH-01 → T-AUTH-03 → T-RES-01 → T-TRAIN-02 → T-BOOK-01 → T-BOOK-02 → T-APPROVE-01 → T-ACCEPT-01</text>
+    <text x="64" y="658" font-size="14" fill="#4B5563">超限任务是 T-ACCEPT-01（关联 5 条需求 &gt; 4 阈值）；中粒度、advisory 模式，未自动拆分，作为已知检查结果保留。</text>
+  </g>
+  <g id="validation-v2-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">10 / 15</text>
+  </g>
+</svg>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="gates-v2-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="gates-v2-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第一部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">通过之后：SRS → 冻结 → SDD → M5</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">方案评审通过后才生成 SRS；SRS 校验并冻结后才生成 SDD；SDD 复核通过后才交给 M5。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="gates-v2-chain" data-pptx-bounds="48 190 1180 136">
+    <rect x="64" y="204" width="264" height="112" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="80" y="228" font-size="14" font-weight="bold" fill="#2F5D8A">04</text>
+    <text x="80" y="260" font-size="18" font-weight="bold" fill="#1E2A3A">方案评审</text>
+    <text x="80" y="286" font-size="16" fill="#4B5563">必要评审齐全</text>
+    <text x="80" y="308" font-size="16" fill="#4B5563">阻断问题关闭</text>
+    <rect x="360" y="204" width="264" height="112" fill="#F5F8FB" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="376" y="228" font-size="14" font-weight="bold" fill="#2F5D8A">05</text>
+    <text x="376" y="260" font-size="18" font-weight="bold" fill="#1E2A3A">需求规格 SRS-009</text>
+    <text x="376" y="286" font-size="16" fill="#4B5563">58 条需求 / 44 FR + 14 NFR<tspan x="376" dy="22">校验、审批、冻结</tspan></text>
+    <rect x="656" y="204" width="264" height="112" fill="#F5F8FB" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="672" y="228" font-size="14" font-weight="bold" fill="#2F5D8A">06</text>
+    <text x="672" y="260" font-size="18" font-weight="bold" fill="#1E2A3A">设计规格 SDD-001</text>
+    <text x="672" y="286" font-size="16" fill="#4B5563">17 个设计模块<tspan x="672" dy="22">校验、复核、审批</tspan></text>
+    <rect x="952" y="204" width="264" height="112" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="968" y="228" font-size="14" font-weight="bold" fill="#2F5D8A">M5</text>
+    <text x="968" y="260" font-size="18" font-weight="bold" fill="#1E2A3A">任务规划</text>
+    <text x="968" y="286" font-size="16" fill="#4B5563">读取已冻结 SRS<tspan x="968" dy="22">和已审批 SDD</tspan></text>
+    <text x="344" y="270" font-size="18" fill="#5F6B7A" text-anchor="middle">→</text>
+    <text x="640" y="270" font-size="18" fill="#5F6B7A" text-anchor="middle">→</text>
+    <text x="936" y="270" font-size="18" fill="#5F6B7A" text-anchor="middle">→</text>
+  </g>
+  <g id="gates-v2-detail" data-pptx-bounds="48 350 1180 186">
+    <text x="64" y="382" font-size="18" font-weight="bold" fill="#2F5D8A">SRS 进入设计前要校验并冻结</text>
+    <text x="64" y="414" font-size="16" fill="#3F4A5A">编号、验收用例、需求追溯、语义复核；</text>
+    <text x="64" y="440" font-size="16" fill="#3F4A5A">人工审批后冻结；冻结版本带内容指纹。</text>
+    <text x="64" y="468" font-size="16" fill="#3F4A5A">本案例：9 版需求、55 个问题关闭。</text>
+    <text x="656" y="382" font-size="18" font-weight="bold" fill="#2F5D8A">SDD 以冻结的 SRS 为前置</text>
+    <text x="656" y="414" font-size="16" fill="#3F4A5A">检查冻结需求指纹、引用、覆盖、依赖；</text>
+    <text x="656" y="440" font-size="16" fill="#3F4A5A">独立设计复核，人工审批后才交接 M5。</text>
+    <text x="656" y="468" font-size="16" fill="#3F4A5A">本案例：1 版设计。</text>
+  </g>
+  <g id="gates-v2-note" data-pptx-bounds="48 540 1180 90">
+    <rect x="64" y="548" width="1152" height="76" fill="#F5F8FB"/>
+    <text x="84" y="576" font-size="17" fill="#1E2A3A">冻结后再修改，会生成新版本并重新校验、审批；旧版本仍可回看，下游交接会显示原版本。</text>
+    <text x="84" y="604" font-size="17" fill="#1E2A3A">顺序不能跳过：方案通过 → SRS → SRS 冻结 → SDD → SDD 审批 → M5。</text>
+  </g>
+  <g id="gates-v2-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">07 / 15</text>
+  </g>
+</svg>

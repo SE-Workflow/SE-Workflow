@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="evidencev2-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="evidencev2-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">附录 A</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">验证、风险与边界</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">答辩备用：测试记录、已接受的风险和当前边界。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="evidencev2-photo" data-pptx-bounds="56 182 768 492">
+    <image href="../images/studio-m5-quality.png" x="64" y="190" width="760" height="475" preserveAspectRatio="xMidYMid meet" data-pptx-alt="SE-Workflow Studio stage quality page with 15 checks and accepted QA coverage risk."/>
+    <rect x="63" y="189" width="762" height="477" fill="none" stroke="#D7E0EA" stroke-width="1"/>
+  </g>
+  <g id="evidencev2-facts" data-pptx-bounds="848 182 376 492">
+    <rect x="856" y="190" width="360" height="475" fill="#F5F8FB"/>
+    <text x="884" y="224" font-size="14" font-weight="bold" fill="#2F5D8A">验证</text>
+    <text x="884" y="256" font-size="16" fill="#1E2A3A">312 平台 / 第三方测试通过<tspan x="884" dy="26">58 前端测试通过</tspan><tspan x="884" dy="26">8 目标平台流程测试通过</tspan><tspan x="884" dy="26">15 阶段质量检查 / 4 项提醒</tspan></text>
+    <line x1="884" y1="354" x2="1188" y2="354" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="884" y="382" font-size="14" font-weight="bold" fill="#A63D32">已接受风险</text>
+    <text x="884" y="414" font-size="16" fill="#1E2A3A">独立验收：27 个 ID；400+ 未独立测试<tspan x="884" dy="26">T-AUTH-01 失败，人工终止；37 个未开始</tspan></text>
+    <line x1="884" y1="462" x2="1188" y2="462" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="884" y="490" font-size="14" font-weight="bold" fill="#2F5D8A">边界</text>
+    <text x="884" y="522" font-size="16" fill="#1E2A3A">本地单用户；非生产、非多租户<tspan x="884" dy="26">代码 Agent 非容器级沙箱</tspan><tspan x="884" dy="26">Studio 与成品为独立进程</tspan></text>
+    <text x="884" y="614" font-size="14" fill="#4B5563">口径：不声称 58 条需求逐条独立验收。</text>
+  </g>
+  <g id="evidencev2-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">14 / 15</text>
+  </g>
+</svg>

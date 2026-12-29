@@ -76,7 +76,7 @@ def record_review(state, limits, card):
                         continue
             for key in [row.category, *issue.affected_sections]:
                 if key in current and key in previous and previous[key] != current[key]:
-                    proof = f"{item.artifact_id}:{item.digest}:{key}"
+                    proof = f"{item.artifact_id}:{item.digest}:{key}:{row.issue_id}"
                     if close(state, row, item.version, proof, f"{card.scorecard_id} 复核通过 {reviewers}"):
                         break
 

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="decomp-v2-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="decomp-v2-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第二部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">任务分解：按设计模块和验收拆成任务</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">按设计模块 → 工作包 → 任务逐级展开；每个任务绑定需求、设计、验收，并给出角色、估算、输入输出和依赖。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="decomp-v2-chain" data-pptx-bounds="48 182 1180 104">
+    <rect x="64" y="194" width="264" height="78" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="80" y="220" font-size="14" font-weight="bold" fill="#2F5D8A">输入</text>
+    <text x="80" y="250" font-size="18" fill="#1E2A3A">SDD-001 / SRS-009</text>
+    <text x="360" y="238" font-size="26" fill="#5F6B7A" text-anchor="middle">→</text>
+    <rect x="392" y="194" width="264" height="78" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="408" y="220" font-size="14" font-weight="bold" fill="#2F5D8A">中间层</text>
+    <text x="408" y="250" font-size="18" fill="#1E2A3A">38 个工作包</text>
+    <text x="688" y="238" font-size="26" fill="#5F6B7A" text-anchor="middle">→</text>
+    <rect x="720" y="194" width="264" height="78" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="736" y="220" font-size="14" font-weight="bold" fill="#2F5D8A">执行单元</text>
+    <text x="736" y="250" font-size="18" fill="#1E2A3A">38 个任务</text>
+    <text x="1016" y="238" font-size="26" fill="#5F6B7A" text-anchor="middle">→</text>
+    <rect x="1048" y="194" width="168" height="78" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="1064" y="220" font-size="14" font-weight="bold" fill="#2F5D8A">关系</text>
+    <text x="1064" y="250" font-size="18" fill="#1E2A3A">55 条依赖</text>
+  </g>
+  <g id="decomp-v2-basis" data-pptx-bounds="48 290 560 300">
+    <text x="64" y="318" font-size="14" font-weight="bold" fill="#2F5D8A">分解凭据</text>
+    <text x="64" y="352" font-size="16" fill="#3F4A5A">SDD：DES 模块的职责、接口、依赖模块、关联需求、验收。</text>
+    <text x="64" y="382" font-size="16" fill="#3F4A5A">SRS：58 条需求与验收编号（AC-…）。</text>
+    <text x="64" y="412" font-size="16" fill="#3F4A5A">任务字段：requirement_ids / design_ids / acceptance_ids；</text>
+    <text x="64" y="438" font-size="16" fill="#3F4A5A">owner_role；三点人日；输入输出；依赖交付物。</text>
+    <text x="64" y="474" font-size="16" fill="#3F4A5A">粒度：中粒度 1–5 人日 / 任务，最多 4 条需求；</text>
+    <text x="64" y="500" font-size="16" fill="#3F4A5A">本案例 1 项超限（T-ACCEPT-01）。</text>
+    <text x="64" y="540" font-size="16" fill="#2F5D8A">模型给出候选；服务端校验；人确认后才进入排期。</text>
+  </g>
+  <g id="decomp-v2-task" data-pptx-bounds="632 290 632 300">
+    <rect x="648" y="302" width="568" height="276" fill="#F5F8FB"/>
+    <text x="668" y="330" font-size="14" font-weight="bold" fill="#2F5D8A">一个真实任务</text>
+    <text x="668" y="362" font-size="20" font-weight="bold" fill="#1E2A3A">T-AUTH-01 账号、角色能力与对象归属管理</text>
+    <text x="668" y="398" font-size="16" fill="#1E2A3A">设计 DES-001 · 需求 FR-077 · 工作包 WP-AUTH-1<tspan x="668" dy="28">验收 AC-FR-077-01…07 · 角色 backend · P0</tspan><tspan x="668" dy="28">三点估算：乐观 3 / 最可能 4 / 悲观 6 人日</tspan><tspan x="668" dy="28">关键输出：角色能力与数据范围矩阵</tspan><tspan x="668" dy="28">依赖：T-AUTH-01 → T-AUTH-03（FS；后继输入=角色能力矩阵）</tspan><tspan x="668" dy="28" fill="#3F4A5A">源引文：SDD-001 模块契约 / 接口契约</tspan></text>
+  </g>
+  <g id="decomp-v2-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">09 / 15</text>
+  </g>
+</svg>

@@ -33,7 +33,7 @@ from .schemas import (
     NonfunctionalRequirementBatch, RequirementPlan, RequirementDraft, RequirementsBody, RequirementsWork,
     RoutedIdeaAnalysisDraft, SolutionDraft,
     SolutionEvidenceLinks, SolutionOutline, SolutionPatch, SolutionProposal, Stage, DecisionLink, IssuePlan,
-    SampleDataDraft, SourceLink,
+    ReviewResponse, SampleDataDraft, SourceLink,
 )
 from .specification import RequirementLink, index_requirement_links, resolve_requirement_links
 from .traceability import build_spec, trace_sections
@@ -136,6 +136,20 @@ def save_proposal(state, candidate: SolutionProposal) -> None:
     publish(state, "proposal")
 
 
+def review_response_context(prior: SolutionProposal | None, remediation: dict[str, Any],
+                            allowed_ids: set[str]) -> tuple[list[ReviewResponse], set[str], list[dict[str, Any]]]:
+    inherited = [row for row in (prior.review_responses if prior else []) if row.review_id in allowed_ids]
+    pending = set(remediation) - {row.review_id for row in inherited}
+    return inherited, pending, [row for row in remediation.values() if row["review_id"] in pending]
+
+
+def merge_review_responses(inherited: list[ReviewResponse], replies: list[ReviewResponse],
+                           pending_ids: set[str]) -> list[ReviewResponse]:
+    responses = {row.review_id: row for row in inherited}
+    responses.update({row.review_id: row for row in replies if row.review_id in pending_ids})
+    return list(responses.values())
+
+
 async def proposal(flow) -> None:
     state = flow.state
     require_current(state, "discussion")
@@ -145,6 +159,9 @@ async def proposal(flow) -> None:
     pending = [item.model_dump(mode="json") for item in state.meeting.open_issues]
     remediation = {item.review_id: item.model_dump(mode="json") for card in history for item in card.remediation}
     review_ids = allowed_review_ids(history)
+    inherited_responses, pending_review_ids, pending_remediation = review_response_context(
+        prior, remediation, review_ids
+    )
     facts = core_meetings.facts(state)
     decisions = core_meetings.decisions(state)
     decision_ids = {row["decision_id"] for row in decisions}
@@ -183,17 +200,23 @@ async def proposal(flow) -> None:
                 reply.source_evidence or {}, evidence, "source_id", set(facts)
             )),
             issue_plans=cast(list[IssuePlan], reply.issue_plans),
-            review_responses=[row for row in reply.review_responses if row.review_id in review_ids],
+            review_responses=merge_review_responses(
+                inherited_responses, reply.review_responses, pending_review_ids
+            ),
         )
         candidate = proposal_candidate(state, linked)
 
     try:
-        await flow._ask("solution_architect", "core_proposal_links", context | {
+        await flow._ask("solution_architect", "core_proposal_links", {
+            "facts": facts,
+            "decisions": decisions,
+            "open_issues": pending,
+            "required_source_ids": context["required_source_ids"],
+            "remediation": pending_remediation,
+            "review_ids": sorted(pending_review_ids),
             "option_id": draft.option.option_id,
             "section_evidence": {key: item.model_dump(mode="json") for key, item in evidence.items()},
             "document_sections": {key: getattr(outline, key) for key in DOCUMENT_REVIEW_SECTIONS},
-            "review_ids": sorted(review_ids),
-            "prior_responses": [row.model_dump(mode="json") for row in prior.review_responses] if prior else [],
         }, CoreProposalLinks, check=check_links)
     except ModelInvalidOutput:
         # A draft that lacks supporting text can be regenerated on the next retry.

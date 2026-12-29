@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="system-v2-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <defs>
+    <marker id="arrowSystem" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0,0 8,4 0,8" fill="#5F6B7A"/>
+    </marker>
+  </defs>
+  <g id="system-v2-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">怎么工作</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">它是怎么跑起来的</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">你看到的是一次次点击；背后是一套流程服务在推进、检查、存档，并在需要时停下来等人。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="system-v2-main" data-pptx-bounds="48 180 1180 300">
+    <text x="640" y="202" font-size="16" font-weight="bold" fill="#2F5D8A" text-anchor="middle">项目负责人：在关键处确认、退回或终止</text>
+    <line x1="640" y1="210" x2="640" y2="230" stroke="#5F6B7A" stroke-width="1.5" marker-end="url(#arrowSystem)"/>
+    <rect x="64" y="236" width="296" height="176" rx="14" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="88" y="274" font-size="22" font-weight="bold" fill="#1E2A3A">网页工作台</text>
+    <text x="88" y="310" font-size="17" fill="#3F4A5A">你在这里：</text>
+    <text x="88" y="340" font-size="17" fill="#1E2A3A">提想法、看进度</text>
+    <text x="88" y="366" font-size="17" fill="#1E2A3A">点确认</text>
+    <rect x="440" y="236" width="400" height="176" rx="14" fill="#EFF6FC" stroke="#C9DCEF" stroke-width="1"/>
+    <text x="464" y="274" font-size="22" font-weight="bold" fill="#1E2A3A">流程服务</text>
+    <text x="464" y="310" font-size="17" fill="#3F4A5A">安排角色发言<tspan x="464" dy="28">检查产物，按步骤往下走</tspan><tspan x="464" dy="28">到该人决定时，就停下来等</tspan></text>
+    <rect x="920" y="236" width="296" height="176" rx="14" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="944" y="274" font-size="22" font-weight="bold" fill="#1E2A3A">工作档案</text>
+    <text x="944" y="310" font-size="17" fill="#3F4A5A">版本、决定、修改和证据<tspan x="944" dy="28">都留下来，随时能回看</tspan></text>
+    <line x1="364" y1="324" x2="430" y2="324" stroke="#5F6B7A" stroke-width="1.5" marker-end="url(#arrowSystem)"/>
+    <line x1="844" y1="324" x2="910" y2="324" stroke="#5F6B7A" stroke-width="1.5" marker-end="url(#arrowSystem)"/>
+  </g>
+  <g id="system-v2-helpers" data-pptx-bounds="48 446 1180 86">
+    <rect x="390" y="476" width="230" height="64" rx="16" fill="#F6F8FA" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="505" y="502" font-size="17" font-weight="bold" fill="#1E2A3A" text-anchor="middle">模型</text>
+    <text x="505" y="526" font-size="14" fill="#4B5563" text-anchor="middle">发言、起草、提修改</text>
+    <rect x="660" y="476" width="230" height="64" rx="16" fill="#F6F8FA" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="775" y="502" font-size="17" font-weight="bold" fill="#1E2A3A" text-anchor="middle">排期器</text>
+    <text x="775" y="526" font-size="14" fill="#4B5563" text-anchor="middle">算先后和工期</text>
+    <line x1="505" y1="466" x2="505" y2="428" stroke="#5F6B7A" stroke-width="1.5" marker-end="url(#arrowSystem)"/>
+    <line x1="775" y1="466" x2="775" y2="428" stroke="#5F6B7A" stroke-width="1.5" marker-end="url(#arrowSystem)"/>
+  </g>
+  <g id="system-v2-note" data-pptx-bounds="48 552 1180 112">
+    <text x="64" y="580" font-size="18" fill="#1E2A3A">模型只提建议；流程负责检查、存档和推进；最后由人拍板。</text>
+    <text x="64" y="616" font-size="14" fill="#5F6B7A">实现：React 页面、Flask 服务、SQLite 记录；模型和排期器是外部组件。浏览器只显示和操作，状态保存在服务端。</text>
+    <text x="64" y="642" font-size="14" fill="#5F6B7A">本地单用户运行；没有登录和多租户，也没有拆很多服务。</text>
+  </g>
+  <g id="system-v2-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">03 / 15</text>
+  </g>
+</svg>

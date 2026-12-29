@@ -1,0 +1,432 @@
+{
+  "roles": {
+    "body": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 20.0,
+      "weight": "normal",
+      "cjk_chars_per_100px": 4.7,
+      "latin_chars_per_100px": 10.1,
+      "caps_chars_per_100px": 7.9,
+      "digits_chars_per_100px": 8.5,
+      "citation_chars_per_100px": 9.8,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "title": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 32.0,
+      "weight": "bold",
+      "cjk_chars_per_100px": 2.9,
+      "latin_chars_per_100px": 6.0,
+      "caps_chars_per_100px": 4.8,
+      "digits_chars_per_100px": 5.3,
+      "citation_chars_per_100px": 6.0,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "subtitle": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 20.0,
+      "weight": "normal",
+      "cjk_chars_per_100px": 4.7,
+      "latin_chars_per_100px": 10.1,
+      "caps_chars_per_100px": 7.9,
+      "digits_chars_per_100px": 8.5,
+      "citation_chars_per_100px": 9.8,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "big": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 40.0,
+      "weight": "bold",
+      "cjk_chars_per_100px": 2.4,
+      "latin_chars_per_100px": 4.8,
+      "caps_chars_per_100px": 3.9,
+      "digits_chars_per_100px": 4.2,
+      "citation_chars_per_100px": 4.8,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "cover": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 52.0,
+      "weight": "bold",
+      "cjk_chars_per_100px": 1.8,
+      "latin_chars_per_100px": 3.7,
+      "caps_chars_per_100px": 3.0,
+      "digits_chars_per_100px": 3.3,
+      "citation_chars_per_100px": 3.7,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "diagram": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 16.0,
+      "weight": "normal",
+      "cjk_chars_per_100px": 5.9,
+      "latin_chars_per_100px": 12.6,
+      "caps_chars_per_100px": 9.8,
+      "digits_chars_per_100px": 10.6,
+      "citation_chars_per_100px": 12.3,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "eyebrow": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 12.0,
+      "weight": "bold",
+      "cjk_chars_per_100px": 7.9,
+      "latin_chars_per_100px": 16.0,
+      "caps_chars_per_100px": 12.8,
+      "digits_chars_per_100px": 14.1,
+      "citation_chars_per_100px": 15.9,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "footer": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 11.0,
+      "weight": "normal",
+      "cjk_chars_per_100px": 8.6,
+      "latin_chars_per_100px": 18.4,
+      "caps_chars_per_100px": 14.4,
+      "digits_chars_per_100px": 15.5,
+      "citation_chars_per_100px": 18.0,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "label": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 14.0,
+      "weight": "bold",
+      "cjk_chars_per_100px": 6.7,
+      "latin_chars_per_100px": 13.7,
+      "caps_chars_per_100px": 11.0,
+      "digits_chars_per_100px": 12.1,
+      "citation_chars_per_100px": 13.7,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "lead": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 18.0,
+      "weight": "normal",
+      "cjk_chars_per_100px": 5.2,
+      "latin_chars_per_100px": 11.2,
+      "caps_chars_per_100px": 8.7,
+      "digits_chars_per_100px": 9.4,
+      "citation_chars_per_100px": 10.9,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "meta": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 13.0,
+      "weight": "normal",
+      "cjk_chars_per_100px": 7.2,
+      "latin_chars_per_100px": 15.4,
+      "caps_chars_per_100px": 12.0,
+      "digits_chars_per_100px": 13.0,
+      "citation_chars_per_100px": 15.1,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    },
+    "subhead": {
+      "family": "Arial, Microsoft YaHei",
+      "size": 22.0,
+      "weight": "bold",
+      "cjk_chars_per_100px": 4.3,
+      "latin_chars_per_100px": 8.7,
+      "caps_chars_per_100px": 7.0,
+      "digits_chars_per_100px": 7.7,
+      "citation_chars_per_100px": 8.7,
+      "script_clusters_per_100px": {},
+      "longest_planned_line": null
+    }
+  },
+  "script_samples": {},
+  "source": "--role",
+  "generated_at": "2026-12-28T15:11:43Z",
+  "font_diagnostics": [
+    {
+      "role": "body",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "body",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "title",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "title",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "subtitle",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "subtitle",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "big",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "big",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "cover",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "cover",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "diagram",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "diagram",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "eyebrow",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "eyebrow",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "footer",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "footer",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "label",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "label",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "lead",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "lead",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "meta",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "meta",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "normal",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    },
+    {
+      "role": "subhead",
+      "slot": "latin",
+      "target": "Arial",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null,
+      "advance_source": "bundled",
+      "digit_widths_em": [
+        0.5562
+      ],
+      "old_style_numerals": false
+    },
+    {
+      "role": "subhead",
+      "slot": "ea",
+      "target": "Microsoft YaHei",
+      "weight": "bold",
+      "preview": null,
+      "substituted": null,
+      "missing_glyphs": null
+    }
+  ],
+  "notes": [
+    "rates for big, cover, eyebrow, label, subhead, title are measured at bold weight"
+  ]
+}

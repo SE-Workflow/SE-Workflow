@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}通知中心 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}通知中心{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>站内通知</h2>
+    <p>审批、复核、签到、维修和事件处置结果会进入通知中心；演示数据中保留了未读和已读消息。</p>
+  </div>
+  <form method="post" action="{{ url_for('notifications_read_all') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button class="btn btn-ghost btn-sm" type="submit">全部标为已读</button>
+  </form>
+</div>
+<div class="card">
+  {% for n in notifications %}
+  <div class="mini-item">
+    <div>
+      <strong>{{ n.title }}
+        {% if not n.is_read %}<span class="badge warn" style="margin-left:4px">未读</span>{% endif %}
+      </strong>
+      <small>{{ n.body }}</small>
+      <div class="hint">{{ n.created_at|dt(true) }}</div>
+    </div>
+    <div class="actions">
+      {% if n.link %}<a class="btn btn-ghost btn-sm" href="{{ n.link }}">查看</a>{% endif %}
+      {% if not n.is_read %}
+      <form method="post" action="{{ url_for('notification_read', notification_id=n.id) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn btn-primary btn-sm" type="submit">标为已读</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="empty">暂无通知。</div>
+  {% endfor %}
+</div>
+{% endblock %}

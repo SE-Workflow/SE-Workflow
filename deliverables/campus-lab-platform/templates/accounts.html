@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}账号与指导关系 · 校园实验室设备预约与安全管理平台{% endblock %}
+{% block page_title %}账号与指导关系{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h2>账号、角色与数据范围</h2>
+    <p>系统管理员维护账号和角色；权限变更、停用必须填写原因。审批接口不授予系统管理员。</p>
+  </div>
+</div>
+
+<details class="create" open>
+  <summary>创建账号</summary>
+  <div class="create-body">
+    <form method="post" action="{{ url_for('account_create') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field"><label>用户名</label><input name="username" required placeholder="student3"></div>
+        <div class="field"><label>姓名</label><input name="name" required placeholder="陈同学"></div>
+        <div class="field"><label>角色</label>
+          <select name="role" required>
+            {% for role in role_order %}<option value="{{ role }}">{{ role_labels[role] }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field"><label>初始口令（至少 6 位）</label><input name="password" type="password" minlength="6" required></div>
+        <div class="field"><label>所辖实验室（仅实验室管理员）</label><input name="lab_scope" placeholder="例如：1,2"></div>
+        <div class="actions"><button class="btn btn-primary" type="submit">创建</button></div>
+      </div>
+    </form>
+  </div>
+</details>
+
+<div class="card">
+  <div class="section-title"><span>账号列表（{{ users|length }}）</span><span class="muted small">权限变更、停用/启用需要填写原因</span></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>ID</th><th>用户名</th><th>姓名</th><th>角色</th><th>所辖实验室</th><th>活跃</th><th>登录失败/锁定</th><th>修改并保存</th></tr></thead>
+      <tbody>
+      {% for u in users %}
+      {% set form_id = 'account-form-' ~ u.id %}
+      <tr>
+        <td class="mono">{{ u.id }}</td>
+        <td><strong>{{ u.username }}</strong></td>
+        <td><input form="{{ form_id }}" name="name" value="{{ u.name }}" required style="width:115px"></td>
+        <td>
+          <select form="{{ form_id }}" name="role">
+            {% for role in role_order %}<option value="{{ role }}" {{ 'selected' if u.role == role else '' }}>{{ role_labels[role] }}</option>{% endfor %}
+          </select>
+        </td>
+        <td><input form="{{ form_id }}" name="lab_scope" value="{{ u.lab_scope }}" placeholder="实验室 ID，逗号分隔" style="width:130px"></td>
+        <td><label style="margin:0"><input form="{{ form_id }}" name="active" type="checkbox" {{ 'checked' if u.active else '' }}> 启用</label></td>
+        <td class="small">失败 {{ u.failed_attempts }} 次{% if u.locked_until %}<br><span class="muted">锁定至 {{ u.locked_until[11:19] }}</span>{% endif %}</td>
+        <td>
+          <form id="{{ form_id }}" method="post" action="{{ url_for('account_update', user_id=u.id) }}" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input name="reason" placeholder="变更原因" required>
+            <button class="btn btn-primary btn-sm" type="submit">保存</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="two-col section">
+  <div class="card">
+    <div class="section-title"><span>指导教师—学生指导关系</span></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>指导教师</th><th>学生</th><th>操作</th></tr></thead>
+        <tbody>
+        {% for link in links %}
+        <tr>
+          <td>{{ link.instructor_name }}</td>
+          <td>{{ link.student_name }}</td>
+          <td>
+            <form method="post" action="{{ url_for('mentor_link_remove') }}" class="inline-form">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="instructor_id" value="{{ link.instructor_id }}">
+              <input type="hidden" name="student_id" value="{{ link.student_id }}">
+              <button class="btn btn-ghost btn-sm" type="submit">移除</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="empty">暂无指导关系。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="section-title"><span>新增指导关系</span></div>
+    <form method="post" action="{{ url_for('mentor_link_add') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="field" style="margin-bottom:10px"><label>指导教师</label>
+        <select name="instructor_id" required>{% for u in instructors %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select>
+      </div>
+      <div class="field" style="margin-bottom:12px"><label>学生</label>
+        <select name="student_id" required>{% for u in students %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select>
+      </div>
+      <button class="btn btn-primary" type="submit">添加指导关系</button>
+    </form>
+    <div class="hint" style="margin-top:12px">指导教师可以查看本人及所指导学生的培训、预约和使用记录；仍不可代替学生普通取消或终止预约。</div>
+  </div>
+</div>
+{% endblock %}

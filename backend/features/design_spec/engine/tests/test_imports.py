@@ -11,10 +11,10 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from idea2req.artifacts import handoff_data
 from idea2req.config import Settings
 from idea2req.inputs import MB, import_document, load_input
-from idea2req.input_analysis import evidence
+from idea2req.input_analysis import check_fact, evidence
 from idea2req.project_inputs import import_zip, inventory
 from idea2req.reports import export
-from idea2req.schemas import DesignHandoffV2, IncrementalHandoff, Stage
+from idea2req.schemas import DesignHandoffV2, IdeaFact, IncrementalHandoff, Stage
 from idea2req.store import StateStore
 from idea2req.workflow import create_run
 from test_core_workflow import SIMPLE, EditedMock, advance, reach
@@ -185,3 +185,57 @@ def test_extraction_rejects_invented_source_and_resumes(tmp_path):
         return reply
     state = advance(store, state, EditedMock(record))
     assert calls == [2] and state.document_cursor == 2 and state.stage == Stage.PROPOSAL_APPROVAL
+
+
+def test_document_citation_ignores_markdown_presentation_and_rejects_wrong_words():
+    text = "1. **统一资源台账**：集中管理实验室设备。"
+    fact = IdeaFact(
+        value="统一资源台账：集中管理实验室设备。",
+        quote="1. **统一资源台账**：集中管理实验室设备。",
+    )
+
+    check_fact(fact, text)
+    assert fact.value == fact.quote
+    with pytest.raises(ValueError, match="文档摘录"):
+        check_fact(
+            IdeaFact(
+                value="统一资源管理：集中管理实验室设备。",
+                quote="1. **统一资源台账**：集中管理实验室设备。",
+            ),
+            text,
+        )
+
+
+def test_markdown_document_extraction_aligns_value_and_continues(tmp_path):
+    store = StateStore(tmp_path / "test.db")
+    source = (
+        "1. **统一资源台账**：集中管理实验室、设备、设备分类、开放时段、安全培训要求和设备状态。\n"
+        "2. **先准入、后预约、再使用**：未通过前置条件不能直接使用设备。"
+    )
+    doc = import_document(tmp_path, "goals.md", source.encode("utf-8"))
+    state = create_run(store, "借还", "mock", config(), document_ids=[doc.input_id])
+    parts = []
+    quote = "1. **统一资源台账**：集中管理实验室、设备、设备分类、开放时段、安全培训要求和设备状态。"
+
+    def fake(task, reply):
+        if task["job"] == "core_document":
+            parts.append(task["data"]["part"])
+            return {
+                "fields": {
+                    "goals": [
+                        {
+                            "value": "统一资源台账：集中管理实验室、设备、设备分类、开放时段、安全培训要求和设备状态。",
+                            "quote": quote,
+                        }
+                    ]
+                }
+            }
+        return reply
+
+    state = advance(store, state, EditedMock(fake))
+    assert parts == [1]
+    assert state.stage != Stage.FAILED
+    assert state.document_cursor == 1
+    citation = state.document_citations[0]
+    assert citation.fact.value == citation.fact.quote == quote
+    assert citation.fact.quote in source

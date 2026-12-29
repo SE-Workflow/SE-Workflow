@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · {{ title }}{% endblock %}
+{% block page_title %}{{ code }} · {{ title }}{% endblock %}
+{% block content %}
+<div class="card" style="max-width:640px;margin:40px auto;text-align:center;padding:36px">
+  <div style="font-size:56px;font-weight:800;letter-spacing:-.05em;color:#0f766e">{{ code }}</div>
+  <h2 style="margin:6px 0 8px">{{ title }}</h2>
+  <p class="muted" style="margin-bottom:20px">{{ message }}</p>
+  <div class="actions" style="justify-content:center">
+    {% if g.user %}
+    <a class="btn btn-primary" href="{{ url_for('dashboard') }}">回到工作台</a>
+    {% else %}
+    <a class="btn btn-primary" href="{{ url_for('login') }}">返回登录</a>
+    {% endif %}
+    <a class="btn btn-ghost" href="{{ url_for('case_page') }}">案例过程</a>
+  </div>
+</div>
+{% endblock %}

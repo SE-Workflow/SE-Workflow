@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="review-v2-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="review-v2-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第一部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">多方评审：角色、返工和版本变化</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">方案由产品和技术的独立评审；高风险再触发安全、成本、合规专项。阻断问题不关闭，就不能通过。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="review-v2-roles" data-pptx-bounds="48 196 380 330">
+    <text x="64" y="226" font-size="14" font-weight="bold" fill="#2F5D8A">谁来评审</text>
+    <text x="64" y="260" font-size="18" font-weight="bold" fill="#1E2A3A">默认必选</text>
+    <text x="64" y="286" font-size="18" fill="#3F4A5A">产品评审 + 技术评审</text>
+    <text x="64" y="324" font-size="18" font-weight="bold" fill="#1E2A3A">风险追加</text>
+    <text x="64" y="350" font-size="18" fill="#3F4A5A">安全 / 成本 / 合规专项</text>
+    <text x="64" y="388" font-size="18" font-weight="bold" fill="#1E2A3A">本案例评审角色</text>
+    <text x="64" y="414" font-size="18" fill="#2F5D8A">3 个 → 5 个</text>
+    <text x="64" y="438" font-size="14" fill="#6B7280">产品、技术、安全、成本、合规</text>
+    <text x="64" y="482" font-size="14" fill="#4B5563">评审角色由独立模型调用生成；<tspan x="64" dy="22">最终退回、放行和重开仍由人操作。</tspan></text>
+  </g>
+  <g id="review-v2-rework" data-pptx-bounds="448 196 780 360">
+    <text x="464" y="226" font-size="14" font-weight="bold" fill="#2F5D8A">返工后会发生什么</text>
+    <text x="464" y="266" font-size="18" font-weight="bold" fill="#1E2A3A">01  只改受影响章节</text>
+    <text x="464" y="292" font-size="16" fill="#3F4A5A">保留其他内容和原问题编号；复审范围是修改章节与未关闭问题。</text>
+    <text x="464" y="334" font-size="18" font-weight="bold" fill="#1E2A3A">02  版本递增，旧版本保留</text>
+    <text x="464" y="360" font-size="16" fill="#3F4A5A">阻断问题按证据关闭后才通过；改一次就生成一个新版本。</text>
+    <text x="464" y="402" font-size="18" font-weight="bold" fill="#1E2A3A">03  返工可能倒逼讨论</text>
+    <text x="464" y="428" font-size="16" fill="#3F4A5A">本案例 2 次退回讨论，新增或复议 AG-006、AG-007 两个议题。</text>
+    <text x="464" y="470" font-size="18" font-weight="bold" fill="#1E2A3A">04  返工预算用尽转人工</text>
+    <text x="464" y="496" font-size="16" fill="#3F4A5A">整改轮次用尽或重大问题仍不收敛，由人裁决；不由模型自行放行。</text>
+  </g>
+  <g id="review-v2-result" data-pptx-bounds="48 556 1180 88">
+    <rect x="64" y="564" width="1152" height="76" fill="#F5F8FB"/>
+    <text x="84" y="592" font-size="17" fill="#1E2A3A">本案例：15 版方案、15 轮评审、170 个问题关闭；首轮未通过；评审角色从 3 个增至 5 个。</text>
+    <text x="84" y="620" font-size="17" fill="#1E2A3A">只有阻断问题关闭后的版本才通过；通过后进入 SRS 与 SDD（见下页）。</text>
+  </g>
+  <g id="review-v2-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">06 / 15</text>
+  </g>
+</svg>

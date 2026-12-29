@@ -106,7 +106,7 @@ def create_run(
 
 def retry_failed(store: StateStore, state: FlowState, *, agenda_time_limit: float | None = None,
                  model_timeout: float | None = None, max_stage_calls: int | None = None,
-                 max_context_chars: int | None = None) -> None:
+                 max_context_chars: int | None = None, max_output_tokens: int | None = None) -> None:
     if state.stage != Stage.FAILED or state.failed_stage is None:
         raise ValueError("当前流程没有可重试的失败步骤")
     target = state.failed_stage
@@ -122,6 +122,8 @@ def retry_failed(store: StateStore, state: FlowState, *, agenda_time_limit: floa
             limits["max_stage_calls"] = max_stage_calls
         if max_context_chars is not None:
             limits["max_context_chars"] = max_context_chars
+        if max_output_tokens is not None:
+            limits["max_output_tokens"] = max_output_tokens
         updated = Settings.for_run(settings.model_dump() | {"model": model, "workflow": limits})
         group = stage_group(state, target)
         assert group is not None
@@ -432,7 +434,10 @@ class Workflow:
 
             if self.state.project_impact and job not in ("core_document", "core_idea"):
                 data = data | {"existing_project": self.state.project_impact.model_dump(mode="json")}
-            pack = None if job == "core_document" else context_pack(self.state, stage_group(self.state), self.settings.workflow)
+            pack = None if job == "core_document" else context_pack(
+                self.state, stage_group(self.state), self.settings.workflow,
+                include_issues=job != "core_srs_check",
+            )
             if pack:
                 data = data | {"rework_context": pack}
                 options["context_limit"] = self.settings.workflow.max_context_chars

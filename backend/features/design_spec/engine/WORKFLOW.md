@@ -35,7 +35,9 @@ flowchart LR
 | `proposal_confirmation` / `requirements_semantic_review` | `true` / `false` | 方案人工门与附加的模型语义复核开关。确定性追溯、需求审批和设计审批始终执行。 |
 | `model.timeout_seconds` / `model.retries` | `90` / `2` | 每次请求时限及有限的失败／无效输出修复。 |
 
-在 Web 中用「重试／恢复流程」继续已保存节点。CLI 用 `show RUN_ID` 查 `gate`，然后提交 `respond RUN_ID ACTION --by 操作者 --note 说明 --artifact-id 工件编号 --version 版本 --revision 修订号`。`resume RUN_ID` 从提交点继续。失败时可传 `--retry-failed`，以及 `--model-timeout`、`--max-stage-calls` 或 `--max-context-chars` 以重试预算受限的节点。
+在 Web 中用「重试／恢复流程」继续已保存节点。CLI 用 `show RUN_ID` 查 `gate`，然后提交 `respond RUN_ID ACTION --by 操作者 --note 说明 --artifact-id 工件编号 --version 版本 --revision 修订号`。`resume RUN_ID` 从提交点继续。失败时可传 `--retry-failed`，以及 `--model-timeout`、`--max-stage-calls`、`--max-context-chars` 或 `--max-output-tokens` 以重试预算受限的节点。
+
+大型项目在人工门耗尽审查或人工重开预算时，可用 `POST /api/requirements/runs/<id>/budget`（或 `/api/v1` 对应路径）追加 `max_review_revisions`、`max_human_reopens`，请求需提供 `actor` 和 `note`。调整只改变运行预算，不绕过评审、人工门或审批校验。
 
 ## Core 返工与人工重开
 
