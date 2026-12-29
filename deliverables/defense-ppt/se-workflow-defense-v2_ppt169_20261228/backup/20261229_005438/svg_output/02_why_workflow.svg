@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="why-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="why-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">背景</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">为什么不直接让 AI 写？</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">一次生成能给出答案；工程交付还要把答案变成能被检查、修改和交接的东西。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="why-table" data-pptx-bounds="48 182 1180 390">
+    <rect x="254" y="196" width="430" height="368" fill="#F6F7F9"/>
+    <rect x="684" y="196" width="532" height="368" fill="#EFF6FC"/>
+    <line x1="64" y1="196" x2="1216" y2="196" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="64" y1="244" x2="1216" y2="244" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="64" y1="308" x2="1216" y2="308" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="64" y1="372" x2="1216" y2="372" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="64" y1="436" x2="1216" y2="436" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="64" y1="500" x2="1216" y2="500" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="64" y1="564" x2="1216" y2="564" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="254" y1="196" x2="254" y2="564" stroke="#DDE4EC" stroke-width="1"/>
+    <line x1="684" y1="196" x2="684" y2="564" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="80" y="232" font-size="18" font-weight="bold" fill="#1E2A3A">看什么</text>
+    <text x="270" y="232" font-size="18" font-weight="bold" fill="#6B7280">直接让 AI 写</text>
+    <text x="700" y="232" font-size="18" font-weight="bold" fill="#2F5D8A">走一遍工作流</text>
+    <text x="80" y="285" font-size="18" font-weight="bold" fill="#1E2A3A">输出</text>
+    <text x="270" y="285" font-size="18" fill="#6B7280">一段回答、代码或文字</text>
+    <text x="700" y="285" font-size="18" fill="#1E2A3A">需求、设计、任务和执行记录，分文件留下</text>
+    <text x="80" y="349" font-size="18" font-weight="bold" fill="#1E2A3A">过程</text>
+    <text x="270" y="349" font-size="18" fill="#6B7280">一次对话，改到哪算哪</text>
+    <text x="700" y="349" font-size="18" fill="#1E2A3A">一步一步推进，每一步都有版本</text>
+    <text x="80" y="413" font-size="18" font-weight="bold" fill="#1E2A3A">检查</text>
+    <text x="270" y="413" font-size="18" fill="#6B7280">主要靠人自己看</text>
+    <text x="700" y="413" font-size="18" fill="#1E2A3A">程序先查，独立审查再看，最后由人确认</text>
+    <text x="80" y="477" font-size="18" font-weight="bold" fill="#1E2A3A">失败</text>
+    <text x="270" y="477" font-size="18" fill="#6B7280">重试，或者继续问</text>
+    <text x="700" y="477" font-size="18" fill="#1E2A3A">保留失败，由人决定重试、停止或接管</text>
+    <text x="80" y="541" font-size="18" font-weight="bold" fill="#1E2A3A">证据</text>
+    <text x="270" y="541" font-size="18" fill="#6B7280">聊天记录</text>
+    <text x="700" y="541" font-size="18" fill="#1E2A3A">每个版本、每个决定都能回看</text>
+  </g>
+  <g id="why-takeaway" data-pptx-bounds="48 588 1180 60" fill="#2F5D8A">
+    <rect x="64" y="598" width="4" height="30"/>
+    <text x="84" y="620" font-size="18">工作流不是拒绝一次生成；是在一次生成外面，加上过程、检查和负责的人。</text>
+  </g>
+  <g id="why-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">02 / 15</text>
+  </g>
+</svg>

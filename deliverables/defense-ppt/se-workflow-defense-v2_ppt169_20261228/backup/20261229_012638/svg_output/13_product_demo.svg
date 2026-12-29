@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="product-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="product-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">现场演示</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">项目演示</text>
+    <line x1="64" y1="150" x2="1216" y2="150" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="product-photo" data-pptx-bounds="56 182 768 492">
+    <image href="../images/product-reservations.png" x="64" y="190" width="760" height="475" preserveAspectRatio="xMidYMid meet" data-pptx-alt="Campus lab platform reservation center showing role-specific actions and reservation states."/>
+    <rect x="63" y="189" width="762" height="477" fill="none" stroke="#D7E0EA" stroke-width="1"/>
+  </g>
+  <g id="product-steps" data-pptx-bounds="848 182 376 492">
+    <rect x="856" y="190" width="360" height="475" fill="#F5F8FB"/>
+    <text x="884" y="224" font-size="14" font-weight="bold" fill="#2F5D8A">演示顺序</text>
+    <text x="884" y="260" font-size="16" fill="#1E2A3A"><tspan font-weight="bold" fill="#2F5D8A">01  admin1</tspan>   重置演示数据</text>
+    <text x="884" y="298" font-size="16" fill="#1E2A3A"><tspan font-weight="bold" fill="#2F5D8A">02  student1</tspan>   R-0004 签到 / 签退</text>
+    <text x="884" y="336" font-size="16" fill="#1E2A3A"><tspan font-weight="bold" fill="#2F5D8A">03  labadmin1</tspan>   R-0002 审批</text>
+    <text x="884" y="360" font-size="16" fill="#4B5563">→ 待安全复核<tspan x="884" dy="24">R-0006 培训过期 → 审批被拒</tspan></text>
+    <text x="884" y="422" font-size="16" fill="#1E2A3A"><tspan font-weight="bold" fill="#2F5D8A">04  safety1</tspan>   复核 R-0002</text>
+    <text x="884" y="460" font-size="16" fill="#1E2A3A"><tspan font-weight="bold" fill="#2F5D8A">05  admin1</tspan>   审计与通知</text>
+    <line x1="884" y1="490" x2="1188" y2="490" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="884" y="516" font-size="14" fill="#4B5563">四次把关：资格 / 设备状态 / 时间冲突 / 审批流程</text>
+  </g>
+  <g id="product-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">13 / 15</text>
+  </g>
+</svg>

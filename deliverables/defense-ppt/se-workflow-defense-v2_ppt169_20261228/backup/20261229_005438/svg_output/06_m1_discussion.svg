@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="discussion-v3-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="discussion-v3-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第一部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">多方讨论：先把问题讲清楚</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">拿实验室平台来说，讨论最先问的不是怎么写代码，而是：首版做多大、哪些预约要安全复核、怎样才算验收通过。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="discussion-v3-roles" data-pptx-bounds="48 198 360 350">
+    <text x="64" y="228" font-size="14" font-weight="bold" fill="#2F5D8A">坐在桌边的角色（由模型分别扮演）</text>
+    <text x="64" y="266" font-size="17" font-weight="bold" fill="#1E2A3A">主持人</text>
+    <text x="196" y="266" font-size="16" fill="#4B5563">拆问题、看是否谈拢</text>
+    <text x="64" y="302" font-size="17" font-weight="bold" fill="#1E2A3A">产品经理</text>
+    <text x="196" y="302" font-size="16" fill="#4B5563">先给方案</text>
+    <text x="64" y="338" font-size="17" font-weight="bold" fill="#1E2A3A">技术专家</text>
+    <text x="196" y="338" font-size="16" fill="#4B5563">看代价和可行性</text>
+    <text x="64" y="374" font-size="17" font-weight="bold" fill="#1E2A3A">领域专家</text>
+    <text x="196" y="374" font-size="16" fill="#4B5563">看业务上是否合理</text>
+    <text x="64" y="410" font-size="17" font-weight="bold" fill="#1E2A3A">安全专家</text>
+    <text x="196" y="410" font-size="16" fill="#4B5563">看风险</text>
+    <text x="64" y="446" font-size="17" font-weight="bold" fill="#1E2A3A">测试专家</text>
+    <text x="196" y="446" font-size="16" fill="#4B5563">看怎么验收</text>
+    <text x="64" y="482" font-size="17" font-weight="bold" fill="#1E2A3A">用户体验</text>
+    <text x="196" y="482" font-size="16" fill="#4B5563">看好不好用</text>
+    <text x="64" y="526" font-size="14" fill="#6B7280">主持人不参与发言计数；最后由人确认。</text>
+  </g>
+  <g id="discussion-v3-steps" data-pptx-bounds="440 198 780 350">
+    <text x="464" y="228" font-size="14" font-weight="bold" fill="#2F5D8A">讨论怎么往前走</text>
+    <text x="464" y="266" font-size="19" font-weight="bold" fill="#1E2A3A">01  主持人拆问题</text>
+    <text x="464" y="292" font-size="16" fill="#3F4A5A">从想法中拆出几个真问题；本案例拆出 7 个。</text>
+    <text x="464" y="330" font-size="19" font-weight="bold" fill="#1E2A3A">02  产品经理给方案，其他角色先各说各的</text>
+    <text x="464" y="356" font-size="16" fill="#3F4A5A">第一轮不互相抄答案，避免一开始就被带偏。</text>
+    <text x="464" y="394" font-size="19" font-weight="bold" fill="#1E2A3A">03  有不同意见就记下来</text>
+    <text x="464" y="420" font-size="16" fill="#3F4A5A">提案人一条条回应；下一轮只谈还没谈拢的部分。</text>
+    <text x="464" y="458" font-size="19" font-weight="bold" fill="#1E2A3A">04  谈拢了，才往下走</text>
+    <text x="464" y="484" font-size="16" fill="#3F4A5A">必要角色都接受、没有悬着的问题，才算结束。<tspan x="464" dy="24">超过轮数、连续没有新信息、缺关键资料，就请负责人决定。</tspan></text>
+  </g>
+  <g id="discussion-v3-result" data-pptx-bounds="48 544 1180 100">
+    <rect x="64" y="556" width="1152" height="82" fill="#F5F8FB"/>
+    <text x="84" y="584" font-size="17" fill="#1E2A3A">本案例：6 个发言角色、52 条发言、12 轮讨论；5 个不同意见都有人回应，最后 7 个议题都形成决定。</text>
+    <text x="84" y="612" font-size="17" fill="#1E2A3A">讨论留下的是决定和待定问题；它们会写进建设方案，还不是需求规格。</text>
+    <text x="84" y="634" font-size="14" fill="#4B5563">这些角色由模型分别扮演，各自独立发言；最后由人确认。</text>
+  </g>
+  <g id="discussion-v3-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">06 / 15</text>
+  </g>
+</svg>

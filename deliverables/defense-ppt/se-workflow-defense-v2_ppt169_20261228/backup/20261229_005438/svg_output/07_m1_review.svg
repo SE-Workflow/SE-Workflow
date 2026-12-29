@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="review-v3-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="review-v3-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第一部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">多方评审：问题不关，不能通过</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">方案写好后，先让产品和技术分别看；有风险再加安全、成本、合规。问题一条条关掉，才算通过。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="review-v3-roles" data-pptx-bounds="48 198 380 350">
+    <text x="64" y="228" font-size="14" font-weight="bold" fill="#2F5D8A">谁来看</text>
+    <text x="64" y="264" font-size="18" font-weight="bold" fill="#1E2A3A">产品 + 技术</text>
+    <text x="64" y="290" font-size="16" fill="#4B5563">先看方案能不能做、值不值得做。</text>
+    <text x="64" y="330" font-size="18" font-weight="bold" fill="#1E2A3A">安全 / 成本 / 合规</text>
+    <text x="64" y="356" font-size="16" fill="#4B5563">有风险时再加；本案例最后是 5 个角色。</text>
+    <text x="64" y="386" font-size="14" fill="#6B7280">产品、技术、安全、成本、合规；由模型分别扮演。</text>
+    <text x="64" y="434" font-size="16" fill="#2F5D8A">本案例中，一个安全问题让方案退回讨论；</text>
+    <text x="64" y="460" font-size="16" fill="#2F5D8A">问题没关掉之前，不能往下走。</text>
+    <text x="64" y="500" font-size="14" fill="#6B7280">最终退回、放行和重开由人决定。</text>
+  </g>
+  <g id="review-v3-rework" data-pptx-bounds="448 198 780 350">
+    <text x="464" y="228" font-size="14" font-weight="bold" fill="#2F5D8A">返工后，哪些会留下</text>
+    <text x="464" y="266" font-size="18" font-weight="bold" fill="#1E2A3A">01  只改被点到的部分</text>
+    <text x="464" y="292" font-size="16" fill="#3F4A5A">其他内容不动；问题的编号也保留。</text>
+    <text x="464" y="332" font-size="18" font-weight="bold" fill="#1E2A3A">02  复审只看改动和没关的问题</text>
+    <text x="464" y="358" font-size="16" fill="#3F4A5A">没问题了才关掉；关不掉的，不能通过。</text>
+    <text x="464" y="398" font-size="18" font-weight="bold" fill="#1E2A3A">03  每改一次就是一个新版本</text>
+    <text x="464" y="424" font-size="16" fill="#3F4A5A">旧版本留着，可以回看；不是推倒重来。</text>
+    <text x="464" y="464" font-size="18" font-weight="bold" fill="#1E2A3A">04  谈不拢，就退回讨论或请人决定</text>
+    <text x="464" y="490" font-size="16" fill="#3F4A5A">本案例有 2 次回到讨论；重大问题不由模型自己放行。</text>
+  </g>
+  <g id="review-v3-result" data-pptx-bounds="48 544 1180 100">
+    <rect x="64" y="556" width="1152" height="82" fill="#F5F8FB"/>
+    <text x="84" y="584" font-size="17" fill="#1E2A3A">本案例：首轮没有通过；一共 15 版方案、15 轮评审，关掉 170 个问题。</text>
+    <text x="84" y="612" font-size="17" fill="#1E2A3A">评审角色从 3 个增加到 5 个；方案过了评审，才进入需求规格。</text>
+    <text x="84" y="634" font-size="14" fill="#4B5563">评审不是打分；是看问题有没有被真正处理。</text>
+  </g>
+  <g id="review-v3-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">07 / 15</text>
+  </g>
+</svg>

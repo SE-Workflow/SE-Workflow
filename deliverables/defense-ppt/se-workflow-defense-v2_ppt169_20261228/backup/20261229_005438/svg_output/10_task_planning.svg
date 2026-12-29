@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="plan-v3-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="plan-v3-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">第二部分</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">设计规格之后：拆任务、检查、排期</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">设计规格里的 17 个模块，最后落成 38 个任务。每个任务要说清楚：从哪来、怎么验收、谁做、几天做完、交给谁。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="plan-v3-cards" data-pptx-bounds="48 190 1180 290">
+    <rect x="64" y="210" width="368" height="250" rx="12" fill="#F9FBFD" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="88" y="240" font-size="14" font-weight="bold" fill="#2F5D8A">01</text>
+    <text x="88" y="274" font-size="21" font-weight="bold" fill="#1E2A3A">拆任务</text>
+    <text x="88" y="312" font-size="16" fill="#3F4A5A">按设计模块往下拆，形成 38 个任务；<tspan x="88" dy="26">每个任务写清需求、验收、负责人、</tspan><tspan x="88" dy="26">工期和交接。</tspan></text>
+    <rect x="456" y="210" width="368" height="250" rx="12" fill="#F9FBFD" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="480" y="240" font-size="14" font-weight="bold" fill="#2F5D8A">02</text>
+    <text x="480" y="274" font-size="21" font-weight="bold" fill="#1E2A3A">先检查</text>
+    <text x="480" y="312" font-size="16" fill="#3F4A5A">程序查有没有漏、先后关系是否成环、<tspan x="480" dy="26">工作量是否合理；独立审查再看一遍；</tspan><tspan x="480" dy="26">人确认后才排期。</tspan></text>
+    <rect x="848" y="210" width="368" height="250" rx="12" fill="#F9FBFD" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="872" y="240" font-size="14" font-weight="bold" fill="#2F5D8A">03</text>
+    <text x="872" y="274" font-size="21" font-weight="bold" fill="#1E2A3A">再排期</text>
+    <text x="872" y="312" font-size="16" fill="#3F4A5A">按工作日历、资源占用和任务先后排顺序；<tspan x="872" dy="26">算出 147 天；版本 v2 已发布。</tspan></text>
+  </g>
+  <g id="plan-v3-result" data-pptx-bounds="48 462 1180 150">
+    <rect x="64" y="476" width="1152" height="118" fill="#F5F8FB"/>
+    <text x="84" y="508" font-size="17" fill="#1E2A3A">例：T-AUTH-01 账号与权限管理，来自账号模块，3–4–6 人日，做完交给 T-AUTH-03。</text>
+    <text x="84" y="538" font-size="16" fill="#3F4A5A">本案例：38 个任务、55 条先后关系、58/58 需求覆盖。</text>
+    <text x="84" y="564" font-size="16" fill="#3F4A5A">有 1 个任务关联的需求偏多，作为已知问题保留。</text>
+  </g>
+  <g id="plan-v3-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">10 / 15</text>
+  </g>
+</svg>

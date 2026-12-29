@@ -1,0 +1,1 @@
+这是项目的技术框架。前端用 React、TypeScript、Vite 和 Material UI，任务图用 React Flow；后端用 Flask 和 Python 3.11，提供 REST API；数据用 SQLite 和本地文件；大模型服务和任务排期引擎放在外部。系统本地单用户运行，页面只负责展示和操作，流程状态在后端。

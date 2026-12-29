@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="mechanism-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="mechanism-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">底层机制</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">模型给候选，程序控状态，人做决定</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">自由文本先转成结构化产物，经过校验和门禁，才能进入下一阶段。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="mechanism-columns" data-pptx-bounds="48 182 1180 280">
+    <text x="64" y="222" font-size="22" font-weight="bold" fill="#1E2A3A">模型</text>
+    <text x="64" y="248" font-size="14" fill="#2F5D8A">提出候选，不写发布状态</text>
+    <line x1="64" y1="262" x2="424" y2="262" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="64" y="296" font-size="18" fill="#3F4A5A">SRS / SDD 候选<tspan x="64" dy="30">任务、依赖与角色建议</tspan><tspan x="64" dy="30">风险与规则草案</tspan><tspan x="64" dy="30">输出不能直接写状态</tspan></text>
+    <text x="442" y="232" font-size="22" fill="#5F6B7A" text-anchor="middle">→</text>
+    <text x="460" y="222" font-size="22" font-weight="bold" fill="#1E2A3A">程序</text>
+    <text x="460" y="248" font-size="14" fill="#2F5D8A">结构化与确定性约束</text>
+    <line x1="460" y1="262" x2="820" y2="262" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="460" y="296" font-size="18" fill="#3F4A5A">JSON / Schema 解析、归一、重试<tspan x="460" dy="30">阶段状态机与版本</tspan><tspan x="460" dy="30">DAG、引用、覆盖、估算检查</tspan><tspan x="460" dy="30">HEFT 排期、独立任务工作区</tspan></text>
+    <text x="838" y="232" font-size="22" fill="#5F6B7A" text-anchor="middle">→</text>
+    <text x="856" y="222" font-size="22" font-weight="bold" fill="#1E2A3A">人</text>
+    <text x="856" y="248" font-size="14" fill="#2F5D8A">审批、风险接受、接管</text>
+    <line x1="856" y1="262" x2="1216" y2="262" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="856" y="296" font-size="18" fill="#3F4A5A">M1 阶段审批<tspan x="856" dy="30">M5 任务图确认与发布</tspan><tspan x="856" dy="30">风险接受与版本回看</tspan><tspan x="856" dy="30">执行停止、重试或接管</tspan></text>
+  </g>
+  <g id="mechanism-internals" data-pptx-bounds="48 530 1180 112">
+    <rect x="64" y="540" width="1152" height="96" fill="#F5F8FB"/>
+    <text x="84" y="570" font-size="14" font-weight="bold" fill="#2F5D8A">内部结构</text>
+    <text x="84" y="604" font-size="18" fill="#1E2A3A">M1 阶段状态机 · M5 任务图与校验 · 执行运行时</text>
+    <text x="84" y="632" font-size="18" fill="#3F4A5A">支撑：JSON Schema、HEFT 排期、独立任务工作区、本地版本存储</text>
+  </g>
+  <g id="mechanism-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">03 / 12</text>
+  </g>
+</svg>

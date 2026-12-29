@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="flow-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <defs>
+    <marker id="arrowGray" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0,0 8,4 0,8" fill="#5F6B7A"/>
+    </marker>
+    <marker id="arrowRed" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+      <polygon points="0,0 8,4 0,8" fill="#A63D32"/>
+    </marker>
+  </defs>
+  <g id="flow-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">完整流程</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">整体流程</text>
+    <line x1="64" y1="150" x2="1216" y2="150" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="flow-stages" data-pptx-bounds="48 190 1180 200">
+    <rect x="64" y="206" width="196" height="160" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="80" y="232" font-size="14" font-weight="bold" fill="#2F5D8A">01</text>
+    <text x="80" y="262" font-size="18" font-weight="bold" fill="#1E2A3A">想法</text>
+    <text x="80" y="296" font-size="16" fill="#4B5563">目标、范围、约束</text>
+    <rect x="302" y="206" width="196" height="160" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="318" y="232" font-size="14" font-weight="bold" fill="#2F5D8A">02</text>
+    <text x="318" y="262" font-size="18" font-weight="bold" fill="#1E2A3A">设计规格</text>
+    <text x="318" y="296" font-size="16" fill="#4B5563">六步走完</text>
+    <text x="318" y="346" font-size="14" fill="#2F5D8A">58 条需求 / 17 个模块</text>
+    <rect x="540" y="206" width="196" height="160" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="556" y="232" font-size="14" font-weight="bold" fill="#2F5D8A">03</text>
+    <text x="556" y="262" font-size="18" font-weight="bold" fill="#1E2A3A">任务拆解与排期</text>
+    <text x="556" y="296" font-size="16" fill="#4B5563">拆任务、检查、排顺序</text>
+    <text x="556" y="346" font-size="14" fill="#2F5D8A">38 个任务 / 55 条关系</text>
+    <rect x="778" y="206" width="196" height="160" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="794" y="232" font-size="14" font-weight="bold" fill="#2F5D8A">04</text>
+    <text x="794" y="262" font-size="18" font-weight="bold" fill="#1E2A3A">执行</text>
+    <text x="794" y="296" font-size="16" fill="#4B5563">按顺序做、独立验收</text>
+    <text x="794" y="346" font-size="14" fill="#A63D32">T-AUTH-01 失败</text>
+    <rect x="1016" y="206" width="196" height="160" fill="#FFFFFF" stroke="#D7E0EA" stroke-width="1"/>
+    <text x="1032" y="232" font-size="14" font-weight="bold" fill="#2F5D8A">05</text>
+    <text x="1032" y="262" font-size="18" font-weight="bold" fill="#1E2A3A">成品</text>
+    <text x="1032" y="296" font-size="16" fill="#4B5563">实验室平台</text>
+    <text x="1032" y="346" font-size="14" fill="#A63D32">人工接管后交付</text>
+    <line x1="262" y1="282" x2="298" y2="282" stroke="#5F6B7A" stroke-width="2" marker-end="url(#arrowGray)"/>
+    <line x1="500" y1="282" x2="536" y2="282" stroke="#5F6B7A" stroke-width="2" marker-end="url(#arrowGray)"/>
+    <line x1="738" y1="282" x2="774" y2="282" stroke="#5F6B7A" stroke-width="2" marker-end="url(#arrowGray)"/>
+    <line x1="976" y1="282" x2="1012" y2="282" stroke="#5F6B7A" stroke-width="2" marker-end="url(#arrowGray)"/>
+    <rect x="506" y="269" width="26" height="26" fill="#EFF6FC" stroke="#2F5D8A" stroke-width="1"/>
+    <text x="519" y="287" font-size="13" font-weight="bold" fill="#2F5D8A" text-anchor="middle">人</text>
+    <text x="519" y="318" font-size="14" fill="#2F5D8A" text-anchor="middle">审批</text>
+    <rect x="744" y="269" width="26" height="26" fill="#EFF6FC" stroke="#2F5D8A" stroke-width="1"/>
+    <text x="757" y="287" font-size="13" font-weight="bold" fill="#2F5D8A" text-anchor="middle">人</text>
+    <text x="757" y="318" font-size="14" fill="#2F5D8A" text-anchor="middle">确认</text>
+    <rect x="982" y="269" width="26" height="26" fill="#EFF6FC" stroke="#2F5D8A" stroke-width="1"/>
+    <text x="995" y="287" font-size="13" font-weight="bold" fill="#2F5D8A" text-anchor="middle">人</text>
+    <text x="995" y="318" font-size="14" fill="#2F5D8A" text-anchor="middle">验收</text>
+  </g>
+  <g id="flow-failure" data-pptx-bounds="48 360 1180 170">
+    <line x1="876" y1="368" x2="876" y2="424" stroke="#A63D32" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#arrowRed)"/>
+    <rect x="664" y="430" width="424" height="78" fill="#FBEDEA" stroke="#E8C4BE" stroke-width="1"/>
+    <text x="684" y="460" font-size="16" font-weight="bold" fill="#A63D32">出了问题怎么办</text>
+    <text x="684" y="488" font-size="16" fill="#6B2A22">记录 → 重试或人工决定 → 接管</text>
+  </g>
+  <g id="flow-note" data-pptx-bounds="48 536 1180 90">
+    <rect x="64" y="540" width="1152" height="74" fill="#F5F8FB"/>
+    <text x="84" y="583" font-size="18" fill="#1E2A3A">每一步都有确认点；失败、退回或终止由人决定。</text>
+  </g>
+  <g id="flow-cue" data-pptx-bounds="48 624 1180 64">
+    <text x="64" y="644" font-size="14" fill="#4B5563"><tspan font-weight="bold" fill="#2F5D8A">讲解提示：</tspan>先讲前半段设计规格，再讲任务、执行、成品；每个阶段都有需要人确认的地方。<tspan x="64" dy="24">案例结果：设计规格完成 → 任务计划发布 → 执行在第一个任务失败 → 人工接管完成平台。</tspan></text>
+  </g>
+  <g id="flow-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">04 / 15</text>
+  </g>
+</svg>

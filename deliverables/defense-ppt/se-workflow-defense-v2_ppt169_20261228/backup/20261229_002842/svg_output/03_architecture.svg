@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" lang="zh-CN" data-pptx-page-role="content" font-family="Arial, Microsoft YaHei">
+  <rect id="arch-v2-bg" x="0" y="0" width="1280" height="720" fill="#FFFFFF" data-pptx-role="background"/>
+  <g id="arch-v2-title" data-pptx-bounds="48 42 1180 150">
+    <text x="64" y="58" font-size="14" font-weight="bold" fill="#2F5D8A">底层架构</text>
+    <text x="64" y="104" font-size="32" font-weight="bold" fill="#1E2A3A">底层架构：React 前端，Flask 后端，本地持久化</text>
+    <text x="64" y="148" font-size="20" fill="#4B5563">浏览器只通过 API 读写；M1、M5、执行和存储都在服务端；LLM 与 HEFT 是外部组件。</text>
+    <line x1="64" y1="174" x2="1216" y2="174" stroke="#DDE4EC" stroke-width="1"/>
+  </g>
+  <g id="arch-v2-stack" data-pptx-bounds="48 180 1180 370">
+    <rect x="64" y="194" width="1152" height="76" fill="#F5F8FB"/>
+    <rect x="64" y="284" width="1152" height="76" fill="#F5F8FB"/>
+    <rect x="64" y="374" width="1152" height="76" fill="#F5F8FB"/>
+    <rect x="64" y="464" width="1152" height="76" fill="#F5F8FB"/>
+    <line x1="220" y1="194" x2="220" y2="540" stroke="#DDE4EC" stroke-width="1"/>
+    <text x="80" y="238" font-size="18" font-weight="bold" fill="#2F5D8A">前端</text>
+    <text x="244" y="238" font-size="18" fill="#1E2A3A">React + TypeScript + Vite · Material UI · React Flow 任务图</text>
+    <text x="80" y="328" font-size="18" font-weight="bold" fill="#2F5D8A">后端 API</text>
+    <text x="244" y="328" font-size="18" fill="#1E2A3A">Flask + Python 3.11+ · JSON API /api/v1 · 提供构建后的 React 页面</text>
+    <text x="80" y="418" font-size="18" font-weight="bold" fill="#2F5D8A">工作流引擎</text>
+    <text x="244" y="418" font-size="18" fill="#1E2A3A">M1 design_spec：状态机、AutoGen · M5 task_planning：任务图、校验 · task_execution：工作区、Agent</text>
+    <text x="80" y="508" font-size="18" font-weight="bold" fill="#2F5D8A">数据与外部</text>
+    <text x="244" y="508" font-size="18" fill="#1E2A3A">SQLite：M1 workflows.sqlite3 / M5 graph-versions.sqlite3 · 文件与工作区 · LLM Provider · HEFT engine</text>
+  </g>
+  <g id="arch-v2-notes" data-pptx-bounds="48 552 1180 120">
+    <rect x="64" y="560" width="1152" height="96" fill="#F5F8FB"/>
+    <text x="84" y="590" font-size="17" fill="#1E2A3A">请求链路：浏览器 → /api/v1 → Flask → M1 / M5 / 执行引擎 → SQLite / 文件；LLM 与 HEFT 是外部调用。</text>
+    <text x="84" y="618" font-size="17" fill="#3F4A5A">运行特性：M1 页面每 3 秒轮询；人工门暂停并写入快照；重启可从 SQLite 继续；执行支持模拟 / 内置 Agent / HTTP。</text>
+    <text x="84" y="646" font-size="17" fill="#3F4A5A">边界：本地单用户，无登录 / 多租户；一个 Flask 进程，无微服务。</text>
+  </g>
+  <g id="arch-v2-footer" data-pptx-bounds="1100 684 130 28">
+    <text x="1216" y="700" font-size="11" fill="#5F6B7A" text-anchor="end">03 / 15</text>
+  </g>
+</svg>

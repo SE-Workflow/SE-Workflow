@@ -1,0 +1,498 @@
+{
+  "schema": "ppt-master.svg-quality-report.v1",
+  "stage": "early",
+  "canonical_authoring": true,
+  "target": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228",
+  "source_fingerprint": {
+    "algorithm": "sha256",
+    "digest": "db7ad2acae90898cb4a300ef13395144e51dc6605fa31e35498d20b6f42080d5",
+    "file_count": 5,
+    "files": [
+      {
+        "file": "01_cover.svg",
+        "sha256": "091252294e831cd545540e32ee9f6c3e4bd0bab042ae50ad5c62fba606680372"
+      },
+      {
+        "file": "02_why_workflow.svg",
+        "sha256": "aab364c52643522e7fbdaaffbf9860619a594402d54f935107ea3a79d797cd2a"
+      },
+      {
+        "file": "03_core_mechanism.svg",
+        "sha256": "ba61f72c6d93ea40e0ffe01e736061a08d25739bf6cee2faa2f345b0aab5bf0f"
+      },
+      {
+        "file": "04_workflow_flowchart.svg",
+        "sha256": "5cc33654025e6642c9da134a152b4ad231c095157553c1c4864013b37908bd80"
+      },
+      {
+        "file": "05_design_spec_process.svg",
+        "sha256": "759035907c106b9f4c4d8e032178c716c29d047e075e9309b1e2bbea7decb79e"
+      }
+    ]
+  },
+  "summary": {
+    "total": 5,
+    "passed": 4,
+    "warnings": 1,
+    "errors": 0,
+    "file_errors": 0,
+    "file_warnings": 1,
+    "project_errors": 0,
+    "project_warnings": 0
+  },
+  "issue_types": {},
+  "categories": {
+    "blocking": {
+      "count": 0,
+      "issues": []
+    },
+    "introduced": {
+      "count": 1,
+      "issues": [
+        {
+          "file": "03_core_mechanism.svg",
+          "message": "Low contrast on solid background for text \"→\" (22px): fg #7A8798 on bg #FFFFFF (3.65:1 < 4.5:1)"
+        }
+      ]
+    },
+    "inherited": {
+      "count": 0,
+      "issues": []
+    },
+    "source-import": {
+      "count": 0,
+      "summary": {
+        "warning_count": 0,
+        "by_code": {}
+      }
+    }
+  },
+  "drift": {
+    "colors": {},
+    "fonts": {},
+    "sizes": {}
+  },
+  "carrier_receipt": {
+    "scope": "informational-not-a-quota",
+    "pages": 5,
+    "totals": {
+      "text_elements": 115,
+      "image_placements": 0,
+      "shaped_clips": 0,
+      "nested_crops": 0,
+      "icons": 0,
+      "svg_geometry_elements": 50,
+      "preset_shapes": 0,
+      "expressive_preset_shapes": 0,
+      "page_frame_elements": 6,
+      "marker_uses": 5,
+      "inline_emphasis_runs": 0,
+      "gradient_uses": 0,
+      "filter_uses": 0,
+      "text_effects": 0
+    },
+    "pages_with": {
+      "images": 0,
+      "shaped_clips": 0,
+      "icons": 0,
+      "presets": 0,
+      "expressive_presets": 0,
+      "charts": 0,
+      "tables": 0,
+      "formulas": 0,
+      "inline_emphasis_runs": 0,
+      "gradient_uses": 0,
+      "filter_uses": 0,
+      "text_effects": 0
+    },
+    "relationship_pages": null,
+    "relationship_none_pages": null,
+    "relationship_unparsed_pages": null,
+    "geometry_elements": {
+      "circle": 0,
+      "ellipse": 0,
+      "line": 23,
+      "path": 0,
+      "polygon": 0,
+      "polyline": 0,
+      "rect": 27
+    },
+    "preset_names": {},
+    "expressive_preset_names": {},
+    "native_objects": {
+      "chart": 0,
+      "formula_block": 0,
+      "formula_inline": 0,
+      "other": 0,
+      "table": 0
+    },
+    "image_fit_modes": {
+      "meet": 0,
+      "slice": 0,
+      "none": 0
+    },
+    "image_page_max_frame_share_range": []
+  },
+  "project_issues": {
+    "template": [],
+    "animation": [],
+    "illustration": [],
+    "communication_trace": [],
+    "pptx_structure": []
+  },
+  "diagnostics": [
+    {
+      "page": "03_core_mechanism.svg",
+      "severity": "warning",
+      "message": "Low contrast on solid background for text \"→\" (22px): fg #7A8798 on bg #FFFFFF (3.65:1 < 4.5:1)",
+      "rule": "svg_contract",
+      "repair_kind": "semantic_decision",
+      "fix_hint": "Correct the reported SVG declaration in the named file and rerun the same gate.",
+      "metrics": {},
+      "element_id": null,
+      "group_id": null
+    }
+  ],
+  "files": [
+    {
+      "file": "01_cover.svg",
+      "path": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228\\svg_output\\01_cover.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 6,
+          "images": {
+            "placements": 0,
+            "shaped_clips": 0,
+            "nested_crops": 0,
+            "fit_modes": {
+              "meet": 0,
+              "slice": 0,
+              "none": 0
+            },
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 2,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 1,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 2,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Arial, Microsoft YaHei"
+        ],
+        "text_elements": 6,
+        "tspan_elements": 2
+      },
+      "passed": true,
+      "source_sha256": "091252294e831cd545540e32ee9f6c3e4bd0bab042ae50ad5c62fba606680372"
+    },
+    {
+      "file": "02_why_workflow.svg",
+      "path": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228\\svg_output\\02_why_workflow.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 26,
+          "images": {
+            "placements": 0,
+            "shaped_clips": 0,
+            "nested_crops": 0,
+            "fit_modes": {
+              "meet": 0,
+              "slice": 0,
+              "none": 0
+            },
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 4,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 11,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Arial, Microsoft YaHei"
+        ],
+        "text_elements": 26,
+        "tspan_elements": 0,
+        "overlapping_root_bounds": [
+          "<g id=\"why-title\"> data-pptx-bounds overlaps <g id=\"why-table\"> data-pptx-bounds by 1180.0px x 10.0px"
+        ]
+      },
+      "passed": true,
+      "source_sha256": "aab364c52643522e7fbdaaffbf9860619a594402d54f935107ea3a79d797cd2a"
+    },
+    {
+      "file": "03_core_mechanism.svg",
+      "path": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228\\svg_output\\03_core_mechanism.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [
+        "Low contrast on solid background for text \"→\" (22px): fg #7A8798 on bg #FFFFFF (3.65:1 < 4.5:1)"
+      ],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 18,
+          "images": {
+            "placements": 0,
+            "shaped_clips": 0,
+            "nested_crops": 0,
+            "fit_modes": {
+              "meet": 0,
+              "slice": 0,
+              "none": 0
+            },
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 2,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 4,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Arial, Microsoft YaHei"
+        ],
+        "text_elements": 18,
+        "tspan_elements": 9,
+        "overlapping_root_bounds": [
+          "<g id=\"mechanism-title\"> data-pptx-bounds overlaps <g id=\"mechanism-columns\"> data-pptx-bounds by 1180.0px x 10.0px"
+        ]
+      },
+      "passed": true,
+      "source_sha256": "ba61f72c6d93ea40e0ffe01e736061a08d25739bf6cee2faa2f345b0aab5bf0f"
+    },
+    {
+      "file": "04_workflow_flowchart.svg",
+      "path": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228\\svg_output\\04_workflow_flowchart.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 35,
+          "images": {
+            "placements": 0,
+            "shaped_clips": 0,
+            "nested_crops": 0,
+            "fit_modes": {
+              "meet": 0,
+              "slice": 0,
+              "none": 0
+            },
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 11,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 6,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 5
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Arial, Microsoft YaHei"
+        ],
+        "text_elements": 35,
+        "tspan_elements": 0,
+        "overlapping_root_bounds": [
+          "<g id=\"flow-title\"> data-pptx-bounds overlaps <g id=\"flow-stages\"> data-pptx-bounds by 1180.0px x 2.0px",
+          "<g id=\"flow-stages\"> data-pptx-bounds overlaps <g id=\"flow-failure\"> data-pptx-bounds by 1180.0px x 30.0px"
+        ]
+      },
+      "passed": true,
+      "source_sha256": "5cc33654025e6642c9da134a152b4ad231c095157553c1c4864013b37908bd80"
+    },
+    {
+      "file": "05_design_spec_process.svg",
+      "path": "C:\\Users\\Nelson\\Desktop\\SE-Workflow\\deliverables\\defense-ppt\\se-workflow-defense-v2_ppt169_20261228\\svg_output\\05_design_spec_process.svg",
+      "exists": true,
+      "errors": [],
+      "warnings": [],
+      "info": {
+        "viewbox": "0 0 1280 720",
+        "carrier_receipt": {
+          "text_elements": 30,
+          "images": {
+            "placements": 0,
+            "shaped_clips": 0,
+            "nested_crops": 0,
+            "fit_modes": {
+              "meet": 0,
+              "slice": 0,
+              "none": 0
+            },
+            "files": [],
+            "max_frame_share": 0.0
+          },
+          "icons": 0,
+          "effects": {
+            "inline_emphasis_runs": 0,
+            "gradient_uses": 0,
+            "filter_uses": 0,
+            "text_effects": 0
+          },
+          "geometry": {
+            "svg_elements": {
+              "rect": 8,
+              "circle": 0,
+              "ellipse": 0,
+              "line": 1,
+              "polyline": 0,
+              "polygon": 0,
+              "path": 0
+            },
+            "preset_shapes": 0,
+            "preset_names": {},
+            "page_frame_elements": 1,
+            "marker_uses": {
+              "start": 0,
+              "mid": 0,
+              "end": 0
+            }
+          },
+          "native_objects": {
+            "chart": 0,
+            "table": 0,
+            "formula_block": 0,
+            "formula_inline": 0,
+            "other": 0
+          }
+        },
+        "fonts": [
+          "Arial, Microsoft YaHei"
+        ],
+        "text_elements": 30,
+        "tspan_elements": 6,
+        "overlapping_root_bounds": [
+          "<g id=\"design-title\"> data-pptx-bounds overlaps <g id=\"design-cards\"> data-pptx-bounds by 1180.0px x 2.0px"
+        ]
+      },
+      "passed": true,
+      "source_sha256": "759035907c106b9f4c4d8e032178c716c29d047e075e9309b1e2bbea7decb79e"
+    }
+  ]
+}
